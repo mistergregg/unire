@@ -216,3 +216,17 @@ func TestLoopbackCannotBeAllowedAndStaleEntriesAreIgnored(t *testing.T) {
 		t.Errorf("allowed entries = %v, want only the LAN address", got)
 	}
 }
+func TestAllowWorksWithStaleLoopbackEntrySaved(t *testing.T) {
+	e := newEnv(t)
+	e.setup()
+	if err := e.srv.store.SetSetting("network_allow", "127.0.0.1:8888\n192.168.1.20:443"); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := e.do("POST", "/api/network/allow", map[string]any{"address": "www.gitea.example.com:443"}); code != 200 {
+		t.Fatalf("allow with a stale entry saved = %d %s, want 200", code, body)
+	}
+	got := e.srv.allowList()
+	if len(got) != 2 || got[0] != "192.168.1.20:443" || got[1] != "www.gitea.example.com:443" {
+		t.Errorf("allow list = %v, want the LAN entry and the new host only", got)
+	}
+}

@@ -74,8 +74,8 @@
   border: 1px solid var(--line); background: var(--panel); color: var(--muted);
 }
 .preview-notice.warn {
-  border-color: color-mix(in srgb, #d97706 40%, transparent);
-  background: color-mix(in srgb, #d97706 8%, var(--panel));
+  border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+  background: color-mix(in srgb, var(--warn) 8%, var(--panel));
   color: var(--text);
 }
 .preview-notice.err {

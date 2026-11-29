@@ -89,9 +89,13 @@ func addonSetKey(base, contextHash string) string {
 	return hex.EncodeToString(h[:])[:12]
 }
 
-// status is the newest build of ids on base, or nil if none ran since start.
-func (b *addonBuilder) status(base string, ids []string) *addonBuild {
-	_, ch, err := addons.Context(ids)
+// status is the newest build of list (those with tools) on base, or nil if none ran since start.
+func (b *addonBuilder) status(base string, list []addons.Addon) *addonBuild {
+	list = addons.Installed(list)
+	if len(list) == 0 {
+		return nil
+	}
+	_, ch, err := addons.ContextFor(list)
 	if err != nil {
 		return nil
 	}
@@ -108,16 +112,20 @@ func (b *addonBuilder) status(base string, ids []string) *addonBuild {
 	return &view
 }
 
-// image returns the image to run for ids on base: base itself with no add-ons,
+// image returns the image to run for list (those with tools) on base: base itself with no add-ons,
 // the build for the current base image, or the set's previous build while a
 // new one is made. With wait, a chat waits for a first build (telling log);
 // without, it only starts the build. bg is the context builds run in.
-func (b *addonBuilder) image(ctx, bg context.Context, wg *sync.WaitGroup, base string, ids []string, wait bool, log io.Writer) (string, error) {
-	ids = addons.Clean(ids)
-	if len(ids) == 0 {
+func (b *addonBuilder) image(ctx, bg context.Context, wg *sync.WaitGroup, base string, list []addons.Addon, wait bool, log io.Writer) (string, error) {
+	list = addons.Installed(list)
+	if len(list) == 0 {
 		return base, nil
 	}
-	tarball, ch, err := addons.Context(ids)
+	ids := make([]string, len(list))
+	for i, a := range list {
+		ids[i] = a.ID
+	}
+	tarball, ch, err := addons.ContextFor(list)
 	if err != nil {
 		return "", err
 	}
@@ -223,13 +231,13 @@ func (t *tailBuffer) String() string {
 
 // addonRunner starts sandboxes in the add-on image, building it first if needed.
 type addonRunner struct {
-	s   *Server
-	sb  Sandbox
-	ids []string
+	s    *Server
+	sb   Sandbox
+	list []addons.Addon // the add-ons with tools that are on
 }
 
 func (r addonRunner) Start(ctx context.Context, spec runner.StartSpec) (runner.Sandbox, error) {
-	image, err := r.s.addonBuilds.image(ctx, r.s.bgCtx, &r.s.bgWG, r.sb.Image, r.ids, true, spec.Log)
+	image, err := r.s.addonBuilds.image(ctx, r.s.bgCtx, &r.s.bgWG, r.sb.Image, r.list, true, spec.Log)
 	if err != nil {
 		return nil, err
 	}

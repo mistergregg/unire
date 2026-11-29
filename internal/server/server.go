@@ -83,6 +83,7 @@ type Server struct {
 	bgWG     sync.WaitGroup
 
 	addonBuilds addonBuilder // add-on images built on this host (addons_build.go)
+	sources     sourceCache  // what was read from each add-on source (addon_sources.go)
 }
 
 type failure struct {
@@ -202,6 +203,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/sandbox", s.auth(s.putSandbox))
 	mux.HandleFunc("GET /api/addons", s.auth(s.getAddons))
 	mux.HandleFunc("PUT /api/addons", s.auth(s.putAddons))
+	mux.HandleFunc("POST /api/addons/sources", s.auth(s.addAddonSource))
+	mux.HandleFunc("POST /api/addons/sources/update", s.auth(s.updateAddonSource))
+	mux.HandleFunc("POST /api/addons/sources/remove", s.auth(s.removeAddonSource))
 	mux.HandleFunc("GET /api/memory", s.auth(s.listMemory))
 	mux.HandleFunc("GET /api/memory/repo", s.auth(s.getRepoMemory))
 	mux.HandleFunc("PUT /api/memory/repo", s.auth(s.putRepoMemory))

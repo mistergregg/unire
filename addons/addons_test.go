@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 func TestCleanKeepsKnownIdsOnceInOrder(t *testing.T) {
@@ -14,18 +15,113 @@ func TestCleanKeepsKnownIdsOnceInOrder(t *testing.T) {
 	}
 }
 
-func TestGuideHasEveryAddonThatIsOn(t *testing.T) {
-	if g := Guide(nil); g != "" {
-		t.Errorf("no add-ons, guide %q", g)
+func TestBuiltInAddonsHaveSkillsAndTools(t *testing.T) {
+	if len(All) != 2 || All[0].ID != "3d-print" || All[1].ID != "cad" {
+		t.Fatalf("built-in add-ons: %+v", All)
 	}
-	if g := Guide([]string{"3d-print"}); !strings.Contains(g, "unire-3d info") || strings.Contains(g, "kicad-cli") {
-		t.Errorf("3d only:\n%s", g)
+	for _, a := range All {
+		if a.SkillOnly || a.Install == "" || a.Source != BuiltIn || a.Name == "" || a.Summary == "" || a.Size == "" {
+			t.Errorf("%s: %+v", a.ID, a)
+		}
+		skill := string(a.Skill["SKILL.md"])
+		if name, desc := frontMatter(skill); name != a.ID || len(desc) < 40 {
+			t.Errorf("%s: SKILL.md front matter name %q description %q", a.ID, name, desc)
+		}
+		for p := range a.Skill {
+			if !strings.HasSuffix(p, ".md") {
+				t.Errorf("%s: an add-on with tools keeps only markdown in its skill, not %s", a.ID, p)
+			}
+		}
 	}
-	if g := Guide([]string{"cad"}); strings.Contains(g, "unire-3d") || !strings.Contains(g, "kicad-cli") {
-		t.Errorf("cad only:\n%s", g)
+	if !strings.Contains(string(Print3D.Skill["SKILL.md"]), "unire-3d info") || !strings.Contains(string(CAD.Skill["SKILL.md"]), "kicad-cli") {
+		t.Errorf("skills lost their guides")
 	}
-	if g := Guide([]string{"cad", "3d-print"}); !strings.Contains(g, "unire-3d info") || !strings.Contains(g, "kicad-cli") {
-		t.Errorf("both:\n%s", g)
+	if Print3D.Env["UNIRE_HARDWARE_HOME"] != "/opt/unire-addons/3d-print" {
+		t.Errorf("env from addon.json: %v", Print3D.Env)
+	}
+}
+
+func TestLoadFindsAddonsAnywhereInASource(t *testing.T) {
+	fsys := fstest.MapFS{
+		"README.md": {Data: []byte("# not an add-on")},
+		".github/skills/Java_SpringBoot/SKILL.md":                   {Data: []byte("---\nname: java-springboot\ndescription: \"Spring Boot: REST, JPA\"\n---\nBody\n")},
+		".github/skills/Java_SpringBoot/references/jpa.md":          {Data: []byte("refs")},
+		".github/skills/Java_SpringBoot/references/nested/SKILL.md": {Data: []byte("---\nname: inner\n---\n")},
+		"tools/laser/install.sh":                                    {Data: []byte("apt-get install -y lasertool\n")},
+		"tools/laser/addon.json":                                    {Data: []byte(`{"name": "Laser cutting", "summary": "Laser tools.", "size": "adds 10 MB", "env": {"A": "b"}}`)},
+		"tools/laser/SKILL.md":                                      {Data: []byte("---\nname: laser\ndescription: Use for laser cutting.\n---\n")},
+		"tools/laser/bin/cut":                                       {Data: []byte("#!/bin/sh\n")},
+		"broken/addon.json":                                         {Data: []byte("{")},
+		"broken/install.sh":                                         {Data: []byte("true")},
+		"node_modules/x/SKILL.md":                                   {Data: []byte("---\nname: x\n---\n")},
+	}
+	list, problems := Load(fsys, "owner/repo")
+	if len(list) != 2 || len(problems) != 1 || !strings.Contains(problems[0], "broken") {
+		t.Fatalf("list %+v problems %v", list, problems)
+	}
+	byID := map[string]Addon{}
+	for _, a := range list {
+		byID[a.ID] = a
+	}
+	sk := byID["java-springboot"]
+	if !sk.SkillOnly || sk.Install != "" || sk.Name != "Java springboot" || sk.Summary != "Spring Boot: REST, JPA" || sk.Source != "owner/repo" || sk.Size != "" {
+		t.Errorf("skill-only add-on: %+v", sk)
+	}
+	if len(sk.Skill) != 3 || string(sk.Skill["references/jpa.md"]) != "refs" {
+		t.Errorf("a skill-only add-on keeps all its files: %v", keys(sk.Skill))
+	}
+	l := byID["laser"]
+	if l.SkillOnly || l.Name != "Laser cutting" || l.Size != "adds 10 MB" || l.Env["A"] != "b" || !strings.Contains(l.Install, "lasertool") {
+		t.Errorf("tools add-on: %+v", l)
+	}
+	if len(l.Skill) != 1 || l.Skill["SKILL.md"] == nil {
+		t.Errorf("an add-on with tools keeps only markdown in its skill: %v", keys(l.Skill))
+	}
+	d := DockerfileFor(list)
+	if strings.Contains(d, "java-springboot") || !strings.Contains(d, "RUN sh /opt/unire-addons/laser/install.sh") || !strings.Contains(d, `ENV A="b"`) {
+		t.Errorf("only add-ons with tools go in the image:\n%s", d)
+	}
+	tarball, _, err := ContextFor(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := tarNames(t, tarball)
+	if _, ok := names["laser/bin/cut"]; !ok || names["laser/bin/cut"] != 0o755 {
+		t.Errorf("context: %v", names)
+	}
+	if _, ok := names["laser/SKILL.md"]; ok {
+		t.Errorf("the skill is not part of the image: %v", names)
+	}
+}
+
+func TestLoadTakesARepoThatIsOneSkill(t *testing.T) {
+	list, problems := Load(fstest.MapFS{"SKILL.md": {Data: []byte("---\nname: x\ndescription: d\n---\n")}}, "owner/My.Skill")
+	if len(problems) != 0 || len(list) != 1 || list[0].ID != "my-skill" {
+		t.Errorf("%+v %v", list, problems)
+	}
+}
+
+func keys(m map[string][]byte) []string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}
+
+func tarNames(t *testing.T, tarball []byte) map[string]int64 {
+	t.Helper()
+	names := map[string]int64{}
+	tr := tar.NewReader(bytes.NewReader(tarball))
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return names
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		names[h.Name] = h.Mode
 	}
 }
 

@@ -1,0 +1,10 @@
+{
+  "name": "3D modelling and printing",
+  "summary": "build123d, OpenSCAD, trimesh, CuraEngine and ADMesh, plus the unire-3d, unire-enclosure and unire-slice commands. For printable parts, enclosures, gadgets, drone frames and lithophanes.",
+  "size": "adds about 1.5 GB",
+  "env": {
+    "PATH": "/opt/hardware/bin:${PATH}",
+    "UNIRE_HARDWARE_HOME": "/opt/unire-addons/3d-print",
+    "UNIRE_HARDWARE_PROFILE_DIR": "/opt/unire-addons/3d-print/profiles"
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "name": "Electronics and CAD/CAM",
+  "summary": "KiCad (kicad-cli: DRC, Gerbers, STEP) and FreeCAD (headless CAD and CAM). For custom PCBs and milled parts. Turn on 3D modelling too for printable parts.",
+  "size": "adds about 3 GB"
+}

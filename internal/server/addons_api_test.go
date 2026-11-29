@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/mistergregg/unire/addons"
 	"io"
 	"strings"
 	"sync"
@@ -106,8 +107,8 @@ func TestAddonsAreBuiltIntoOneImageAndToldToTheAgent(t *testing.T) {
 	e := newEnv(t)
 	e.setup()
 	base := e.srv.sandbox().Image
-	if cfg := e.srv.sessionConfig(); len(cfg.Guides) != 0 {
-		t.Fatalf("no add-ons, guides %+v", cfg.Guides)
+	if cfg := e.srv.sessionConfig(); len(cfg.Skills) != 0 {
+		t.Fatalf("no add-ons, skills %+v", cfg.Skills)
 	} else if _, ok := cfg.Runner.(addonRunner); ok {
 		t.Fatal("no add-ons must use the plain runner")
 	}
@@ -122,11 +123,11 @@ func TestAddonsAreBuiltIntoOneImageAndToldToTheAgent(t *testing.T) {
 		t.Fatalf("%d builds, first:\n%s", f.buildCount(), b)
 	}
 	cfg := e.srv.sessionConfig()
-	if _, ok := cfg.Runner.(addonRunner); !ok || len(cfg.Guides) != 2 || !strings.Contains(cfg.Guides[0].Text, "unire-3d") || !strings.Contains(cfg.Guides[1].Text, "kicad-cli") {
-		t.Fatalf("runner %T, guides %+v", cfg.Runner, cfg.Guides)
+	if _, ok := cfg.Runner.(addonRunner); !ok || len(cfg.Skills) != 2 || !strings.Contains(string(cfg.Skills[0].Files["SKILL.md"]), "unire-3d") || !strings.Contains(string(cfg.Skills[1].Files["SKILL.md"]), "kicad-cli") {
+		t.Fatalf("runner %T, skills %+v", cfg.Runner, cfg.Skills)
 	}
 	ctx := context.Background()
-	img, err := e.srv.addonBuilds.image(ctx, ctx, &e.srv.bgWG, base, []string{"3d-print", "cad"}, true, nil)
+	img, err := e.srv.addonBuilds.image(ctx, ctx, &e.srv.bgWG, base, addons.Pick(addons.All, []string{"3d-print", "cad"}), true, nil)
 	if err != nil || !strings.HasPrefix(img, addonRepo+":") {
 		t.Fatalf("image = %q, %v", img, err)
 	}
@@ -139,7 +140,7 @@ func TestAddonsAreBuiltIntoOneImageAndToldToTheAgent(t *testing.T) {
 	f.baseID = "sha256:base2"
 	f.release = make(chan struct{})
 	f.mu.Unlock()
-	img2, err := e.srv.addonBuilds.image(ctx, ctx, &e.srv.bgWG, base, []string{"3d-print", "cad"}, true, nil)
+	img2, err := e.srv.addonBuilds.image(ctx, ctx, &e.srv.bgWG, base, addons.Pick(addons.All, []string{"3d-print", "cad"}), true, nil)
 	if err != nil || !strings.HasPrefix(img, img2+"-") { // img is <set>-<build>, img2 must be <set>
 		t.Errorf("while rebuilding, the set tag is used: %q (was %q), %v", img2, img, err)
 	}
@@ -151,8 +152,8 @@ func TestAddonsAreBuiltIntoOneImageAndToldToTheAgent(t *testing.T) {
 
 	// Off again: plain runner, no guide.
 	e.do("PUT", "/api/addons", map[string]any{"enabled": []string{}})
-	if cfg := e.srv.sessionConfig(); len(cfg.Guides) != 0 {
-		t.Errorf("turned off, guides %+v", cfg.Guides)
+	if cfg := e.srv.sessionConfig(); len(cfg.Skills) != 0 {
+		t.Errorf("turned off, skills %+v", cfg.Skills)
 	}
 	if code, _ := e.do("PUT", "/api/addons", map[string]any{"enabled": []string{"rootkit"}}); code != 400 {
 		t.Errorf("unknown add-on = %d", code)
@@ -166,7 +167,7 @@ func TestAFailedAddonBuildIsReportedAndStopsTheChat(t *testing.T) {
 	e.setup()
 	var log bytes.Buffer
 	ctx := context.Background()
-	_, err := e.srv.addonBuilds.image(ctx, ctx, &e.srv.bgWG, e.srv.sandbox().Image, []string{"cad"}, true, &log)
+	_, err := e.srv.addonBuilds.image(ctx, ctx, &e.srv.bgWG, e.srv.sandbox().Image, []addons.Addon{addons.CAD}, true, &log)
 	if err == nil || !strings.Contains(err.Error(), "failed") || !strings.Contains(log.String(), "several minutes") {
 		t.Fatalf("err = %v, log %q", err, log.String())
 	}

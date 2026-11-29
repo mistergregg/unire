@@ -263,11 +263,11 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 				}
 			}
 		}
-		head, err := w.git(ctx, dir, &repo, "rev-parse", "HEAD")
+		head, err := w.headOf(ctx, dir, &repo)
 		if err != nil {
 			return res, err
 		}
-		startHeads[repo.Name] = strings.TrimSpace(head)
+		startHeads[repo.Name] = head
 	}
 
 	// Give the agent its memory. Either as a file in /workspace, above every
@@ -585,13 +585,13 @@ func (w *worker) finish(ctx context.Context, spec session.Spec, startHeads map[s
 		// for each release branch). They are named after the session branch with a
 		// suffix, and each started from the branch it is meant for.
 		extras := w.pushExtraBranches(ctx, dir, &repo, spec)
-		head, err := w.git(ctx, dir, &repo, "rev-parse", "HEAD")
+		head, err := w.headOf(ctx, dir, &repo)
 		if err != nil {
 			return outcomes, err
 		}
 		// Nothing new this turn. But an earlier push may have failed (a token that cannot
 		// write, a network error) and left commits that were never pushed: push those.
-		if strings.TrimSpace(head) == startHeads[repo.Name] && !w.hasUnpushedWork(ctx, dir, &repo, spec) {
+		if head == startHeads[repo.Name] && !w.hasUnpushedWork(ctx, dir, &repo, spec) {
 			if extras > 0 {
 				outcomes[repo.Name] = outcome{changed: true, pushed: true}
 			}
@@ -967,15 +967,30 @@ func (w *worker) addRepo(ctx context.Context, query string) string {
 			}
 		}
 	}
-	head, err := w.git(ctx, dir, &repo, "rev-parse", "HEAD")
+	head, err := w.headOf(ctx, dir, &repo)
 	if err != nil {
 		return "Could not read " + r.Dir + ": " + err.Error()
 	}
 	w.mu.Lock()
 	w.added = append(w.added, repo)
-	w.addedHeads[r.Dir] = strings.TrimSpace(head)
+	w.addedHeads[r.Dir] = head
 	w.mu.Unlock()
 	return fmt.Sprintf("Cloned into %s on branch %s. It is pushed with your other changes when you finish.", dir, spec.Branch())
+}
+
+// headOf returns the commit a repo is on, or "" when it has no commits yet (a freshly
+// created, empty repo). That is not an error: the agent may make the first commit.
+func (w *worker) headOf(ctx context.Context, dir string, repo *session.Repo) (string, error) {
+	out, err := w.git(ctx, dir, repo, "rev-parse", "HEAD")
+	if err == nil {
+		return strings.TrimSpace(out), nil
+	}
+	if _, verr := w.git(ctx, dir, repo, "rev-parse", "-q", "--verify", "HEAD"); verr != nil {
+		if _, berr := w.git(ctx, dir, repo, "rev-parse", "--git-dir"); berr == nil {
+			return "", nil
+		}
+	}
+	return "", err
 }
 
 // hasUnpushedWork reports whether the session branch holds commits that are not on the

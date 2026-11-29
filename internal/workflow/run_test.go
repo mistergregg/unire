@@ -41,6 +41,7 @@ type fakeSandbox struct {
 	fixHook      func(f *fakeSandbox) // runs when the agent is asked to fix something (it may change the fake)
 	rebaseErr    string               // if set, a rebase fails (a conflict)
 	mergeErr     string               // if set, a merge fails (a conflict)
+	emptyRepo    bool                 // the repo has no commits yet: HEAD does not exist
 
 	files     map[string]string // files the workflow wrote
 	outFiles  map[string]string // files the follow-up agent "writes"
@@ -130,6 +131,9 @@ func (f *fakeSandbox) Exec(ctx context.Context, o runner.ExecOpts) error {
 			return errors.New("exit status 2")
 		}
 	case "git":
+		if f.emptyRepo && contains(o.Argv, "rev-parse") && contains(o.Argv, "HEAD") && !contains(o.Argv, "--abbrev-ref") {
+			return errors.New("exit status 128: fatal: ambiguous argument 'HEAD': unknown revision or path not in the working tree.")
+		}
 		switch {
 		case f.noIdentity && len(o.Argv) == 4 && o.Argv[1] == "config" && strings.HasPrefix(o.Argv[3], "user."):
 			return errors.New("exit status 1") // asked for a value that is not set
@@ -168,6 +172,10 @@ func (f *fakeSandbox) Exec(ctx context.Context, o runner.ExecOpts) error {
 			return errors.New(f.mergeErr)
 		case contains(o.Argv, "push") && f.pushErr != "":
 			return errors.New(f.pushErr)
+		}
+		if contains(o.Argv, "rev-parse") && contains(o.Argv, "--git-dir") {
+			io.WriteString(o.Stdout, ".git\n")
+			return nil
 		}
 		if contains(o.Argv, "rev-parse") {
 			f.heads++
@@ -324,6 +332,20 @@ func TestNoPushSkipsPush(t *testing.T) {
 	for _, c := range sb.calls {
 		if contains(c.Argv, "push") {
 			t.Error("--no-push must not push")
+		}
+	}
+}
+
+// A repo that was just created on the git server has no commits. That must not fail
+// the chat: there is simply nothing to push yet.
+func TestEmptyRepoDoesNotFailTheTurn(t *testing.T) {
+	sb := &fakeSandbox{emptyRepo: true}
+	if _, err := run(t, sb, baseSpec(), opts(nil)); err != nil {
+		t.Fatalf("a repo with no commits failed the turn: %v", err)
+	}
+	for _, c := range sb.calls {
+		if contains(c.Argv, "push") {
+			t.Error("nothing was committed, so nothing should be pushed")
 		}
 	}
 }

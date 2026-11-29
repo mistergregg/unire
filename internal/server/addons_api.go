@@ -8,6 +8,7 @@ import (
 
 	"github.com/mistergregg/unire/addons"
 	"github.com/mistergregg/unire/internal/runner"
+	"github.com/mistergregg/unire/internal/workflow"
 )
 
 // Add-ons are optional tool sets for the sandbox (see package addons). The ones
@@ -18,15 +19,26 @@ func (s *Server) enabledAddons() []string {
 	return addons.Clean(strings.Split(v, ","))
 }
 
-// sessionRunner is the runner new runs use, and the guide added to the agent's
-// prompt: with add-ons on, sandboxes start in the image that has them (built
+// sessionRunner is the runner new runs use, and the guides the agent is
+// given: with add-ons on, sandboxes start in the image that has them (built
 // on this host when needed); otherwise the sandbox image from Settings.
-func (s *Server) sessionRunner(sb Sandbox) (runner.Runner, string) {
+func (s *Server) sessionRunner(sb Sandbox) (runner.Runner, []workflow.Guide) {
 	on := s.enabledAddons()
 	if len(on) == 0 {
-		return s.runnerFactory(sb), ""
+		return s.runnerFactory(sb), nil
 	}
-	return addonRunner{s: s, sb: sb, ids: on}, addons.Guide(on)
+	return addonRunner{s: s, sb: sb, ids: on}, addonGuides(on)
+}
+
+// addonGuides are the guides for the add-ons ids: each one's whole guide goes
+// in the prompt only for a task that mentions its words.
+func addonGuides(ids []string) []workflow.Guide {
+	var out []workflow.Guide
+	for _, id := range addons.Clean(ids) {
+		a, _ := addons.Lookup(id)
+		out = append(out, workflow.Guide{ID: a.ID, Name: a.Name, Brief: a.Summary, Text: a.Guide, Words: a.Words})
+	}
+	return out
 }
 
 type addonView struct {

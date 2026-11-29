@@ -47,9 +47,13 @@ type Options struct {
 	MemoryTimeout time.Duration
 	// Tools are what the agent may ask Unire to do (see package tools). Empty means none.
 	Tools []tools.Tool
-	// Guide describes extra tools in the sandbox image (add-ons). It is added
-	// after the tool list; empty adds nothing.
+	// Guide describes extra tools in the sandbox image. It is added after the
+	// tool list; empty adds nothing.
 	Guide string
+	// Guides are the add-ons in the sandbox image: each goes in the prompt whole
+	// when the task needs it, and as one line pointing at its file otherwise
+	// (see guide.go). They come after Guide.
+	Guides []Guide
 	// Ask shows the agent's questions to the owner (the ask tool). AskPoll is how
 	// often the sandbox is checked for new ones; zero means two seconds.
 	Ask     AskFunc
@@ -292,6 +296,14 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 	if opt.Guide != "" && prompt != "" {
 		prompt += "\n\n---\n\n" + opt.Guide
 	}
+	var written map[string]bool
+	if len(opt.Guides) > 0 && (prompt != "" || opt.Fallback != "") {
+		written = w.writeGuides(ctx, opt.Guides)
+	}
+	if g, full := guidePrompt(opt.Guides, spec.Prompt, written); g != "" && prompt != "" {
+		prompt += "\n\n---\n\n" + g
+		logGuides(opt.Err, full, len(opt.Guides))
+	}
 	// The prompt for a fresh conversation, if the saved one cannot be carried on, gets the
 	// same memory, tools and note on where the code is.
 	if fb := opt.Fallback; fb != "" {
@@ -303,6 +315,9 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 		}
 		if opt.Guide != "" {
 			fb += "\n\n---\n\n" + opt.Guide
+		}
+		if g, _ := guidePrompt(opt.Guides, opt.Fallback, written); g != "" {
+			fb += "\n\n---\n\n" + g
 		}
 		w.opt.Fallback = fb
 	}

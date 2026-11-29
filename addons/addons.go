@@ -1,7 +1,8 @@
 // Package addons lists optional tool sets the owner can turn on in Settings.
 // Add-ons are independent and combine: Unire builds one image FROM the normal
 // sandbox image with every add-on that is turned on (Dockerfile and Context
-// below), and adds each one's guide to the agent's prompt.
+// below), and tells the agent about each one: its whole guide for a task that
+// mentions its Words, one line and where to read the guide otherwise.
 //
 // An add-on is a folder here with an install.sh (run as root during the image
 // build, with the folder copied to /opt/unire-addons/<id>) and whatever files
@@ -33,6 +34,10 @@ type Addon struct {
 	// Env is set in the image after the add-on is installed (sorted by key).
 	Env   map[string]string `json:"-"`
 	Guide string            `json:"-"` // what the agent is told
+	// Words are what a task mentions when it needs this add-on (whole words, any
+	// case). Such a task gets Guide in its prompt; any other gets Summary and
+	// where to read Guide, so unrelated chats are not filled with it.
+	Words []string `json:"-"`
 }
 
 // Print3D is 3D modelling, mesh checks and slicing for 3D printing.
@@ -56,6 +61,10 @@ var Print3D = Addon{
 		"- unire-enclosure <board.json> <outdir> - two-part electronics enclosure; unire-mesh-check <stl> - mesh validity.\n" +
 		"- unire-slice <model.stl> <out.gcode> [--material pla|petg|tpu] [--infill N] - CuraEngine slice with a generic printer: use it for time and filament estimates only.\n\n" +
 		"Limits to tell the owner: organic or sculpted shapes from a photo are not possible here; a photo plus real measurements works for simple geometric parts. The G-code is not for their printer: they should slice the STL in their own slicer. Nothing is checked physically, so say a first print is a test fit. Never send anything to a printer.\n",
+	Words: []string{"3d", "3d-print", "stl", "stls", "step file", "openscad", "build123d", "trimesh", "cad",
+		"printable", "printer", "printers", "3d printing", "filament", "slicer", "gcode", "g-code", "mesh", "meshes",
+		"enclosure", "enclosures", "lithophane", "relief", "drone", "bracket", "brackets", "3mf", "pla", "petg", "tpu",
+		"infill", "millimetres", "millimeters", "unire-3d", "unire-enclosure", "unire-slice"},
 }
 
 // CAD is electronics (KiCad) and CAD/CAM (FreeCAD). It does not need Print3D;
@@ -69,6 +78,9 @@ var CAD = Addon{
 		"- kicad-cli pcb drc|export gerbers|export step and kicad-cli sch erc - check and export KiCad boards. unire-kicad-check <board.kicad_pcb> runs DRC.\n" +
 		"- freecadcmd -c \"<python>\" or freecadcmd script.py - headless FreeCAD (Python API) for STEP work and Path CAM toolpaths. Do not run freecadcmd --version: it crashes; use FreeCAD.Version() in Python.\n\n" +
 		"Limits: no circuit simulation, no flight or physics simulation, no FEA. Gerbers and toolpaths need a check by the owner (fab house preview, a test cut) before they are used.\n",
+	Words: []string{"pcb", "pcbs", "kicad", "kicad-cli", "gerber", "gerbers", "freecad", "freecadcmd", "cad", "cam",
+		"schematic", "schematics", "circuit", "circuits", "electronics", "cnc", "milling", "milled", "toolpath",
+		"toolpaths", "drc", "erc", "footprint", "footprints", "solder", "dxf", "laser", "step file"},
 }
 
 // All is every add-on, in the order Settings shows them and the image installs

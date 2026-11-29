@@ -106,8 +106,8 @@ func TestAddonsAreBuiltIntoOneImageAndToldToTheAgent(t *testing.T) {
 	e := newEnv(t)
 	e.setup()
 	base := e.srv.sandbox().Image
-	if cfg := e.srv.sessionConfig(); cfg.Guide != "" {
-		t.Fatalf("no add-ons, guide %q", cfg.Guide)
+	if cfg := e.srv.sessionConfig(); len(cfg.Guides) != 0 {
+		t.Fatalf("no add-ons, guides %+v", cfg.Guides)
 	} else if _, ok := cfg.Runner.(addonRunner); ok {
 		t.Fatal("no add-ons must use the plain runner")
 	}
@@ -122,8 +122,8 @@ func TestAddonsAreBuiltIntoOneImageAndToldToTheAgent(t *testing.T) {
 		t.Fatalf("%d builds, first:\n%s", f.buildCount(), b)
 	}
 	cfg := e.srv.sessionConfig()
-	if _, ok := cfg.Runner.(addonRunner); !ok || !strings.Contains(cfg.Guide, "unire-3d") || !strings.Contains(cfg.Guide, "kicad-cli") {
-		t.Fatalf("runner %T, guide %q", cfg.Runner, cfg.Guide)
+	if _, ok := cfg.Runner.(addonRunner); !ok || len(cfg.Guides) != 2 || !strings.Contains(cfg.Guides[0].Text, "unire-3d") || !strings.Contains(cfg.Guides[1].Text, "kicad-cli") {
+		t.Fatalf("runner %T, guides %+v", cfg.Runner, cfg.Guides)
 	}
 	ctx := context.Background()
 	img, err := e.srv.addonBuilds.image(ctx, ctx, &e.srv.bgWG, base, []string{"3d-print", "cad"}, true, nil)
@@ -151,8 +151,8 @@ func TestAddonsAreBuiltIntoOneImageAndToldToTheAgent(t *testing.T) {
 
 	// Off again: plain runner, no guide.
 	e.do("PUT", "/api/addons", map[string]any{"enabled": []string{}})
-	if cfg := e.srv.sessionConfig(); cfg.Guide != "" {
-		t.Errorf("turned off, guide %q", cfg.Guide)
+	if cfg := e.srv.sessionConfig(); len(cfg.Guides) != 0 {
+		t.Errorf("turned off, guides %+v", cfg.Guides)
 	}
 	if code, _ := e.do("PUT", "/api/addons", map[string]any{"enabled": []string{"rootkit"}}); code != 400 {
 		t.Errorf("unknown add-on = %d", code)

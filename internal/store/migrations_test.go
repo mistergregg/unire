@@ -100,3 +100,15 @@ func TestADatabaseFromTheBuildWithReorderedMigrationsStillOpens(t *testing.T) {
 	}
 	openWith(t, reordered)
 }
+
+// A database from main before automations (version 16, merged_at last) gets the
+// automations tables and their time zone column as 17 and 18.
+func TestADatabaseFromBeforeAutomationsUpgrades(t *testing.T) {
+	st := openWith(t, migrations[:16])
+	if _, err := st.DB().Exec(`SELECT time_zone, next_run FROM automations`); err != nil {
+		t.Errorf("automations is there with its time zone: %v", err)
+	}
+	if _, err := st.DB().Exec(`SELECT note FROM automation_runs`); err != nil {
+		t.Errorf("automation_runs is there: %v", err)
+	}
+}

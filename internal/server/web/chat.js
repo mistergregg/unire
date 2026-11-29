@@ -5,6 +5,45 @@
 // the branch the one before pushed; the server chains them. Uses helpers from
 // app.js and sessions.js.
 
+// Claude Code reports rate-limit reset times in the sandbox's timezone (UTC),
+// e.g. "resets 3:10am (UTC)" or "resets Nov 21, 6:50am (UTC)". Convert them to
+// the viewer's local timezone using the event's timestamp as the reference date.
+const UTC_RESET_RE = /\bresets\s+(?:([A-Za-z]{3})\s+(\d{1,2}),?\s+)?(\d{1,2})(?::(\d{2}))?(am|pm)\s*\(UTC\)/g;
+const RESET_MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+
+function formatLocalResets(text, eventTs) {
+  if (!text || !text.includes("(UTC)")) return text;
+  const refMs = typeof eventTs === "number" && eventTs > 0 ? eventTs * 1000 : Date.now();
+  const ref = new Date(refMs);
+  return text.replace(UTC_RESET_RE, (match, monStr, dayStr, hStr, mStr, ampm) => {
+    const hour = parseInt(hStr, 10);
+    const minute = mStr ? parseInt(mStr, 10) : 0;
+    if (hour < 1 || hour > 12 || minute > 59) return match;
+    const hour24 = (hour % 12) + (ampm.toLowerCase() === "pm" ? 12 : 0);
+    let d;
+    if (monStr) {
+      const mon = RESET_MONTHS[monStr.toLowerCase()];
+      const day = parseInt(dayStr, 10);
+      if (mon === undefined || day < 1 || day > 31) return match;
+      d = new Date(Date.UTC(ref.getUTCFullYear(), mon, day, hour24, minute, 0, 0));
+      if (d.getUTCMonth() !== mon) return match;
+      if (d.getTime() < refMs - 48 * 3600 * 1000) {
+        d = new Date(Date.UTC(ref.getUTCFullYear() + 1, mon, day, hour24, minute, 0, 0));
+      }
+    } else {
+      d = new Date(Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth(), ref.getUTCDate(), hour24, minute, 0, 0));
+      if (d.getTime() < refMs - 5 * 60 * 1000) {
+        d = new Date(Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth(), ref.getUTCDate() + 1, hour24, minute, 0, 0));
+      }
+    }
+    const sameLocalDay = d.getFullYear() === ref.getFullYear() && d.getMonth() === ref.getMonth() && d.getDate() === ref.getDate();
+    if (!monStr && sameLocalDay) {
+      return "resets " + d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+    }
+    return "resets " + d.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+  });
+}
+
 // ---- the agent's text, shown as formatted text ----
 // Built from DOM nodes and textContent only, so nothing the agent prints is
 // ever parsed as HTML. Links open only when they are http(s); anything else
@@ -170,7 +209,8 @@ function logLine(e) {
     }
     return line;
   }
-  return el("div", { class: "l-" + e.kind }, e.kind === "log" ? "· " + e.text : e.text);
+  const text = formatLocalResets(e.text, e.ts);
+  return el("div", { class: "l-" + e.kind }, e.kind === "log" ? "· " + text : text);
 }
 
 // ---- the conversation ----
@@ -390,7 +430,7 @@ function renderAnswer(t) {
 function addEvents(t, events) {
   let textChanged = false;
   for (const e of events) {
-    if (e.kind === "out") { t.text += (t.text ? "\n" : "") + e.text; textChanged = true; continue; }
+    if (e.kind === "out") { t.text += (t.text ? "\n" : "") + formatLocalResets(e.text, e.ts); textChanged = true; continue; }
     if (e.kind === "ask") { askCard(t, e); continue; }
     if (e.kind === "answer") { answerCard(t, e); continue; }
     if (e.kind === "share") { shareCard(t, e); continue; }
@@ -401,7 +441,7 @@ function addEvents(t, events) {
     if (e.kind === "prtitle" || e.kind === "prbody") continue; // what the agent suggests for a pull request, used when you are asked
     t.steps.append(logLine(e));
     t.count++;
-    if (e.kind === "log") t.lastStep = e.text;
+    if (e.kind === "log") t.lastStep = formatLocalResets(e.text, e.ts);
     if (e.kind === "blocked") { t.activity.open = true; t.needsLook = true; } // something needs the owner's attention
   }
   if (events.length) t.steps.scrollTop = t.steps.scrollHeight;
@@ -420,7 +460,7 @@ async function finishTurn(t) {
   renderAnswer(t);
   const bits = [];
   if (t.s.status === "failed" || t.s.status === "interrupted" || t.s.status === "stopped") {
-    bits.push(el("span", { class: t.s.status === "failed" ? "err" : "" }, t.s.status + (t.s.error ? ": " + t.s.error : "")));
+    bits.push(el("span", { class: t.s.status === "failed" ? "err" : "" }, t.s.status + (t.s.error ? ": " + formatLocalResets(t.s.error, t.s.updatedAt || t.s.createdAt) : "")));
   }
   if (t.s.pushed && t.s.pushed.length) {
     bits.push(el("span", {}, "Pushed ", el("code", {}, t.s.branch), " to " + t.s.pushed.join(", ")));

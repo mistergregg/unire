@@ -1,0 +1,20 @@
+# One line per migration that databases may already have run: its number and the start of its sha256.
+# Never edit or remove a line. TestMigrationsOnlyGrowAtTheEnd prints the line for a new migration.
+1 32da5c5db62e11bc
+2 e230c531b05fdec0
+3 fa5e099eaf6ae625
+4 957cf1d8ab118e35
+5 1a0b6d0beec68b2d
+6 03ca321fde151925
+7 1ba83d9ee388e417
+8 2aa51d52c6e3e452
+9 c3cc81214d51385b
+10 ee20593513c58d06
+11 e8d0b1281cef0623
+12 dd03338d4ce36431
+13 3cb46774f456c55a
+14 89b68ab6c9b698d3
+15 5ad532036094d9a1
+16 934362f8c7d54f80
+17 598a168c809f1a35
+18 bd1563391717b536

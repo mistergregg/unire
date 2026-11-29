@@ -13,8 +13,10 @@ import (
 	_ "modernc.org/sqlite" // pure-Go SQLite driver
 )
 
-// migrations are applied in order, once each. Never edit an existing entry:
-// add a new one, so upgrading never loses data.
+// migrations are applied in order, once each, and a database records how many it
+// has. Never edit, remove or insert between existing entries: add new ones at the
+// end, or databases that already ran the old list skip or repeat migrations
+// (TestMigrationsOnlyGrowAtTheEnd checks this against testdata/migrations.sum).
 var migrations = []string{
 	// 1: foundation
 	`CREATE TABLE settings (
@@ -136,7 +138,6 @@ var migrations = []string{
 	// 11: when a pull request's title and description were last set (0: when it was opened), so a later turn that
 	// pushes to its branch can offer to update them
 	`ALTER TABLE pull_requests ADD COLUMN described_at INTEGER NOT NULL DEFAULT 0;`,
-	`ALTER TABLE pull_requests ADD COLUMN merged_at INTEGER NOT NULL DEFAULT 0;`,
 	// 12: the agent's own conversation id for each turn (its session or thread), so a reply by the same agent
 	// carries that conversation on and remembers everything said and done in it
 	`ALTER TABLE sessions ADD COLUMN agent_conv TEXT NOT NULL DEFAULT '';`,
@@ -157,6 +158,8 @@ var migrations = []string{
 		models     TEXT NOT NULL DEFAULT '[]',
 		updated_at INTEGER NOT NULL
 	);`,
+	// 16: when a pull request was first seen merged, so pushes made while it was open are not offered again
+	`ALTER TABLE pull_requests ADD COLUMN merged_at INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // DBFileName is the database file inside the data directory.

@@ -38,6 +38,7 @@ const ICONS = {
   close: '<path d="M18 6L6 18M6 6l12 12"/>',
   share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>',
   external: '<path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>',
+  palette: '<circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16c3.3 0 6-2.7 6-6 0-4.9-4.5-8.6-10-8.6z"/>',
 };
 const iconSvg = (name) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + (ICONS[name] || "") + "</svg>";
 function iconTile(name, small) {
@@ -197,10 +198,22 @@ async function navigateHash() {
 }
 
 let typeInfos = [];
+async function loadAppearance() {
+  try {
+    const a = await api("GET", "/api/appearance");
+    if (a && a.customized) {
+      if (typeof setUnireTheme === "function") setUnireTheme(a.theme);
+      if (typeof setUnireScheme === "function") setUnireScheme(a.scheme);
+      syncThemePicker();
+      syncSchemePicker();
+    }
+  } catch (_) {}
+}
 async function enter() {
   typeInfos = await api("GET", "/api/types");
   $("f-type").replaceChildren(...typeInfos.map((t) => el("option", { value: t.type }, t.label)));
   updateUrlHint();
+  loadAppearance();
   await navigateHash();
 }
 window.addEventListener("hashchange", () => {
@@ -379,12 +392,40 @@ function syncThemePicker() {
     btn.setAttribute("aria-checked", String(active));
   });
 }
+function syncSchemePicker() {
+  const picker = $("scheme-picker");
+  if (!picker || typeof getUnireScheme !== "function") return;
+  const cur = getUnireScheme();
+  picker.querySelectorAll("[data-scheme-choice]").forEach((btn) => {
+    const active = btn.dataset.schemeChoice === cur;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-checked", String(active));
+  });
+}
+async function saveAppearance() {
+  if (typeof getUnireTheme !== "function" || typeof getUnireScheme !== "function") return;
+  try {
+    await api("PUT", "/api/appearance", { theme: getUnireTheme(), scheme: getUnireScheme() });
+  } catch (err) {
+    banner(err && err.message ? err.message : "Could not save appearance setting.", true);
+  }
+}
 if ($("theme-picker")) {
   $("theme-picker").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-theme-choice]");
     if (!btn || typeof setUnireTheme !== "function") return;
     setUnireTheme(btn.dataset.themeChoice);
     syncThemePicker();
+    saveAppearance();
+  });
+}
+if ($("scheme-picker")) {
+  $("scheme-picker").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-scheme-choice]");
+    if (!btn || typeof setUnireScheme !== "function") return;
+    setUnireScheme(btn.dataset.schemeChoice);
+    syncSchemePicker();
+    saveAppearance();
   });
 }
 
@@ -435,7 +476,9 @@ async function openSettings(tab) {
   show("settings");
   selectSettingsTab(tab || activeSettingsTab, true);
   syncThemePicker();
+  syncSchemePicker();
   await Promise.all([
+    loadAppearance(),
     api("GET", "/api/sandbox").then(fillSandbox),
     api("GET", "/api/addons").then(fillAddons),
     api("GET", "/api/limits").then(fillLimits),

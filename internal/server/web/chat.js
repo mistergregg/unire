@@ -394,7 +394,7 @@ function addEvents(t, events) {
     if (e.kind === "ask") { askCard(t, e); continue; }
     if (e.kind === "answer") { answerCard(t, e); continue; }
     if (e.kind === "share") { shareCard(t, e); continue; }
-    if (e.kind === "automation") { proposalCard(t, e); continue; }
+    if (e.kind === "automation") { automationProposalCard(t, e); continue; }
     if (e.kind === "attach") { attachedCard(t, e); continue; }
     if (e.kind === "steer") { steerCard(t, e); continue; }
     if (e.kind === "steerstate") { steerState(t, e); continue; }
@@ -825,13 +825,13 @@ $("s-delete").addEventListener("click", () => {
 // An "automation" event is the proposal as JSON (the fields of POST /api/automations,
 // merging off). Nothing exists until the owner presses Save; Edit opens the
 // Automations page with it filled in.
-function proposalCard(t, e) {
+function automationProposalCard(t, e) {
   let p;
   try { p = JSON.parse(e.text); } catch (_) { return; }
   const when = p.everyMinutes
     ? (p.everyMinutes % 60 === 0 ? "every " + (p.everyMinutes === 60 ? "hour" : p.everyMinutes / 60 + " hours") : "every " + p.everyMinutes + " minutes")
     : "every day at " + p.dailyAt + " (your time)";
-  const limits = [p.maxPerDay ? "at most " + p.maxPerDay + " runs a day" : "no daily limit",
+  const limits = [p.maxPerDay ? "at most " + p.maxPerDay + (p.maxPerDay === 1 ? " run" : " runs") + " a day" : "no daily limit",
     p.maxUsage ? "skips at " + p.maxUsage + "% usage" : "no usage limit", "does not merge pull requests"];
   const status = el("span", { class: "muted small" });
   const save = el("button", { type: "button", class: "primary tiny" }, "Save automation");

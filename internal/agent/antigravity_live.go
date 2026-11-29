@@ -62,13 +62,17 @@ type antigravityLive struct {
 // every message the agent wrote during the turn ("I have started the tests and will
 // check them…", then the summary), so the chat read like a log. Claude's result is
 // its last message only; this does the same: when the response ends with the
-// agent's last message, that message is the answer. Otherwise the response is kept.
+// agent's last message, as a whole line of it, that message is the answer.
+// Otherwise the response is kept.
 func finalAnswer(response string, last ...string) string {
 	r := strings.TrimSpace(response)
 	best := ""
 	for _, l := range last {
 		l = strings.TrimSpace(l)
-		if l != "" && len(l) < len(r) && strings.HasSuffix(r, l) && len(l) > len(best) {
+		// The candidate must start a line of the response: a piece of a message
+		// (the last streamed chunk) can also end the response, and showing it
+		// would cut the start of the answer off.
+		if l != "" && len(l) < len(r) && strings.HasSuffix(r, l) && len(l) > len(best) && r[len(r)-len(l)-1] == '\n' {
 			best = l
 		}
 	}

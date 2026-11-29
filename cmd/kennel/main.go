@@ -12,11 +12,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mistergregg/unire/internal/agent"
-	"github.com/mistergregg/unire/internal/runner"
-	"github.com/mistergregg/unire/internal/server"
-	"github.com/mistergregg/unire/internal/session"
-	"github.com/mistergregg/unire/internal/workflow"
+	"github.com/mistergregg/kennel/internal/agent"
+	"github.com/mistergregg/kennel/internal/envvar"
+	"github.com/mistergregg/kennel/internal/runner"
+	"github.com/mistergregg/kennel/internal/server"
+	"github.com/mistergregg/kennel/internal/session"
+	"github.com/mistergregg/kennel/internal/workflow"
 )
 
 type repoFlags []string
@@ -45,15 +46,15 @@ func main() {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, `usage:
-  unire serve [--addr 127.0.0.1:8080] [--data ./data]    start the web dashboard
-  unire run --repo <url|path>[#base] --task <name> [--prompt <text>] [flags]`)
+  kennel serve [--addr 127.0.0.1:8080] [--data ./data]    start the web dashboard
+  kennel run --repo <url|path>[#base] --task <name> [--prompt <text>] [flags]`)
 	os.Exit(2)
 }
 
 func serve(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	addr := fs.String("addr", "127.0.0.1:8080", "listen address (keep it on localhost or a private network)")
-	data := fs.String("data", "./data", "directory for the database (unire.db) and master key")
+	data := fs.String("data", "./data", "directory for the database (kennel.db) and master key")
 	_ = fs.Parse(args)
 
 	s, err := server.New(*data)
@@ -70,7 +71,7 @@ func serve(args []string) error {
 		defer cancel()
 		_ = srv.Shutdown(shutdown)
 	}()
-	fmt.Fprintf(os.Stderr, "Unire dashboard on http://%s (data in %s)\n", *addr, *data)
+	fmt.Fprintf(os.Stderr, "Kennel dashboard on http://%s (data in %s)\n", *addr, *data)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		return err
 	}
@@ -86,8 +87,8 @@ func run(args []string) error {
 	agentName := fs.String("agent", "claude", "agent to run: "+strings.Join(agent.Names(), ", "))
 	model := fs.String("model", "", "model name (empty uses the agent's default)")
 	mode := fs.String("mode", agent.HandsOff, "hands-off or ask-first")
-	image := fs.String("image", "unire-sandbox", "sandbox image")
-	creds := fs.String("creds", "unire-creds-claude", "docker volume holding the agent login")
+	image := fs.String("image", "kennel-sandbox", "sandbox image")
+	creds := fs.String("creds", "kennel-creds-claude", "docker volume holding the agent login")
 	noPush := fs.Bool("no-push", false, "commit but do not push")
 	memory := fs.String("memory", "", "container memory limit, e.g. 4g")
 	cpus := fs.String("cpus", "", "container CPU limit, e.g. 2")
@@ -127,7 +128,7 @@ func run(args []string) error {
 	stdin, _ := os.Stdin.Stat()
 	interactive := *prompt == "" && stdin != nil && stdin.Mode()&os.ModeCharDevice != 0
 	tokens := map[string]string{}
-	if tok := os.Getenv("UNIRE_GIT_TOKEN"); tok != "" {
+	if tok := envvar.Get("GIT_TOKEN"); tok != "" {
 		for _, r := range parsed {
 			tokens[r.Name] = tok
 		}

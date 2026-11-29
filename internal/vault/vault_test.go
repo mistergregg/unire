@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mistergregg/unire/internal/store"
+	"github.com/mistergregg/kennel/internal/store"
 )
 
 func open(t *testing.T) (*Vault, *store.Store, string) {
@@ -50,7 +50,7 @@ func TestValueNotInDatabaseFiles(t *testing.T) {
 	if err := v.Set("tok", "plain-text-marker-12345"); err != nil {
 		t.Fatal(err)
 	}
-	matches, _ := filepath.Glob(filepath.Join(dir, "unire.db*")) // db plus WAL files
+	matches, _ := filepath.Glob(filepath.Join(dir, "kennel.db*")) // db plus WAL files
 	if len(matches) == 0 {
 		t.Fatal("no database files found")
 	}

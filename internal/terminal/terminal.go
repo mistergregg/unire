@@ -11,7 +11,7 @@ import (
 	"sync"
 
 	"github.com/creack/pty"
-	"github.com/mistergregg/unire/internal/safe"
+	"github.com/mistergregg/kennel/internal/safe"
 )
 
 // Process is a running interactive command.

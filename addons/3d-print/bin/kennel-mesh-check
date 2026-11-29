@@ -1,6 +1,6 @@
 #!/bin/sh
-# unire-mesh-check: verify 3D mesh watertightness, manifold integrity, and dimensions.
-#   unire-mesh-check <model.stl>
+# kennel-mesh-check: verify 3D mesh watertightness, manifold integrity, and dimensions.
+#   kennel-mesh-check <model.stl>
 # Uses admesh if installed (Setup B), or Python trimesh (Setup A).
 
 set -e
@@ -8,12 +8,12 @@ set -e
 STL="$1"
 
 if [ -z "$STL" ]; then
-    echo "usage: unire-mesh-check <model.stl>" >&2
+    echo "usage: kennel-mesh-check <model.stl>" >&2
     exit 2
 fi
 
 if [ ! -f "$STL" ]; then
-    echo "unire-mesh-check: file not found: $STL" >&2
+    echo "kennel-mesh-check: file not found: $STL" >&2
     exit 1
 fi
 

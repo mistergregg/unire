@@ -35,8 +35,8 @@ to 5 MB each and 5 per message; the server checks the size and the count again
   an image is served only as a download (`application/octet-stream`,
   `Content-Disposition: attachment`), so an HTML or SVG file never runs in the
   page.
-- Before the agent reads the message, Unire copies the files into the sandbox at
-  `/workspace/.unire/attachments/<id>.<ext>` (outside every repo, so nothing is
+- Before the agent reads the message, Kennel copies the files into the sandbox at
+  `/workspace/.kennel/attachments/<id>.<ext>` (outside every repo, so nothing is
   committed) and adds a line to the text the agent gets: "The owner attached:
   <path> (<name>), … — open them to look." Every agent can open a file, so this
   works the same way for all of them; how a message is sent to an agent (for
@@ -61,7 +61,7 @@ Sources: [Claude streaming input](https://code.claude.com/docs/en/agent-sdk/stre
 messages are in the output of `codex app-server generate-json-schema`),
 [Antigravity headless mode](https://antigravity.google/docs/cli/headless).
 
-## What Unire does
+## What Kennel does
 
 - The agent's input is closed once it has answered everything it was given, so a
   run still ends by itself. A message that arrives after that is rejected with
@@ -81,7 +81,7 @@ first message, report its error and leave by itself):
 
 ```
 GOOS=linux go test -c -o agent.test ./internal/agent
-docker run --rm -e UNIRE_REAL_CLIS=1 -v "$PWD":/t:ro unire-sandbox sh -c 'cp /t/agent.test /tmp/ && /tmp/agent.test -test.run TestRealCLIs -test.v'
+docker run --rm -e KENNEL_REAL_CLIS=1 -v "$PWD":/t:ro kennel-sandbox sh -c 'cp /t/agent.test /tmp/ && /tmp/agent.test -test.run TestRealCLIs -test.v'
 ```
 
 A signed-in run is the one thing this does not cover: how each agent behaves
@@ -96,8 +96,8 @@ now on Antigravity twice).
 
 So the agent runs under a small wrapper (`agentWrapper`): a shell that records
 the agent's process id, runs the agent with the input passed on, and prints
-`unire-agent-exited:<code>` when it ends (it does not `exec` the agent, so it
-outlives it to say so). When Unire sees that line, or has to end the agent, it
+`kennel-agent-exited:<code>` when it ends (it does not `exec` the agent, so it
+outlives it to say so). When Kennel sees that line, or has to end the agent, it
 closes the agent's input first. To end an agent (after an interrupt that did not
 end its turn, or when a finished agent does not leave) it signals the agent and
 every process it started (the sandbox has no `ps` or `pkill`, so the tree is read
@@ -106,4 +106,4 @@ the run always carries on. Antigravity messages sent now are kept while this
 happens and go to the restarted agent together.
 
 `internal/workflow/wrapper_docker_test.go` checks all of this in a real sandbox
-(`UNIRE_DOCKER_TESTS=1`, needs the `unire-sandbox` image).
+(`KENNEL_DOCKER_TESTS=1`, needs the `kennel-sandbox` image).

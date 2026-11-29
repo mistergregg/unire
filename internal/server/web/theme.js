@@ -1,9 +1,27 @@
 "use strict";
 
+// Kennel was called Unire: carry over what the browser saved under the old
+// names (theme, panel sizes, unsent drafts). This runs first, before anything
+// reads them.
+(function () {
+  try {
+    var old = [];
+    for (var i = 0; i < localStorage.length; i++) {
+      var k = localStorage.key(i);
+      if (k && k.indexOf("unire_") === 0) old.push(k);
+    }
+    old.forEach(function (k) {
+      var nk = "kennel_" + k.slice("unire_".length);
+      if (localStorage.getItem(nk) === null) localStorage.setItem(nk, localStorage.getItem(k));
+      localStorage.removeItem(k);
+    });
+  } catch (_) {}
+})();
+
 // Apply saved theme mode and color scheme before first paint to avoid flash.
 (function () {
-  var THEME_KEY = "unire_theme";
-  var SCHEME_KEY = "unire_scheme";
+  var THEME_KEY = "kennel_theme";
+  var SCHEME_KEY = "kennel_scheme";
   var SCHEMES = ["slate", "graphite", "rose", "lavender", "forest", "amber"];
 
   function normTheme(mode) {
@@ -55,7 +73,7 @@
       if (norm === "system") localStorage.removeItem(THEME_KEY);
       else localStorage.setItem(THEME_KEY, norm);
     } catch (_) {}
-    window.dispatchEvent(new CustomEvent("unire:theme", { detail: norm }));
+    window.dispatchEvent(new CustomEvent("kennel:theme", { detail: norm }));
   }
 
   function setScheme(id) {
@@ -65,14 +83,14 @@
       if (norm === "slate") localStorage.removeItem(SCHEME_KEY);
       else localStorage.setItem(SCHEME_KEY, norm);
     } catch (_) {}
-    window.dispatchEvent(new CustomEvent("unire:scheme", { detail: norm }));
+    window.dispatchEvent(new CustomEvent("kennel:scheme", { detail: norm }));
   }
 
   applyTheme(getTheme());
   applyScheme(getScheme());
-  window.UNIRE_SCHEMES = SCHEMES.slice();
-  window.getUnireTheme = getTheme;
-  window.setUnireTheme = setTheme;
-  window.getUnireScheme = getScheme;
-  window.setUnireScheme = setScheme;
+  window.KENNEL_SCHEMES = SCHEMES.slice();
+  window.getKennelTheme = getTheme;
+  window.setKennelTheme = setTheme;
+  window.getKennelScheme = getScheme;
+  window.setKennelScheme = setScheme;
 })();

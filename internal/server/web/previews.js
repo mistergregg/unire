@@ -16,7 +16,7 @@ let previewLogsText = "";
 let previewLogsOpen = false;
 
 try {
-  const savedDev = localStorage.getItem("unire_preview_device");
+  const savedDev = localStorage.getItem("kennel_preview_device");
   if (savedDev === "phone" || savedDev === "tablet" || savedDev === "desktop") {
     previewDevice = savedDev;
   }
@@ -252,7 +252,7 @@ async function fetchPreviewLogs(p, outEl, btn) {
   const run = async () => {
     const res = await fetch("/api/sessions/" + encodeURIComponent(tailId) +
       "/previews/" + encodeURIComponent(p.repo) + "/" + encodeURIComponent(p.name) + "/logs", {
-      headers: { "X-Requested-With": "unire" },
+      headers: { "X-Requested-With": "kennel" },
       credentials: "same-origin",
     });
     if (!res.ok) throw new Error("Could not load logs (" + res.status + ")");
@@ -273,7 +273,7 @@ function renderPreviewPane() {
     container.replaceChildren(
       el("div", { class: "side-empty-msg" },
         el("p", {}, "Live previews are unavailable"),
-        el("span", { class: "muted" }, previewsData.reason || "Set UNIRE_PREVIEW_PORTS (for example 9100-9199) and publish those ports on the Unire container."),
+        el("span", { class: "muted" }, previewsData.reason || "Set KENNEL_PREVIEW_PORTS (for example 9100-9199) and publish those ports on the Kennel container."),
         el("div", { class: "item-actions" }, checkBtn)
       )
     );
@@ -293,7 +293,7 @@ function renderPreviewPane() {
     parts.push(
       el("div", { class: "side-empty-msg" },
         el("p", {}, "No previewable apps detected"),
-        el("span", { class: "muted" }, "Unire looks for a Flutter app (pubspec.yaml), a static site (index.html), or unire.preview.json in the workspace."),
+        el("span", { class: "muted" }, "Kennel looks for a Flutter app (pubspec.yaml), a static site (index.html), or kennel.preview.json in the workspace."),
         el("div", { class: "item-actions" }, checkBtn)
       )
     );
@@ -383,7 +383,7 @@ function renderPreviewPane() {
         }, spec.label);
         b.addEventListener("click", () => {
           previewDevice = key;
-          try { localStorage.setItem("unire_preview_device", key); } catch (_) {}
+          try { localStorage.setItem("kennel_preview_device", key); } catch (_) {}
           for (const sibling of devBar.querySelectorAll(".preview-dev-btn")) {
             sibling.classList.remove("active");
             sibling.setAttribute("aria-pressed", "false");

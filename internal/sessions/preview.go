@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/mistergregg/unire/internal/egress"
+	"github.com/mistergregg/kennel/internal/egress"
 )
 
 // PreviewAccess is what a preview container of a conversation needs: the
@@ -24,7 +24,7 @@ type PreviewAccess struct {
 // A preview always goes through the egress proxy, so its package downloads
 // follow the chat's network mode: "internet only" and "agent only" are applied
 // as they are, and "full access" becomes a policy that allows everything.
-// Previews need the protected network, so they are unavailable when Unire is
+// Previews need the protected network, so they are unavailable when Kennel is
 // not running in Docker with the socket mounted.
 func (m *Manager) PreviewAccess(id string) (PreviewAccess, error) {
 	s, ok, err := m.st.Session(id)

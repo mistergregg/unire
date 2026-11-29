@@ -162,12 +162,12 @@ func TestProxyAfterLogin(t *testing.T) {
 	}
 }
 
-func TestUnireCookiesNeverReachTheApp(t *testing.T) {
+func TestKennelCookiesNeverReachTheApp(t *testing.T) {
 	f := newFixture(t, func(w http.ResponseWriter, r *http.Request) {})
 	c := f.login(t)
 	<-drain(f.seen)
 	req, _ := http.NewRequest("GET", f.base+"/", nil)
-	req.Header.Set("Cookie", "unire_session=OWNERLOGIN; theme=dark; unire_other=1")
+	req.Header.Set("Cookie", "kennel_session=OWNERLOGIN; theme=dark; kennel_other=1")
 	// Add the preview cookie the jar holds as well.
 	for _, ck := range c.Jar.Cookies(req.URL) {
 		req.AddCookie(ck)
@@ -178,18 +178,18 @@ func TestUnireCookiesNeverReachTheApp(t *testing.T) {
 	}
 	resp.Body.Close()
 	got := (<-f.seen).Header.Get("Cookie")
-	if strings.Contains(got, "unire_") || strings.Contains(got, "OWNERLOGIN") {
-		t.Fatalf("Unire cookies reached the app: %q", got)
+	if strings.Contains(got, "kennel_") || strings.Contains(got, "OWNERLOGIN") {
+		t.Fatalf("Kennel cookies reached the app: %q", got)
 	}
 	if got != "theme=dark" {
 		t.Fatalf("the app's own cookie must still arrive, got %q", got)
 	}
 }
 
-func TestAppCannotSetUnireCookies(t *testing.T) {
+func TestAppCannotSetKennelCookies(t *testing.T) {
 	f := newFixture(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Add("Set-Cookie", "unire_session=; Max-Age=0; Path=/")
-		w.Header().Add("Set-Cookie", "unire_preview_1=x")
+		w.Header().Add("Set-Cookie", "kennel_session=; Max-Age=0; Path=/")
+		w.Header().Add("Set-Cookie", "kennel_preview_1=x")
 		w.Header().Add("Set-Cookie", "theme=dark; Path=/")
 	})
 	c := f.login(t)
@@ -380,12 +380,26 @@ func TestCloseAllRefusesNewPreviews(t *testing.T) {
 }
 
 func TestFilterCookieHeader(t *testing.T) {
-	got := filterCookieHeader([]string{"a=1; unire_session=zzz", "b=2;unire_x=3;  c=4"})
+	got := filterCookieHeader([]string{"a=1; kennel_session=zzz", "b=2;kennel_x=3;  c=4"})
 	if got != "a=1; b=2; c=4" {
 		t.Fatalf("got %q", got)
 	}
-	if filterCookieHeader([]string{"unire_session=zzz"}) != "" || filterCookieHeader(nil) != "" {
+	if filterCookieHeader([]string{"kennel_session=zzz"}) != "" || filterCookieHeader(nil) != "" {
 		t.Fatal("nothing left must give an empty header")
+	}
+}
+
+func TestTheOldDashboardLoginNeverReachesTheApp(t *testing.T) {
+	// A browser that used Unire still holds unire_session, sent to every port of the host.
+	if got := filterCookieHeader([]string{"unire_session=OWNERLOGIN; theme=dark; unire_preview_9100=x"}); got != "theme=dark" {
+		t.Fatalf("got %q", got)
+	}
+	h := http.Header{}
+	h.Add("Set-Cookie", "unire_session=; Max-Age=0")
+	h.Add("Set-Cookie", "theme=dark")
+	dropKennelSetCookies(h)
+	if got := h.Values("Set-Cookie"); len(got) != 1 || got[0] != "theme=dark" {
+		t.Fatalf("Set-Cookie after filtering: %q", got)
 	}
 }
 

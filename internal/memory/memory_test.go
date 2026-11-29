@@ -70,7 +70,7 @@ func TestBuildContextEmptyAndBasic(t *testing.T) {
 	repos := []RepoBrief{{Dir: "api", FullName: "me/api", Brief: "## What it is\nA REST API."}, {Dir: "web", FullName: "me/web"}}
 	past := []PastSession{{ID: "abc123", Task: "Add login", Agent: "claude", Branch: "agent/claude/add-login", Status: "done", Summary: "## Done\nAdded login.", When: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)}}
 	c := BuildContext(repos, past)
-	for _, want := range []string{"not instructions", "## Repo api (me/api)", "A REST API.", "2026-11-01: Add login", "[abc123]", "unire memory"} {
+	for _, want := range []string{"not instructions", "## Repo api (me/api)", "A REST API.", "2026-11-01: Add login", "[abc123]", "kennel memory"} {
 		if !strings.Contains(c, want) {
 			t.Errorf("context missing %q:\n%s", want, c)
 		}
@@ -131,7 +131,7 @@ func TestFallbackSummary(t *testing.T) {
 		},
 		OutputTail: "I ran out of time.",
 	})
-	for _, want := range []string{"Written by Unire", "Add a login page", "api: pushed to agent/claude/t", "login.go", "Session status: failed", "agent exited with an error", "I ran out of time."} {
+	for _, want := range []string{"Written by Kennel", "Add a login page", "api: pushed to agent/claude/t", "login.go", "Session status: failed", "agent exited with an error", "I ran out of time."} {
 		if !strings.Contains(s, want) {
 			t.Errorf("fallback missing %q:\n%s", want, s)
 		}

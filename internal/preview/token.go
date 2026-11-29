@@ -22,7 +22,7 @@ const (
 
 // Signer makes and checks short-lived tokens that say "this browser may open
 // the preview with this key". Tokens are HMACs over the key, the purpose and an
-// expiry, so nothing is stored; a restart of Unire invalidates them all.
+// expiry, so nothing is stored; a restart of Kennel invalidates them all.
 type Signer struct {
 	secret []byte
 	now    func() time.Time

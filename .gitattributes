@@ -1,5 +1,5 @@
 # Shell scripts that run inside Linux containers must keep LF line endings.
-docker/sandbox/unire text eol=lf
+docker/sandbox/kennel text eol=lf
 *.sh text eol=lf
 *.go text eol=lf
 *.js text eol=lf

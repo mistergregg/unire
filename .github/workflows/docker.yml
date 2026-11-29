@@ -34,10 +34,12 @@ jobs:
     strategy:
       matrix:
         include:
-          - name: unire
+          - name: kennel
+            legacy: unire
             context: .
             file: Dockerfile
-          - name: unire-sandbox
+          - name: kennel-sandbox
+            legacy: unire-sandbox
             context: docker/sandbox
             file: docker/sandbox/Dockerfile
     steps:
@@ -56,7 +58,11 @@ jobs:
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/${{ matrix.name }}
+          # Kennel was called Unire. Its images are published under the old names too, so an
+          # install that still pulls them keeps getting updates (and moves its data over on start).
+          images: |
+            ghcr.io/${{ github.repository_owner }}/${{ matrix.name }}
+            ghcr.io/${{ github.repository_owner }}/${{ matrix.legacy }}
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=sha,format=short
@@ -73,7 +79,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
   # Builds the sandbox image and checks the agent CLIs in it still speak the protocols
-  # Unire reads (signed out, so no logins are needed): this is what catches an agent
+  # Kennel reads (signed out, so no logins are needed): this is what catches an agent
   # update that changes its output, which is why it runs on every push.
   sandbox-smoke:
     needs: test
@@ -93,25 +99,28 @@ jobs:
             set -e
             go version; golangci-lint --version; gosec -version; gopls version
             semgrep --version; chromium --version; typescript-language-server --version
-            # unire-lsp finds a use through the real gopls
+            # kennel-lsp finds a use through the real gopls
             mkdir /tmp/p && cd /tmp/p && printf "module x\n\ngo 1.22\n" > go.mod
             printf "package x\n\nfunc Foo() {}\n\nfunc Bar() { Foo() }\n" > a.go
-            unire-lsp refs a.go:3 Foo | grep -q "a.go:5"
-            # unire-shot takes a screenshot, and refuses anything but localhost
+            kennel-lsp refs a.go:3 Foo | grep -q "a.go:5"
+            # kennel-shot takes a screenshot, and refuses anything but localhost
             printf "<h1>hi</h1>" > /tmp/p/i.html
-            unire-shot file:///tmp/p/i.html /tmp/p/o.png && test -s /tmp/p/o.png
-            ! unire-shot https://example.com /tmp/p/x.png 2>/dev/null'
-      - name: The unire tool script
+            kennel-shot file:///tmp/p/i.html /tmp/p/o.png && test -s /tmp/p/o.png
+            ! kennel-shot https://example.com /tmp/p/x.png 2>/dev/null'
+      - name: The kennel tool script
         run: |
           docker run --rm sandbox-smoke sh -c '
             set -e
-            unire name "A title" | grep -q "^ok"
-            echo "a description" | unire pr-body | grep -q "^ok"
-            grep -q "a description" /workspace/.unire-tools/pr-body
-            grep -q "A title" /workspace/.unire-tools/name
-            ! unire "Bad Name" x 2>/dev/null'
+            kennel name "A title" | grep -q "^ok"
+            echo "a description" | kennel pr-body | grep -q "^ok"
+            grep -q "a description" /workspace/.kennel-tools/pr-body
+            grep -q "A title" /workspace/.kennel-tools/name
+            # the old command name still works, for conversations from before the rename
+            unire name "Another title" | grep -q "^ok"
+            grep -q "Another title" /workspace/.kennel-tools/name
+            ! kennel "Bad Name" x 2>/dev/null'
       - name: Each agent still speaks its protocol
         run: |
           GOOS=linux go test -c -o agent.test ./internal/agent
-          docker run --rm -e UNIRE_REAL_CLIS=1 -v "$PWD":/t:ro sandbox-smoke \
+          docker run --rm -e KENNEL_REAL_CLIS=1 -v "$PWD":/t:ro sandbox-smoke \
             sh -c 'cp /t/agent.test /tmp/ && /tmp/agent.test -test.run TestRealCLIs -test.v'

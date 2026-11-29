@@ -1,4 +1,4 @@
-# Unire — Product 1 Spec
+# Kennel — Product 1 Spec
 
 Status: draft v0.1. Single-user, self-hosted. Open source (license TBD: MIT/Apache-2.0 or AGPL).
 
@@ -21,10 +21,10 @@ A self-hosted control panel for AI coding agents. Start a coding task from a bro
 - Creating new projects from templates or prompts (existing repos only).
 
 ## Single owner by design
-Each Unire instance has exactly one account, the owner's. There is no "add user" feature and first-run setup can happen only once. Agent logins, git tokens, repos, memory and sessions all belong to that one person. Reasons: subscription logins are personal and cannot be shared between people, and a shared server would mix everyone's credentials and code in one place. Someone else who wants Unire runs their own instance. If Unire is ever offered as a hosted service (product 2), the model is one isolated instance per user, each with its own database and vault, with users bringing their own agent logins or API keys.
+Each Kennel instance has exactly one account, the owner's. There is no "add user" feature and first-run setup can happen only once. Agent logins, git tokens, repos, memory and sessions all belong to that one person. Reasons: subscription logins are personal and cannot be shared between people, and a shared server would mix everyone's credentials and code in one place. Someone else who wants Kennel runs their own instance. If Kennel is ever offered as a hosted service (product 2), the model is one isolated instance per user, each with its own database and vault, with users bringing their own agent logins or API keys.
 
 ## Storage
-One SQLite file (`unire.db`) in the data directory holds settings, git servers, encrypted secrets, login sessions and, as they are built, workspaces, coding sessions, logs and memory. Schema changes are numbered migrations applied at start-up and never edited afterwards; a database from a newer version is refused, not downgraded. Backup is the data directory (or the dashboard's export).
+One SQLite file (`kennel.db`) in the data directory holds settings, git servers, encrypted secrets, login sessions and, as they are built, workspaces, coding sessions, logs and memory. Schema changes are numbered migrations applied at start-up and never edited afterwards; a database from a newer version is refused, not downgraded. Backup is the data directory (or the dashboard's export).
 
 ## Core concepts
 - **Git server**: a configured source of repos (Gitea, Forgejo, GitHub, GitLab, Bitbucket, plain git).
@@ -79,7 +79,7 @@ Goal: any agent, on any later session, knows what has been done, why, and what i
 
 Implemented:
 1. **Raw log**: session events in the database, never injected wholesale.
-2. **Session summary**: when a session finishes, Unire resumes the same agent conversation (by conversation id, never "the latest") and asks it to write a summary. Falls back to a plain summary built by Unire if the agent cannot.
+2. **Session summary**: when a session finishes, Kennel resumes the same agent conversation (by conversation id, never "the latest") and asks it to write a summary. Falls back to a plain summary built by Kennel if the agent cannot.
 3. **Repo brief**: a rolling brief per repo (at most 6000 characters), rewritten by the agent after each session, with one step of undo.
 4. **Delivery**: the briefs and the latest summaries are written, as plain markdown, to the agent's native memory file in `/workspace` (above the repos, so never committed) at the start of a session. Size budget about 4000 tokens.
 5. **Safety**: marked as background data, not instructions; secrets removed before saving; editable, clearable and deletable in the Memory tab; per-session on/off.
@@ -88,7 +88,7 @@ Implemented:
 Still to build:
 - **MCP server in the sandbox** (`get_brief`, `search_memory(query)`, `log_decision`, `add_todo`) so an agent can pull older detail on demand instead of carrying it all.
 - **Workspace memory**: how the repos of a workspace relate, and cross-repo decisions.
-- **Optional export** of the brief into the repo (committed), so memory survives outside Unire.
+- **Optional export** of the brief into the repo (committed), so memory survives outside Kennel.
 - **Memory for interactive sessions** and for agents other than Claude Code.
 
 Rules:
@@ -102,7 +102,7 @@ Rules:
 - Agent logins stored in the vault and mounted into sandboxes through one shared credentials volume per login. Milestone 0 showed this survives concurrent token refreshes; per-session copies do not. Remote workers still need a solution (long-lived token or a refresh broker).
 - Dashboard: one owner account, password login. Logins are stored in the database (only a hash of each token), last 30 days sliding, survive restarts, and can be listed and revoked per device; changing the password logs out all other devices. Intended behind Tailscale/Cloudflare Access, not the open internet.
 - Secrets are write-only: the API and UI show "token saved" and allow replacing it, never viewing it.
-- Backup: the dashboard exports a zip of the database plus the master key (unless the key is supplied through `UNIRE_MASTER_KEY`).
+- Backup: the dashboard exports a zip of the database plus the master key (unless the key is supplied through `KENNEL_MASTER_KEY`).
 - Workers dial out to the controller (no inbound ports); a compromised worker exposes only its running sessions.
 
 ## Architecture
@@ -120,7 +120,7 @@ Controller (web UI, API, DB, vault, memory, git/preview/agent plugins) talks to 
 8. Consider multi-user (product 2).
 
 ## Open questions
-- License. (Name: Unire, from the Latin/Italian "to unite". Still to verify: GitHub org, domain, npm/PyPI/Docker Hub names.)
+- License. (Name: Kennel, from the Latin/Italian "to unite". Still to verify: GitHub org, domain, npm/PyPI/Docker Hub names.)
 - Implementation language (leaning Go for controller and worker, simple web front end).
 - Credentials for remote workers (Milestone 0 covered a single machine only), and the same question for Codex and Antigravity.
 - Memory compression: which model and when, given subscription-only constraints (current plan: the session's own agent writes the summary).

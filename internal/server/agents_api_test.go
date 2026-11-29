@@ -13,9 +13,9 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/mistergregg/unire/internal/agent"
-	"github.com/mistergregg/unire/internal/runner"
-	"github.com/mistergregg/unire/internal/terminal"
+	"github.com/mistergregg/kennel/internal/agent"
+	"github.com/mistergregg/kennel/internal/runner"
+	"github.com/mistergregg/kennel/internal/terminal"
 )
 
 // RunOnce makes the fake runner answer sign-in status questions. Results come

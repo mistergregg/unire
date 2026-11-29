@@ -7,7 +7,7 @@ import (
 
 // Codex is OpenAI's coding agent (the Codex CLI). Its command line was read
 // from the CLI's own --help (codex-cli 0.169): `codex exec` runs unattended,
-// and the sandbox flags are turned off because Unire's container is the sandbox.
+// and the sandbox flags are turned off because Kennel's container is the sandbox.
 type codex struct {
 	Model string
 }

@@ -1,10 +1,10 @@
-// Package vault is an encrypted, write-only secret store kept in the Unire
+// Package vault is an encrypted, write-only secret store kept in the Kennel
 // database. Secrets go in through Set and come out only through Get, which
 // only server-side code calls. Nothing in the HTTP API returns a value; the
 // UI can see names only.
 //
 // The master key lives in master.key next to the database (or in
-// UNIRE_MASTER_KEY). That protects against leaks of the database file alone,
+// KENNEL_MASTER_KEY). That protects against leaks of the database file alone,
 // such as a copied backup or a log, not against someone who can read the
 // whole data directory. On a shared machine, supply the key through the
 // environment or a Docker secret.
@@ -23,6 +23,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/mistergregg/kennel/internal/envvar"
 )
 
 // KeyFileName is the master key file inside the data directory.
@@ -58,13 +60,13 @@ func Open(db *sql.DB, keyDir string) (*Vault, error) {
 
 // KeyInFile reports whether the master key is stored in a file (so a backup
 // must include it) and not supplied through the environment.
-func KeyInFile() bool { return strings.TrimSpace(os.Getenv("UNIRE_MASTER_KEY")) == "" }
+func KeyInFile() bool { return strings.TrimSpace(envvar.Get("MASTER_KEY")) == "" }
 
 func loadKey(dir string) ([]byte, error) {
-	if h := strings.TrimSpace(os.Getenv("UNIRE_MASTER_KEY")); h != "" {
+	if h := strings.TrimSpace(envvar.Get("MASTER_KEY")); h != "" {
 		k, err := hex.DecodeString(h)
 		if err != nil || len(k) != 32 {
-			return nil, errors.New("UNIRE_MASTER_KEY must be 64 hex characters")
+			return nil, errors.New("KENNEL_MASTER_KEY must be 64 hex characters")
 		}
 		return k, nil
 	}

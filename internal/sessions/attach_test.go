@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mistergregg/unire/internal/store"
+	"github.com/mistergregg/kennel/internal/store"
 )
 
 var pngData = append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 32)...)

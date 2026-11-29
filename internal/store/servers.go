@@ -4,7 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 
-	"github.com/mistergregg/unire/internal/session"
+	"github.com/mistergregg/kennel/internal/session"
 )
 
 // GitServer is a configured git server. It holds no secret: the token lives

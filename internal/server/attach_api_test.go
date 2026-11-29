@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mistergregg/unire/internal/sessions"
+	"github.com/mistergregg/kennel/internal/sessions"
 )
 
 // attachedPaths finds the attachments a message names.

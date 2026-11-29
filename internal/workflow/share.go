@@ -11,13 +11,13 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/mistergregg/unire/internal/runner"
-	"github.com/mistergregg/unire/internal/tools"
+	"github.com/mistergregg/kennel/internal/runner"
+	"github.com/mistergregg/kennel/internal/tools"
 )
 
 // The share tool puts a file the agent wrote into the chat. In the sandbox,
-// `unire share <file>` copies it to <id>.s ("name\nkind\ncontent"); when the
-// turn ends Unire reads the copies, checks them again, and shows them as cards.
+// `kennel share <file>` copies it to <id>.s ("name\nkind\ncontent"); when the
+// turn ends Kennel reads the copies, checks them again, and shows them as cards.
 
 const shareDir = tools.Dir + "/share"
 
@@ -33,7 +33,7 @@ type Shared struct {
 // Event is the session event that shows the file in the chat: "name\nkind\ncontent".
 func (s Shared) Event() string { return s.Name + "\n" + s.Kind + "\n" + s.Content }
 
-// parseShared checks one copied file. It returns false for anything Unire should not show.
+// parseShared checks one copied file. It returns false for anything Kennel should not show.
 func parseShared(raw string) (Shared, bool) {
 	name, rest, ok := strings.Cut(raw, "\n")
 	if !ok {

@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mistergregg/unire/internal/agent/agenttest"
-	"github.com/mistergregg/unire/internal/egress"
-	"github.com/mistergregg/unire/internal/runner"
-	"github.com/mistergregg/unire/internal/store"
+	"github.com/mistergregg/kennel/internal/agent/agenttest"
+	"github.com/mistergregg/kennel/internal/egress"
+	"github.com/mistergregg/kennel/internal/runner"
+	"github.com/mistergregg/kennel/internal/store"
 )
 
 // fakeBox stands in for Docker. It records every command and lets a test
@@ -260,7 +260,7 @@ func TestLaunchSessionRunsAndLogsWithoutLeakingTokens(t *testing.T) {
 		}
 		if len(c.Argv) > 1 && c.Argv[0] == "git" && strings.Contains(strings.Join(c.Argv, " "), "clone") {
 			sawClone = true
-			if c.Env["UNIRE_GIT_TOKEN"] != token {
+			if c.Env["KENNEL_GIT_TOKEN"] != token {
 				t.Error("clone did not get the server's token")
 			}
 		}
@@ -370,7 +370,7 @@ func TestStopAndInterrupted(t *testing.T) {
 		t.Errorf("stopping a finished session = %d, want 409", code)
 	}
 
-	// A session still running when Unire restarts is marked interrupted.
+	// A session still running when Kennel restarts is marked interrupted.
 	_, b := e.launch(base, nil)
 	idB := b["id"].(string)
 	e.waitStatus(idB, "running")
@@ -385,7 +385,7 @@ func TestSandboxSettings(t *testing.T) {
 	e := newEnv(t)
 	e.setup()
 	_, body := e.do("GET", "/api/sandbox", nil)
-	if !strings.Contains(body, "unire-sandbox") || !strings.Contains(body, "docker run -it --rm -v unire-creds-claude:/home/node") {
+	if !strings.Contains(body, "kennel-sandbox") || !strings.Contains(body, "docker run -it --rm -v kennel-creds-claude:/home/node") {
 		t.Errorf("defaults = %s", body)
 	}
 	for name, sb := range map[string]map[string]string{
@@ -409,10 +409,10 @@ func TestSandboxSettings(t *testing.T) {
 }
 
 func TestSandboxImageDefaultComesFromEnvironment(t *testing.T) {
-	t.Setenv("UNIRE_SANDBOX_IMAGE", "ghcr.io/example/unire-sandbox:latest")
+	t.Setenv("KENNEL_SANDBOX_IMAGE", "ghcr.io/example/kennel-sandbox:latest")
 	e := newEnv(t)
 	e.setup()
-	if _, body := e.do("GET", "/api/sandbox", nil); !strings.Contains(body, `"image":"ghcr.io/example/unire-sandbox:latest"`) {
+	if _, body := e.do("GET", "/api/sandbox", nil); !strings.Contains(body, `"image":"ghcr.io/example/kennel-sandbox:latest"`) {
 		t.Errorf("env default ignored: %s", body)
 	}
 	// A saved value wins over the environment.
@@ -490,7 +490,7 @@ func TestSessionNetworkModes(t *testing.T) {
 
 func TestProtectedModesRefusedWithoutProtection(t *testing.T) {
 	e := newEnv(t)
-	e.info = egress.Info{Reason: "Unire is not running in a Docker container"}
+	e.info = egress.Info{Reason: "Kennel is not running in a Docker container"}
 	e.restart()
 	base := withServer(t, e, "tok")
 
@@ -1211,7 +1211,7 @@ func TestListSessionsKeepsOlderConversationAfterManyTurns(t *testing.T) {
 	if err := st.AddPullRequest(store.PullRequest{
 		RootID:   "old-pr",
 		ServerID: "srv",
-		Repo:     "greg/unire",
+		Repo:     "greg/kennel",
 		Number:   34,
 		Branch:   "agent/claude/old-pr",
 		Title:    "PR 34",

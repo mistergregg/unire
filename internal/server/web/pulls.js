@@ -1,6 +1,6 @@
 "use strict";
 
-// Pull requests of the open conversation: Unire asks whether to open one for a
+// Pull requests of the open conversation: Kennel asks whether to open one for a
 // branch the agent pushed, then follows it (its state, checks and comments) and
 // can hand a failing check or a review comment back to the agent as a reply.
 // Uses the helpers from app.js and chat.js.
@@ -12,7 +12,7 @@ const proposalEls = new Map(); // a proposal card is kept between refreshes, so 
 const updateEls = new Map(); // the same for the form that updates a pull request's text
 
 // "Not now" is remembered in this browser, per conversation and branch.
-const DISMISSED = "unire.pr.dismissed";
+const DISMISSED = "kennel.pr.dismissed";
 function dismissed() {
   try { return new Set(JSON.parse(localStorage.getItem(DISMISSED) || "[]")); } catch (_) { return new Set(); }
 }
@@ -75,7 +75,7 @@ function commentsMessage(p) {
     return "- " + c.author + where + ": " + body;
   }).join("\n");
   return "People commented on the pull request for " + p.repo + " (#" + p.number + "):\n" + list +
-    "\n\nAddress what needs a change on the same branch, push, and say what you did with `unire pr-reply`.";
+    "\n\nAddress what needs a change on the same branch, push, and say what you did with `kennel pr-reply`.";
 }
 
 function pullCard(p) {
@@ -326,7 +326,7 @@ $("s-fork").addEventListener("click", () => guarded($("s-fork"), async () => {
   });
 }));
 
-// Whether Unire starts a fix by itself when this conversation's pull request fails its
+// Whether Kennel starts a fix by itself when this conversation's pull request fails its
 // checks: it reads why from the CI log, tells the agent, and the agent pushes a fix.
 function autoFixRow() {
   const box = el("input", { type: "checkbox", id: "autofix-box" });
@@ -339,7 +339,7 @@ function autoFixRow() {
   return el("label", { class: "pr-auto" }, box,
     el("span", { class: "pr-auto-text" },
       el("span", { class: "pr-auto-title" }, "Fix failing checks and keep the branch up to date"),
-      el("span", { class: "muted pr-auto-sub" }, "Unire reads why they failed and asks the agent to fix it, up to " + (pullsData.maxFix || 4) + " tries per pull request, starting over each time you reply.")));
+      el("span", { class: "muted pr-auto-sub" }, "Kennel reads why they failed and asks the agent to fix it, up to " + (pullsData.maxFix || 4) + " tries per pull request, starting over each time you reply.")));
 }
 
 // A later turn pushed to this pull request's branch, so the pull request already has the

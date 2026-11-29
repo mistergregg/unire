@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mistergregg/unire/internal/agent"
-	"github.com/mistergregg/unire/internal/agent/agenttest"
-	"github.com/mistergregg/unire/internal/memory"
-	"github.com/mistergregg/unire/internal/runner"
-	"github.com/mistergregg/unire/internal/session"
-	"github.com/mistergregg/unire/internal/tools"
+	"github.com/mistergregg/kennel/internal/agent"
+	"github.com/mistergregg/kennel/internal/agent/agenttest"
+	"github.com/mistergregg/kennel/internal/memory"
+	"github.com/mistergregg/kennel/internal/runner"
+	"github.com/mistergregg/kennel/internal/session"
+	"github.com/mistergregg/kennel/internal/tools"
 )
 
 // fakeSandbox plays a sandbox: git answers, files can be written and read,
@@ -259,7 +259,7 @@ func TestTokenNeverReachesAgentAndPushHappens(t *testing.T) {
 		}
 		if contains(c.Argv, "push") {
 			pushed = true
-			if c.Env["UNIRE_GIT_TOKEN"] != "tok123" {
+			if c.Env["KENNEL_GIT_TOKEN"] != "tok123" {
 				t.Error("push should receive the token")
 			}
 		}
@@ -291,11 +291,11 @@ func TestTokenIsScopedToItsOwnHost(t *testing.T) {
 		joined := strings.Join(c.Argv, " ")
 		switch {
 		case strings.Contains(joined, "api.git"):
-			if !strings.Contains(joined, "credential.https://git.example.com.helper") || c.Env["UNIRE_GIT_TOKEN"] != "tok-a" {
+			if !strings.Contains(joined, "credential.https://git.example.com.helper") || c.Env["KENNEL_GIT_TOKEN"] != "tok-a" {
 				t.Errorf("api clone should use its own host's token only: %v env=%v", c.Argv, c.Env)
 			}
 		case strings.Contains(joined, "lib.git"):
-			if !strings.Contains(joined, "credential.https://github.com.helper") || c.Env["UNIRE_GIT_TOKEN"] != "tok-b" {
+			if !strings.Contains(joined, "credential.https://github.com.helper") || c.Env["KENNEL_GIT_TOKEN"] != "tok-b" {
 				t.Errorf("lib clone should use its own host's token only: %v env=%v", c.Argv, c.Env)
 			}
 		}
@@ -308,7 +308,7 @@ func TestNoTokenForLocalOrSSHUrls(t *testing.T) {
 	spec.Repos = []session.Repo{{Name: "api", URL: "/remotes/api"}}
 	_, _ = run(t, sb, spec, opts(map[string]string{"api": "tok"}))
 	for _, c := range sb.calls {
-		if _, ok := c.Env["UNIRE_GIT_TOKEN"]; ok {
+		if _, ok := c.Env["KENNEL_GIT_TOKEN"]; ok {
 			t.Errorf("a token was sent for a non-http URL: %v", c.Argv)
 		}
 	}
@@ -333,7 +333,7 @@ func TestNoPushSkipsPush(t *testing.T) {
 func memOpts(tokens map[string]string) Options {
 	o := opts(tokens)
 	o.Mem = &MemoryPlan{
-		Context: "# Unire project memory\n\n## Repo api (me/api)\n\nOld brief.\n",
+		Context: "# Kennel project memory\n\n## Repo api (me/api)\n\nOld brief.\n",
 		Repos:   []memory.RepoBrief{{Dir: "api", FullName: "me/api", Brief: "Old brief."}},
 	}
 	return o
@@ -467,7 +467,7 @@ func TestFallbackWhenTheAgentWritesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.SummarySource != "fallback" || !strings.Contains(res.Summary, "Written by Unire") || !strings.Contains(res.Summary, "api: pushed") ||
+	if res.SummarySource != "fallback" || !strings.Contains(res.Summary, "Written by Kennel") || !strings.Contains(res.Summary, "api: pushed") ||
 		!strings.Contains(res.Summary, "file.go") || !strings.Contains(res.Summary, "all done here") {
 		t.Errorf("fallback = %+v", res)
 	}
@@ -605,10 +605,10 @@ func TestAgentCanNameTheConversationOnlyWhenGivenTheTool(t *testing.T) {
 	if name != "Fix the login redirect" {
 		t.Errorf("name = %q, want the last request, cleaned", name)
 	}
-	if !strings.Contains(prompt, `unire name "<title>"`) {
+	if !strings.Contains(prompt, `kennel name "<title>"`) {
 		t.Errorf("the agent was not told about the tool: %q", prompt)
 	}
-	if name, prompt := withTool(nil, "sneaky"); name != "" || strings.Contains(prompt, "unire name") {
+	if name, prompt := withTool(nil, "sneaky"); name != "" || strings.Contains(prompt, "kennel name") {
 		t.Errorf("a session without the tool must ignore the request and not mention it: %q %q", name, prompt)
 	}
 	if name, _ := withTool(tools.ForNewConversation(), ""); name != "" {
@@ -632,7 +632,7 @@ func TestAddonGuideIsAddedToThePrompt(t *testing.T) {
 		}
 		return ""
 	}
-	if p := prompt("# 3D add-on\n\nuse unire-3d"); !strings.Contains(p, "# 3D add-on") || !strings.Contains(p, "# Unire tools") {
+	if p := prompt("# 3D add-on\n\nuse kennel-3d"); !strings.Contains(p, "# 3D add-on") || !strings.Contains(p, "# Kennel tools") {
 		t.Errorf("guide missing: %q", p)
 	}
 	if p := prompt(""); strings.Contains(p, "add-on") {
@@ -693,7 +693,7 @@ func TestFallbackTitleFromPR(t *testing.T) {
 }
 
 // An agent that asks the owner a question while it runs, and goes on once the
-// answer file appears (as the sandbox's `unire ask` does).
+// answer file appears (as the sandbox's `kennel ask` does).
 func TestAgentQuestionsReachTheOwnerAndTheAnswerComesBack(t *testing.T) {
 	askPath := tools.Dir + "/ask/42"
 	for _, c := range []struct {
@@ -708,7 +708,7 @@ func TestAgentQuestionsReachTheOwnerAndTheAnswerComesBack(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			sb := &fakeSandbox{outFiles: map[string]string{askPath + ".q": "Which database?\n"}}
 			sb.agentHook = func(ctx context.Context) {
-				// Like the real script: wait until Unire has written the answer.
+				// Like the real script: wait until Kennel has written the answer.
 				for i := 0; i < 500; i++ {
 					sb.mu.Lock()
 					_, done := sb.files[askPath+".a"]
@@ -910,7 +910,7 @@ func TestStreamWriterCallsOnUsage(t *testing.T) {
 	}
 }
 
-// A live tool (pr-status and the like) is answered by Unire while the agent runs,
+// A live tool (pr-status and the like) is answered by Kennel while the agent runs,
 // and only when the session was given it.
 func TestLiveToolCallsAreAnsweredOnlyWhenGiven(t *testing.T) {
 	askPath := tools.Dir + "/ask/55"
@@ -1053,7 +1053,7 @@ func TestBranchesTheAgentMadeForOtherTargetsArePushedWithTheirBase(t *testing.T)
 	}
 	var remembered bool
 	for _, c := range sb.calls {
-		if contains(c.Argv, "config") && contains(c.Argv, "branch."+main+"-release.unire-base") && contains(c.Argv, "release/1.2") {
+		if contains(c.Argv, "config") && contains(c.Argv, "branch."+main+"-release.kennel-base") && contains(c.Argv, "release/1.2") {
 			remembered = true
 		}
 	}
@@ -1101,7 +1101,7 @@ func TestTheAgentCanBringInAnotherRepoWhileItWorks(t *testing.T) {
 	for _, c := range sb.calls {
 		if contains(c.Argv, "clone") && contains(c.Argv, "https://git.example.com/me/backend.git") {
 			cloned = true
-			if c.Env["UNIRE_GIT_TOKEN"] != "tok-backend" {
+			if c.Env["KENNEL_GIT_TOKEN"] != "tok-backend" {
 				t.Errorf("the clone should use the added repo's token, got %v", c.Env)
 			}
 		}

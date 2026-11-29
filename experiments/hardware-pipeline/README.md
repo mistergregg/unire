@@ -14,22 +14,22 @@ python3 experiments/hardware-pipeline/check_enclosure.py --test
 To generate G-code and a slice summary:
 
 ```sh
-addons/3d-print/bin/unire-slice experiments/hardware-pipeline/examples/esp32/base.stl /tmp/esp32.gcode
+addons/3d-print/bin/kennel-slice experiments/hardware-pipeline/examples/esp32/base.stl /tmp/esp32.gcode
 ```
 
-`unire-slice` uses the bundled CuraEngine 4.x definition files and `profiles/petg_0.2mm.json`. The printer geometry and temperatures are generic example settings; set them for the actual printer before using the G-code. The script reports time, layer count, and material volume from CuraEngine's slice output. It does not treat the G-code header's summary fields as authoritative.
+`kennel-slice` uses the bundled CuraEngine 4.x definition files and `profiles/petg_0.2mm.json`. The printer geometry and temperatures are generic example settings; set them for the actual printer before using the G-code. The script reports time, layer count, and material volume from CuraEngine's slice output. It does not treat the G-code header's summary fields as authoritative.
 
 The Cura definition files' source, LGPL-3.0 license, retrieval date, and checksums are recorded in [`addons/3d-print/profiles/NOTICE.md`](../../addons/3d-print/profiles/NOTICE.md). The PETG profile is project-authored.
 
-## Using it in Unire
+## Using it in Kennel
 
-The tools now ship as add-ons: `addons/3d-print/` (generators, `unire-3d`, `unire-slice`, profiles) and `addons/cad/` (KiCad, FreeCAD). Turn them on in Settings, alone or together (see [`docs/addons.md`](../../docs/addons.md)); Unire builds one image with them and tells the agent about the commands. This folder keeps the examples, `check_enclosure.py`, the add-on checks in `ci/`, and the write-up.
+The tools now ship as add-ons: `addons/3d-print/` (generators, `kennel-3d`, `kennel-slice`, profiles) and `addons/cad/` (KiCad, FreeCAD). Turn them on in Settings, alone or together (see [`docs/addons.md`](../../docs/addons.md)); Kennel builds one image with them and tells the agent about the commands. This folder keeps the examples, `check_enclosure.py`, the add-on checks in `ci/`, and the write-up.
 
 ## Other 3D & hardware scenarios (drones, gadgets, CNC plates)
 
-- `unire-3d` (`mesh_tools.py`) adds `info`, `views`, `fix`, `scale`, `convert`, `dxf` (2D profile extraction for CNC/laser plates), `assemble` (multi-part interference/collision check + color-coded 4-view render), and `relief` (image-to-relief/lithophane). [`SCENARIOS.md`](SCENARIOS.md) maps each kind of request to the right tool and states its limits.
+- `kennel-3d` (`mesh_tools.py`) adds `info`, `views`, `fix`, `scale`, `convert`, `dxf` (2D profile extraction for CNC/laser plates), `assemble` (multi-part interference/collision check + color-coded 4-view render), and `relief` (image-to-relief/lithophane). [`SCENARIOS.md`](SCENARIOS.md) maps each kind of request to the right tool and states its limits.
 - `gen_drone.py` demonstrates a multi-part 2.5-inch micro-quadcopter (`examples/micro-quad/`): unibody X-frame plate exported to STL, STEP, and CNC-ready DXF, 20×20mm FC stack mockup, TPU canopy, prop-clearance math, and zero-collision assembly check.
-- `unire-slice --material pla|petg|tpu` selects bundled generic PLA, PETG, or flexible 95A TPU profiles (`profiles/`).
+- `kennel-slice --material pla|petg|tpu` selects bundled generic PLA, PETG, or flexible 95A TPU profiles (`profiles/`).
 
 ## What works
 
@@ -59,7 +59,7 @@ The three options have different costs:
 | Cache it in a persistent volume | 0 MiB in the image | about 26 s and 148 MB download once | no install if retained |
 | Install per session | 0 MiB in the image | about 26 s and 148 MB download | same cost every session |
 
-For this prototype, the best tradeoff is a persistent cache at `/home/node/.cache/unire/hardware-venv`. Unire's Docker runner mounts the same configured agent login volume at `/home/node` for each session, and Sandbox Settings expose the image and that volume name. That makes the cache survive sessions without a ~1 GiB image layer. It does share the existing login volume; a separate cache volume would need a new mount setting in Unire. The add-ons (`addons/`) bake the stack into an image built on the owner's server instead, so it is there offline and only built once per sandbox image update.
+For this prototype, the best tradeoff is a persistent cache at `/home/node/.cache/kennel/hardware-venv`. Kennel's Docker runner mounts the same configured agent login volume at `/home/node` for each session, and Sandbox Settings expose the image and that volume name. That makes the cache survive sessions without a ~1 GiB image layer. It does share the existing login volume; a separate cache volume would need a new mount setting in Kennel. The add-ons (`addons/`) bake the stack into an image built on the owner's server instead, so it is there offline and only built once per sandbox image update.
 
 The non-Python package figures in `COMPARISON.md` are apt metadata estimates collected during the earlier package audit, not measured image deltas. The current unprivileged sandbox has no apt package lists, so those figures could not be independently refreshed in this run.
 

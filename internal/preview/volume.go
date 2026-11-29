@@ -15,22 +15,22 @@ import (
 type Found struct {
 	Repo     string // the repo's folder under /workspace
 	Previews []Preview
-	// Err is set when the repo has a unire.preview.json that cannot be used.
+	// Err is set when the repo has a kennel.preview.json that cannot be used.
 	Err string
 }
 
 const (
-	marker = "@@unire-config "
-	endTag = "@@unire-end"
+	marker = "@@kennel-config "
+	endTag = "@@kennel-end"
 )
 
 // listScript prints the files that matter (one path per line), then each
-// unire.preview.json between marker lines. It runs in the workspace volume,
+// kennel.preview.json (or unire.preview.json) between marker lines. It runs in the workspace volume,
 // mounted at /ws. The listing is shallow on purpose: Detect only looks at the
 // repo root and one folder down.
 const listScript = `cd /ws || exit 1
-find . -maxdepth 3 -type f \( -name pubspec.yaml -o -name index.html -o -name unire.preview.json \) -not -path '*/node_modules/*' -not -path '*/.git/*' -print
-find . -maxdepth 2 -type f -name unire.preview.json -not -path '*/.git/*' -exec sh -c 'echo "` + marker + `$1"; cat "$1"; echo; echo "` + endTag + `"' _ {} \;`
+find . -maxdepth 3 -type f \( -name pubspec.yaml -o -name index.html -o -name kennel.preview.json -o -name unire.preview.json \) -not -path '*/node_modules/*' -not -path '*/.git/*' -print
+find . -maxdepth 2 -type f \( -name kennel.preview.json -o -name unire.preview.json \) -not -path '*/.git/*' -exec sh -c 'echo "` + marker + `$1"; cat "$1"; echo; echo "` + endTag + `"' _ {} \;`
 
 // listArgs builds the docker command that runs listScript: no network, nothing
 // writable, no extra privileges.
@@ -90,7 +90,7 @@ func foundFromListing(out string) []Found {
 			add(path, []byte(strings.Join(body, "\n")))
 		case strings.HasPrefix(line, "./"):
 			// A config listed here is replaced by its content below.
-			if !strings.HasSuffix(line, "/"+ConfigFile) {
+			if !strings.HasSuffix(line, "/"+ConfigFile) && !strings.HasSuffix(line, "/"+LegacyConfigFile) {
 				add(line, nil)
 			}
 		}

@@ -7,10 +7,10 @@ import (
 )
 
 // Antigravity is Google's Antigravity CLI (`agy`), the replacement Google points
-// to now that Gemini CLI no longer accepts personal Google accounts (Unire used
+// to now that Gemini CLI no longer accepts personal Google accounts (Kennel used
 // to carry Gemini CLI; it was removed for that reason). The command line was
 // read from the CLI's own --help (agy 1.5.9). It has since run signed in, unattended
-// and steered, on real work: it reads files and images, runs the unire tools (name,
+// and steered, on real work: it reads files and images, runs the kennel tools (name,
 // ask, share, memory, pr, pr-body), commits and pushes, and carries on its
 // conversation in a reply.
 //

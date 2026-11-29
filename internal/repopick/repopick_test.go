@@ -11,7 +11,7 @@ func repo(name string) Repo {
 
 var owned = []Repo{
 	repo("Gbreed/echotalk-mobile"), repo("Gbreed/echotalk-backend"), repo("Gbreed/gbr-client"),
-	repo("Gbreed/gbr-control-panel"), repo("Gbreed/gbr-games"), repo("mistergregg/unire"), repo("Gbreed/Gbreed-WIKI"),
+	repo("Gbreed/gbr-control-panel"), repo("Gbreed/gbr-games"), repo("mistergregg/kennel"), repo("Gbreed/Gbreed-WIKI"),
 }
 
 func names(c []Candidate) string {
@@ -28,7 +28,7 @@ func TestARepoNamedInTheTextIsPicked(t *testing.T) {
 		"look at echotalk-mobile":                   "echotalk-mobile",
 		"why is EchoTalkMobile slow":                "echotalk-mobile",
 		"update the gbr client login":               "gbr-client",
-		"add a feature to unire for pull requests":  "unire",
+		"add a feature to kennel for pull requests": "kennel",
 		"the gbr control panel has a broken menu":   "gbr-control-panel",
 	} {
 		auto := Auto(Rank(text, owned, History{}, nil, nil))

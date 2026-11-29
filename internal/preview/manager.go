@@ -63,7 +63,7 @@ type Engine interface {
 // container is created first, registered with the egress proxy, and only then
 // let go, so the app's first package download is not refused as coming from an
 // unknown address.
-const gateFile = "/tmp/.unire-go"
+const gateFile = "/tmp/.kennel-go"
 
 // gated wraps a command so it waits for gateFile.
 func gated(cmd []string) []string {
@@ -113,7 +113,7 @@ var unsafeName = regexp.MustCompile(`[^a-zA-Z0-9_.-]`)
 
 // ContainerName is the container name for a preview key (session id and preview name).
 func ContainerName(key string) string {
-	return "unire-preview-" + unsafeName.ReplaceAllString(key, "-")
+	return "kennel-preview-" + unsafeName.ReplaceAllString(key, "-")
 }
 
 // Start begins a preview in the background and returns at once. Calling it for

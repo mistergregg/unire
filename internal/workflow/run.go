@@ -19,12 +19,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/mistergregg/unire/internal/agent"
-	"github.com/mistergregg/unire/internal/memory"
-	"github.com/mistergregg/unire/internal/runner"
-	"github.com/mistergregg/unire/internal/safe"
-	"github.com/mistergregg/unire/internal/session"
-	"github.com/mistergregg/unire/internal/tools"
+	"github.com/mistergregg/kennel/internal/agent"
+	"github.com/mistergregg/kennel/internal/memory"
+	"github.com/mistergregg/kennel/internal/runner"
+	"github.com/mistergregg/kennel/internal/safe"
+	"github.com/mistergregg/kennel/internal/session"
+	"github.com/mistergregg/kennel/internal/tools"
 )
 
 // Options are settings that are not part of the session itself.
@@ -45,7 +45,7 @@ type Options struct {
 	Mem *MemoryPlan
 	// MemoryTimeout limits the memory step; zero means five minutes.
 	MemoryTimeout time.Duration
-	// Tools are what the agent may ask Unire to do (see package tools). Empty means none.
+	// Tools are what the agent may ask Kennel to do (see package tools). Empty means none.
 	Tools []tools.Tool
 	// Guide describes extra tools in the sandbox image (add-ons). It is added
 	// after the tool list; empty adds nothing.
@@ -103,8 +103,8 @@ const workspace = "/workspace"
 
 // The identity commits in the sandbox are made with, when the owner set none.
 const (
-	commitName  = "unire-agent"
-	commitEmail = "agent@unire.local"
+	commitName  = "kennel-agent"
+	commitEmail = "agent@kennel.local"
 )
 
 // credentialHelper returns git config that feeds the token from the
@@ -112,7 +112,7 @@ const (
 // repo config or the clone URL, and git will not offer it to any other host
 // (for example one named by a submodule).
 func credentialHelper(scope string) string {
-	return "credential." + scope + `.helper=!f() { echo username=unire; echo "password=$UNIRE_GIT_TOKEN"; }; f`
+	return "credential." + scope + `.helper=!f() { echo username=kennel; echo "password=$KENNEL_GIT_TOKEN"; }; f`
 }
 
 // hostScope returns "https://host" for an http(s) clone URL, or "" otherwise.
@@ -217,7 +217,7 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 	}
 	// Agents commit their own work, and git refuses to commit without a name and
 	// an address (an agent was seen failing its first commit, then inventing one).
-	// They get the identity Unire commits leftovers with, unless the owner set one.
+	// They get the identity Kennel commits leftovers with, unless the owner set one.
 	for _, kv := range [][2]string{{"user.name", commitName}, {"user.email", commitEmail}} {
 		if _, err := w.git(ctx, "", nil, "config", "--global", kv[0]); err != nil {
 			if _, err := w.git(ctx, "", nil, "config", "--global", kv[0], kv[1]); err != nil {
@@ -285,7 +285,7 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 			fmt.Fprintf(opt.Err, "memory: gave the agent project memory (%d characters in %s)\n", len(opt.Mem.Context), adapter.MemoryFile())
 		}
 	}
-	// What Unire adds for a session: its tools, and where the code is.
+	// What Kennel adds for a session: its tools, and where the code is.
 	if tp := tools.Prompt(opt.Tools); tp != "" && prompt != "" {
 		prompt += "\n\n---\n\n" + tp + "\n" + workspaceNote(spec)
 	}
@@ -450,7 +450,7 @@ type worker struct {
 	spec        session.Spec
 	conv        string            // the agent's conversation this run worked in (to carry it on next time)
 	mu          sync.Mutex        // guards what the repo tool adds while the agent runs
-	liveName    string            // title requested live via unire name
+	liveName    string            // title requested live via kennel name
 	added       []session.Repo    // repos brought in while the agent ran
 	addedTokens map[string]string // their tokens, by directory
 	addedHeads  map[string]string // where each started
@@ -469,7 +469,7 @@ func (w *worker) git(ctx context.Context, dir string, repo *session.Repo, args .
 		if tok := w.tokenFor(repo.Name); tok != "" {
 			if scope := hostScope(repo.URL); scope != "" {
 				argv = append(argv, "-c", credentialHelper(scope))
-				env["UNIRE_GIT_TOKEN"] = tok
+				env["KENNEL_GIT_TOKEN"] = tok
 			}
 		}
 	}
@@ -499,7 +499,7 @@ func workspaceNote(spec session.Spec) string {
 		}
 		b.WriteString("\n")
 	}
-	b.WriteString("\nRun git, build and test commands inside a repo's folder, and commit your work there: Unire pushes it when you finish.\n")
+	b.WriteString("\nRun git, build and test commands inside a repo's folder, and commit your work there: Kennel pushes it when you finish.\n")
 	return b.String()
 }
 
@@ -576,7 +576,7 @@ func (w *worker) finish(ctx context.Context, spec session.Spec, startHeads map[s
 			if _, err := w.git(ctx, dir, &repo, "add", "-A"); err != nil {
 				return outcomes, err
 			}
-			msg := "unire: " + spec.Task
+			msg := "kennel: " + spec.Task
 			if _, err := w.git(ctx, dir, &repo, "-c", "user.name="+commitName, "-c", "user.email="+commitEmail, "commit", "-m", msg); err != nil {
 				return outcomes, err
 			}
@@ -620,7 +620,7 @@ func (w *worker) finish(ctx context.Context, spec session.Spec, startHeads map[s
 }
 
 // rememberSession asks the agent to write down what it did. When it cannot
-// (the agent failed, timed out, or wrote nothing usable), Unire writes a plain
+// (the agent failed, timed out, or wrote nothing usable), Kennel writes a plain
 // summary from what it knows. It never returns an error: memory must not make
 // a finished session fail.
 func (w *worker) rememberSession(ctx context.Context, ad agent.Adapter, spec session.Spec, ref string,
@@ -819,7 +819,7 @@ func (w *worker) lastCommitTitle(ctx context.Context, spec session.Spec, startHe
 		subj, err := w.git(ctx, dir, &repo, "log", "-1", "--format=%s", startHead+"..HEAD")
 		if err == nil {
 			subj = strings.TrimSpace(subj)
-			if subj != "" && !strings.HasPrefix(subj, "unire: ") {
+			if subj != "" && !strings.HasPrefix(subj, "kennel: ") {
 				if clean := tools.CleanName(subj); clean != "" {
 					return clean
 				}
@@ -893,8 +893,8 @@ func (w *worker) pushExtraBranches(ctx context.Context, dir string, repo *sessio
 			base = strings.TrimPrefix(up, "origin/")
 		}
 		if base != "" {
-			_, _ = w.git(ctx, dir, repo, "config", "branch."+name+".unire-base", base)
-		} else if b, err := w.git(ctx, dir, repo, "config", "--get", "branch."+name+".unire-base"); err == nil {
+			_, _ = w.git(ctx, dir, repo, "config", "branch."+name+".kennel-base", base)
+		} else if b, err := w.git(ctx, dir, repo, "config", "--get", "branch."+name+".kennel-base"); err == nil {
 			base = strings.TrimSpace(b)
 		}
 		if err := w.pushBranch(ctx, dir, repo, name); err != nil {
@@ -1021,7 +1021,7 @@ func (w *worker) differsFromBase(ctx context.Context, dir string, repo *session.
 }
 
 // maxPushFixes is how many times the agent is asked to repair a branch that cannot
-// be pushed before Unire gives up and reports the problem.
+// be pushed before Kennel gives up and reports the problem.
 const maxPushFixes = 2
 
 // pushBranch pushes a branch, keeping it up to date first so the push is not
@@ -1193,20 +1193,20 @@ func agentCanFix(err error) bool {
 // askAgentToFixPush asks the agent, in the conversation it just worked in, to
 // repair what stopped the push, and reports whether the branch is ready to push
 // again. For a conflict the merge is left open in the working tree for it to
-// finish; Unire commits the merge if the agent only resolved the files. The agent
-// is told not to push: only Unire holds the token.
+// finish; Kennel commits the merge if the agent only resolved the files. The agent
+// is told not to push: only Kennel holds the token.
 func (w *worker) askAgentToFixPush(ctx context.Context, dir string, repo *session.Repo, name string, cause error) bool {
 	var c *conflictError
 	isConflict := errors.As(cause, &c)
 	var prompt string
 	if isConflict {
-		prompt = fmt.Sprintf("Unire tried to bring %s into your branch %s (repo %s, in %s) so the pull request stays up to date, and git stopped on conflicts in: %s.\n\n"+
+		prompt = fmt.Sprintf("Kennel tried to bring %s into your branch %s (repo %s, in %s) so the pull request stays up to date, and git stopped on conflicts in: %s.\n\n"+
 			"The merge is open in the working tree. Resolve every conflict so that both sides' intent is kept and nothing that works breaks (read both versions, do not just pick one side), run the tests if there are any, `git add` the resolved files and finish with `git commit --no-edit`. "+
-			"Do NOT run `git merge --abort`, and do not push: Unire pushes for you afterwards.",
+			"Do NOT run `git merge --abort`, and do not push: Kennel pushes for you afterwards.",
 			c.ref, name, repo.Name, dir, strings.Join(c.files, ", "))
 	} else {
-		prompt = fmt.Sprintf("Unire tried to push your branch %s (repo %s, in %s) and the server refused:\n\n%s\n\n"+
-			"Fix the repository so the push can succeed (for example: remove or shrink what the server objects to, and amend or add a commit). Do not push: Unire pushes for you afterwards, and it already fetches and merges newer commits itself.",
+		prompt = fmt.Sprintf("Kennel tried to push your branch %s (repo %s, in %s) and the server refused:\n\n%s\n\n"+
+			"Fix the repository so the push can succeed (for example: remove or shrink what the server objects to, and amend or add a commit). Do not push: Kennel pushes for you afterwards, and it already fetches and merges newer commits itself.",
 			name, repo.Name, dir, truncate(cause.Error(), 1500))
 	}
 	fresh := prompt + "\n\nThe task you were given was:\n<task>\n" + w.spec.Prompt + "\n</task>\nYou are in a new conversation: use git log and git diff to see what was done."

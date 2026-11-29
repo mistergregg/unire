@@ -1,5 +1,5 @@
 // Package gitprovider holds git server plugins. Each provider type is one
-// file that registers itself; the rest of Unire only uses this interface.
+// file that registers itself; the rest of Kennel only uses this interface.
 package gitprovider
 
 import (
@@ -197,7 +197,7 @@ func serverReason(resp *http.Response, body []byte) string {
 	}
 	trimmed := strings.TrimSpace(string(body))
 	if strings.Contains(resp.Header.Get("Content-Type"), "text/html") || strings.HasPrefix(trimmed, "<") {
-		return ". The reply was a web page, not an API answer, so a proxy or firewall in front of the server may be blocking Unire"
+		return ". The reply was a web page, not an API answer, so a proxy or firewall in front of the server may be blocking Kennel"
 	}
 	return ""
 }

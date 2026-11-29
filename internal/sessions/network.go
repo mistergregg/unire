@@ -6,11 +6,11 @@ import (
 	"net"
 	"net/url"
 
-	"github.com/mistergregg/unire/internal/agent"
-	"github.com/mistergregg/unire/internal/egress"
-	"github.com/mistergregg/unire/internal/runner"
-	"github.com/mistergregg/unire/internal/session"
-	"github.com/mistergregg/unire/internal/store"
+	"github.com/mistergregg/kennel/internal/agent"
+	"github.com/mistergregg/kennel/internal/egress"
+	"github.com/mistergregg/kennel/internal/runner"
+	"github.com/mistergregg/kennel/internal/session"
+	"github.com/mistergregg/kennel/internal/store"
 )
 
 func networkLabel(m egress.Mode) string {

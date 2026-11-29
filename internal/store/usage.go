@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/mistergregg/unire/internal/agent"
+	"github.com/mistergregg/kennel/internal/agent"
 )
 
 // SaveUsage records the latest usage limits for an agent.

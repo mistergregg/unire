@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mistergregg/unire/internal/gitprovider"
-	"github.com/mistergregg/unire/internal/pulls"
+	"github.com/mistergregg/kennel/internal/gitprovider"
+	"github.com/mistergregg/kennel/internal/pulls"
 )
 
 // getPulls returns a conversation's pull requests with their current state, and

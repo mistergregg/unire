@@ -87,7 +87,7 @@ func runArgs(s RunSpec) []string {
 	args := []string{
 		"run", "-d",
 		"--name", s.Name,
-		"--label", "unire.preview=1",
+		"--label", "kennel.preview=1",
 		"--cap-drop", "NET_RAW", "--security-opt", "no-new-privileges",
 	}
 	if s.User != "" {

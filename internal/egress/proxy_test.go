@@ -66,7 +66,7 @@ func TestHTTPToPrivateAddressIsBlocked(t *testing.T) {
 		t.Fatal(err)
 	}
 	body, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(body), "Blocked by Unire") || !strings.Contains(string(body), hostport) {
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(body), "Blocked by Kennel") || !strings.Contains(string(body), hostport) {
 		t.Errorf("got %d %q, want a 403 that names %s", resp.StatusCode, body, hostport)
 	}
 	if len(ev.blocked) != 1 || !strings.Contains(ev.blocked[0], "private network address") {

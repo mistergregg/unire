@@ -8,14 +8,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mistergregg/unire/internal/runner"
-	"github.com/mistergregg/unire/internal/safe"
-	"github.com/mistergregg/unire/internal/tools"
+	"github.com/mistergregg/kennel/internal/runner"
+	"github.com/mistergregg/kennel/internal/safe"
+	"github.com/mistergregg/kennel/internal/tools"
 )
 
 // The ask tool lets the agent put a question to the owner and wait for the
-// answer. In the sandbox, `unire ask` writes <id>.q and waits for <id>.a. While
-// the agent runs, Unire looks for new questions, hands each to Options.Ask
+// answer. In the sandbox, `kennel ask` writes <id>.q and waits for <id>.a. While
+// the agent runs, Kennel looks for new questions, hands each to Options.Ask
 // (which shows it to the owner and waits), and writes the answer file.
 
 const (
@@ -94,7 +94,7 @@ func (w *worker) serveQuestions(ctx context.Context) {
 				var answer string
 				var ok bool
 				if strings.HasPrefix(question, callPrefix) {
-					// A live tool: Unire answers it itself, only if the session was given it.
+					// A live tool: Kennel answers it itself, only if the session was given it.
 					tool, args, _ := strings.Cut(strings.TrimPrefix(question, callPrefix), "\n")
 					tool = strings.TrimSpace(tool)
 					if tool == tools.Repo.Name && w.opt.AddRepo != nil && w.hasTool(tool) {
@@ -112,7 +112,7 @@ func (w *worker) serveQuestions(ctx context.Context) {
 							}
 							ok = true
 						} else {
-							answer, ok = "unire: title cannot be empty", true
+							answer, ok = "kennel: title cannot be empty", true
 						}
 					} else if w.opt.Call != nil && w.hasTool(tool) {
 						answer, ok = w.opt.Call(ctx, tool, strings.TrimSpace(args)), true

@@ -84,7 +84,7 @@ function modelPicker(select, input, defaultLabel) {
 async function api(method, path, body) {
   const res = await fetch(path, {
     method,
-    headers: { "Content-Type": "application/json", "X-Requested-With": "unire" },
+    headers: { "Content-Type": "application/json", "X-Requested-With": "kennel" },
     body: body === undefined ? undefined : JSON.stringify(body),
     credentials: "same-origin",
   });
@@ -202,8 +202,8 @@ async function loadAppearance() {
   try {
     const a = await api("GET", "/api/appearance");
     if (a && a.customized) {
-      if (typeof setUnireTheme === "function") setUnireTheme(a.theme);
-      if (typeof setUnireScheme === "function") setUnireScheme(a.scheme);
+      if (typeof setKennelTheme === "function") setKennelTheme(a.theme);
+      if (typeof setKennelScheme === "function") setKennelScheme(a.scheme);
       syncThemePicker();
       syncSchemePicker();
     }
@@ -364,7 +364,7 @@ function fillNetwork(info) {
   networkInfo = info;
   const p = info.protection;
   $("net-status").textContent = p.available
-    ? "Network protection is active: sandboxes have no direct route out and go through Unire's filter."
+    ? "Network protection is active: sandboxes have no direct route out and go through Kennel's filter."
     : "Network protection is NOT available: " + p.reason + ". Sessions in Internet only or Agent only mode will not start until it is; Full access still works.";
   $("net-status").className = p.available ? "muted" : "err";
   $("net-mode").replaceChildren(...info.modes.map((m) => el("option", { value: m.id }, m.label)));
@@ -384,8 +384,8 @@ $("net-form").addEventListener("submit", (e) => {
 
 function syncThemePicker() {
   const picker = $("theme-picker");
-  if (!picker || typeof getUnireTheme !== "function") return;
-  const cur = getUnireTheme();
+  if (!picker || typeof getKennelTheme !== "function") return;
+  const cur = getKennelTheme();
   picker.querySelectorAll("[data-theme-choice]").forEach((btn) => {
     const active = btn.dataset.themeChoice === cur;
     btn.classList.toggle("active", active);
@@ -394,8 +394,8 @@ function syncThemePicker() {
 }
 function syncSchemePicker() {
   const picker = $("scheme-picker");
-  if (!picker || typeof getUnireScheme !== "function") return;
-  const cur = getUnireScheme();
+  if (!picker || typeof getKennelScheme !== "function") return;
+  const cur = getKennelScheme();
   picker.querySelectorAll("[data-scheme-choice]").forEach((btn) => {
     const active = btn.dataset.schemeChoice === cur;
     btn.classList.toggle("active", active);
@@ -403,9 +403,9 @@ function syncSchemePicker() {
   });
 }
 async function saveAppearance() {
-  if (typeof getUnireTheme !== "function" || typeof getUnireScheme !== "function") return;
+  if (typeof getKennelTheme !== "function" || typeof getKennelScheme !== "function") return;
   try {
-    await api("PUT", "/api/appearance", { theme: getUnireTheme(), scheme: getUnireScheme() });
+    await api("PUT", "/api/appearance", { theme: getKennelTheme(), scheme: getKennelScheme() });
   } catch (err) {
     banner(err && err.message ? err.message : "Could not save appearance setting.", true);
   }
@@ -413,8 +413,8 @@ async function saveAppearance() {
 if ($("theme-picker")) {
   $("theme-picker").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-theme-choice]");
-    if (!btn || typeof setUnireTheme !== "function") return;
-    setUnireTheme(btn.dataset.themeChoice);
+    if (!btn || typeof setKennelTheme !== "function") return;
+    setKennelTheme(btn.dataset.themeChoice);
     syncThemePicker();
     saveAppearance();
   });
@@ -422,8 +422,8 @@ if ($("theme-picker")) {
 if ($("scheme-picker")) {
   $("scheme-picker").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-scheme-choice]");
-    if (!btn || typeof setUnireScheme !== "function") return;
-    setUnireScheme(btn.dataset.schemeChoice);
+    if (!btn || typeof setKennelScheme !== "function") return;
+    setKennelScheme(btn.dataset.schemeChoice);
     syncSchemePicker();
     saveAppearance();
   });
@@ -500,7 +500,7 @@ $("sb-form").addEventListener("submit", (e) => {
   });
 });
 
-// Add-ons: optional tool sets (see addons/). Tick any mix: Unire builds one
+// Add-ons: optional tool sets (see addons/). Tick any mix: Kennel builds one
 // sandbox image with all of them on this host and tells the agent about them.
 let addonPoll = null;
 function fillAddons(r) {
@@ -622,7 +622,7 @@ if (prAuto) {
   prAuto.addEventListener("change", () => guarded(null, async () => {
     try {
       prAuto.checked = (await api("PUT", "/api/pulls/settings", { autoOpen: prAuto.checked })).autoOpen;
-      banner(prAuto.checked ? "Pull requests are opened when the agent is done." : "Unire asks you before it opens a pull request.");
+      banner(prAuto.checked ? "Pull requests are opened when the agent is done." : "Kennel asks you before it opens a pull request.");
     } catch (e) { prAuto.checked = !prAuto.checked; throw e; }
   }));
 }
@@ -876,7 +876,7 @@ window.setLeftSidebarCollapsed = function(collapsed) {
   const ws = $("workspace");
   if (!ws) return;
   ws.classList.toggle("side-collapsed", collapsed);
-  try { localStorage.setItem("unire_side_left_collapsed", String(collapsed)); } catch (_) {}
+  try { localStorage.setItem("kennel_side_left_collapsed", String(collapsed)); } catch (_) {}
   const collapseBtn = $("side-collapse-btn");
   if (collapseBtn) collapseBtn.setAttribute("aria-expanded", String(!collapsed));
   const expandBtn = $("s-expand-side");
@@ -896,7 +896,7 @@ function initLeftSidebar() {
   // Restore saved width
   let savedWidth = DEFAULT_LEFT_WIDTH;
   try {
-    const w = parseInt(localStorage.getItem("unire_side_left_w"), 10);
+    const w = parseInt(localStorage.getItem("kennel_side_left_w"), 10);
     if (!isNaN(w) && w >= MIN_LEFT_WIDTH && w <= MAX_LEFT_WIDTH) {
       savedWidth = w;
     }
@@ -905,7 +905,7 @@ function initLeftSidebar() {
 
   // Restore collapsed state
   try {
-    if (localStorage.getItem("unire_side_left_collapsed") === "true") {
+    if (localStorage.getItem("kennel_side_left_collapsed") === "true") {
       setLeftSidebarCollapsed(true);
     }
   } catch (_) {}
@@ -990,7 +990,7 @@ function initLeftSidebar() {
           finalWidth = Math.round(finalWidth);
           ws.style.setProperty("--side-left-w", finalWidth + "px");
           setLeftSidebarCollapsed(false);
-          try { localStorage.setItem("unire_side_left_w", String(finalWidth)); } catch (_) {}
+          try { localStorage.setItem("kennel_side_left_w", String(finalWidth)); } catch (_) {}
         }
       };
 
@@ -1002,7 +1002,7 @@ function initLeftSidebar() {
     resizer.addEventListener("dblclick", () => {
       ws.style.setProperty("--side-left-w", DEFAULT_LEFT_WIDTH + "px");
       setLeftSidebarCollapsed(false);
-      try { localStorage.setItem("unire_side_left_w", String(DEFAULT_LEFT_WIDTH)); } catch (_) {}
+      try { localStorage.setItem("kennel_side_left_w", String(DEFAULT_LEFT_WIDTH)); } catch (_) {}
       resizer.classList.add("snapped-lock");
       setTimeout(() => resizer.classList.remove("snapped-lock"), 450);
     });
@@ -1022,7 +1022,7 @@ function initLeftSidebar() {
         } else {
           const w = Math.max(MIN_LEFT_WIDTH, next);
           ws.style.setProperty("--side-left-w", w + "px");
-          try { localStorage.setItem("unire_side_left_w", String(w)); } catch (_) {}
+          try { localStorage.setItem("kennel_side_left_w", String(w)); } catch (_) {}
         }
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
@@ -1030,12 +1030,12 @@ function initLeftSidebar() {
         const maxW = Math.min(MAX_LEFT_WIDTH, window.innerWidth * 0.45);
         const next = Math.min(maxW, currentW + 15);
         ws.style.setProperty("--side-left-w", next + "px");
-        try { localStorage.setItem("unire_side_left_w", String(next)); } catch (_) {}
+        try { localStorage.setItem("kennel_side_left_w", String(next)); } catch (_) {}
       } else if (e.key === "Home" || e.key === "Enter") {
         e.preventDefault();
         ws.style.setProperty("--side-left-w", DEFAULT_LEFT_WIDTH + "px");
         setLeftSidebarCollapsed(false);
-        try { localStorage.setItem("unire_side_left_w", String(DEFAULT_LEFT_WIDTH)); } catch (_) {}
+        try { localStorage.setItem("kennel_side_left_w", String(DEFAULT_LEFT_WIDTH)); } catch (_) {}
         resizer.classList.add("snapped-lock");
         setTimeout(() => resizer.classList.remove("snapped-lock"), 450);
       }

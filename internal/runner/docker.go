@@ -22,21 +22,21 @@ type Docker struct {
 
 type dockerSandbox struct{ name string }
 
-func containerName(id string) string { return "unire-" + id }
+func containerName(id string) string { return "kennel-" + id }
 
-// Hostname is the same in every container Unire starts. Some agent CLIs
+// Hostname is the same in every container Kennel starts. Some agent CLIs
 // encrypt what they save in the login volume with a key derived from the
 // machine they ran on; Docker gives each container a new random hostname, so
 // without this a login saved by one container is unreadable in the next
 // (seen with an agent CLI that stored an API key: "Corrupted credentials file").
-const Hostname = "unire-sandbox"
+const Hostname = "kennel-sandbox"
 
 func (d Docker) runArgs(s StartSpec) []string {
 	args := []string{
 		"run", "-d",
 		"--name", containerName(s.SessionID),
 		"--hostname", Hostname,
-		"--label", "unire.session=" + s.SessionID,
+		"--label", "kennel.session=" + s.SessionID,
 		"-v", d.CredsVolume + ":/home/node",
 		"-w", "/workspace",
 	}
@@ -129,12 +129,13 @@ func (b dockerSandbox) Exec(ctx context.Context, o ExecOpts) error {
 }
 
 // CleanupOrphans removes sandbox and sign-in containers left behind by an
-// earlier run of Unire (after a crash, a kill or an update). It is called at
+// earlier run of Kennel (after a crash, a kill or an update). It is called at
 // start-up, when no session of this run can exist yet, and returns how many it
-// removed. It assumes one Unire per Docker host.
+// removed. It assumes one Kennel per Docker host.
 func CleanupOrphans(ctx context.Context) (int, error) {
 	removed := 0
-	for _, label := range []string{"unire.session", "unire.login", "unire.preview"} {
+	// The unire. labels are on containers left by a build from before the rename.
+	for _, label := range []string{"kennel.session", "kennel.login", "kennel.preview", "unire.session", "unire.login", "unire.preview"} {
 		out, err := exec.CommandContext(ctx, "docker", "ps", "-aq", "--filter", "label="+label).Output()
 		if err != nil {
 			return removed, err
@@ -168,7 +169,7 @@ func (d Docker) RunOnline(ctx context.Context, argv []string) (string, bool, err
 // the next start.
 func (d Docker) onlineShotArgs() []string {
 	return []string{
-		"run", "--rm", "--hostname", Hostname, "--label", "unire.login=1", "--cap-drop", "NET_RAW", "--security-opt", "no-new-privileges",
+		"run", "--rm", "--hostname", Hostname, "--label", "kennel.login=1", "--cap-drop", "NET_RAW", "--security-opt", "no-new-privileges",
 		"-v", d.CredsVolume + ":/home/node", "-w", "/home/node", d.Image,
 	}
 }
@@ -200,7 +201,7 @@ func (d Docker) oneShotArgs() []string {
 // terminal. Only the agent logins are mounted: no repos and no git tokens.
 func (d Docker) LoginTerminalArgs(name string, argv []string) []string {
 	args := []string{
-		"run", "-it", "--rm", "--name", name, "--hostname", Hostname, "--label", "unire.login=1",
+		"run", "-it", "--rm", "--name", name, "--hostname", Hostname, "--label", "kennel.login=1",
 		"--cap-drop", "NET_RAW", "--security-opt", "no-new-privileges",
 		"-e", "TERM=xterm-256color", "-v", d.CredsVolume + ":/home/node", "-w", "/home/node", d.Image,
 	}

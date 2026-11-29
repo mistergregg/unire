@@ -16,7 +16,7 @@ import (
 //   - Send now: the process gets SIGINT, which ends the turn ("INTERRUPTED").
 //     Nothing documents what the process does after that, so it is not relied on:
 //     the waiting messages are held (see Pending), the process is ended, and
-//     Unire starts it again from the saved conversation (--conversation <id>)
+//     Kennel starts it again from the saved conversation (--conversation <id>)
 //     with all of them at once as the new prompt.
 // See antigravity.google/docs/cli/headless.
 

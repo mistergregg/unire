@@ -349,13 +349,13 @@ def run_tests():
 
     print("6. Testing defect: One standoff removed from generated base...")
     # The generator ships with the 3D add-on (addons/3d-print in the repo,
-    # UNIRE_HARDWARE_HOME in an image that has the add-on).
-    tools_dir = os.environ.get("UNIRE_HARDWARE_HOME") or os.path.join(base_dir, "..", "..", "addons", "3d-print")
+    # KENNEL_HARDWARE_HOME in an image that has the add-on).
+    tools_dir = os.environ.get("KENNEL_HARDWARE_HOME") or os.path.join(base_dir, "..", "..", "addons", "3d-print")
     sys.path.insert(0, tools_dir)
     from gen_enclosure import generate_enclosure
     missing_boss = copy.deepcopy(good_spec)
     missing_boss["board"]["mounting_holes"].pop(0)
-    with tempfile.TemporaryDirectory(prefix="unire-no-boss-") as bad_out:
+    with tempfile.TemporaryDirectory(prefix="kennel-no-boss-") as bad_out:
         generate_enclosure(missing_boss, bad_out)
         try:
             check_enclosure(good_json, bad_out, record_report=False)
@@ -367,7 +367,7 @@ def run_tests():
 
     print("7. Testing defect: Lid screw holes omitted...")
     import shutil
-    with tempfile.TemporaryDirectory(prefix="unire-no-lid-holes-") as bad_out:
+    with tempfile.TemporaryDirectory(prefix="kennel-no-lid-holes-") as bad_out:
         for filename in ("base.stl", "report.json"):
             shutil.copy(os.path.join(good_out, filename), bad_out)
         report = json.load(open(os.path.join(good_out, "report.json"), encoding="utf-8"))

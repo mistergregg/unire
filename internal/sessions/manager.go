@@ -18,15 +18,15 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/mistergregg/unire/internal/agent"
-	"github.com/mistergregg/unire/internal/egress"
-	"github.com/mistergregg/unire/internal/memory"
-	"github.com/mistergregg/unire/internal/runner"
-	"github.com/mistergregg/unire/internal/safe"
-	"github.com/mistergregg/unire/internal/session"
-	"github.com/mistergregg/unire/internal/store"
-	"github.com/mistergregg/unire/internal/tools"
-	"github.com/mistergregg/unire/internal/workflow"
+	"github.com/mistergregg/kennel/internal/agent"
+	"github.com/mistergregg/kennel/internal/egress"
+	"github.com/mistergregg/kennel/internal/memory"
+	"github.com/mistergregg/kennel/internal/runner"
+	"github.com/mistergregg/kennel/internal/safe"
+	"github.com/mistergregg/kennel/internal/session"
+	"github.com/mistergregg/kennel/internal/store"
+	"github.com/mistergregg/kennel/internal/tools"
+	"github.com/mistergregg/kennel/internal/workflow"
 )
 
 // MaxConcurrent is how many sessions run at once; more wait in the queue.
@@ -212,7 +212,7 @@ func (m *Manager) Start(req Request) (store.Session, error) {
 	if m.closing {
 		m.mu.Unlock()
 		removeSaved(saved)
-		return store.Session{}, errors.New("unire is shutting down")
+		return store.Session{}, errors.New("kennel is shutting down")
 	}
 	if err := m.st.CreateSession(rec); err != nil {
 		m.mu.Unlock()
@@ -419,7 +419,7 @@ func (m *Manager) run(ctx context.Context, j job) {
 				m.applyName(j, clean)
 				return "ok: conversation named " + clean
 			}
-			return "unire: title cannot be empty"
+			return "kennel: title cannot be empty"
 		}
 		if tool == tools.Memory.Name && j.memory {
 			return m.lookUpMemory(&j, args)
@@ -451,7 +451,7 @@ func (m *Manager) run(ctx context.Context, j job) {
 			_ = m.st.AddEvent(spec.ID, "prbody", res.PRBody)
 		}
 		if res.PRTitle != "" {
-			_ = m.st.AddEvent(spec.ID, "prtitle", res.PRTitle) // the title Unire offers when it asks about a pull request
+			_ = m.st.AddEvent(spec.ID, "prtitle", res.PRTitle) // the title Kennel offers when it asks about a pull request
 		}
 		m.applyName(j, res.Name)
 		if pulls != nil && werr == nil {
@@ -556,7 +556,12 @@ func (m *Manager) AgentBusy(agentID string) bool {
 }
 
 // workspaceName is the volume that holds a conversation's repos between turns.
-func workspaceName(root string) string { return "unire-ws-" + root }
+func workspaceName(root string) string { return "kennel-ws-" + root }
+
+// legacyWorkspaceName is the volume a conversation had before the rename. It is
+// not used again (the next reply clones from the pushed branch, as after any
+// cleanup), only removed along with the new one.
+func legacyWorkspaceName(root string) string { return "unire-ws-" + root }
 
 // rootOf is the first session of the conversation a new session belongs to.
 func (m *Manager) rootOf(id, parent string) string {
@@ -580,6 +585,7 @@ func (m *Manager) ForgetWorkspace(root string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		_ = k.RemoveWorkspace(ctx, workspaceName(root))
+		_ = k.RemoveWorkspace(ctx, legacyWorkspaceName(root))
 	}
 }
 
@@ -691,7 +697,7 @@ func (m *Manager) finish(ctx context.Context, id string, err error, secrets []st
 		}
 		if closing {
 			status = store.StatusInterrupted
-			msg = "Unire stopped while this session was running"
+			msg = "Kennel stopped while this session was running"
 		}
 	case err != nil:
 		status, msg = store.StatusFailed, scrub(err.Error(), secrets)
@@ -829,7 +835,7 @@ func (m *Manager) lookUpMemory(j *job, args string) string {
 	}
 	args = strings.TrimSpace(strings.Trim(strings.TrimSpace(args), `"'`))
 	if args == "" {
-		return `usage: unire memory "<words>"   or   unire memory <id>`
+		return `usage: kennel memory "<words>"   or   kennel memory <id>`
 	}
 	if !strings.ContainsAny(args, " \t\n") {
 		if s, ok, _ := m.st.Summary(args); ok && inScope(s) {
@@ -915,7 +921,7 @@ func (m *Manager) lookUpMemory(j *job, args string) string {
 	for _, s := range found {
 		fmt.Fprintf(&b, "[%s] %s: %s (%s, %s)\n%s\n\n", s.SessionID, s.CreatedAt.Format("2006-01-02"), s.Task, s.Agent, s.Status, excerpt(s.Summary, args, 400))
 	}
-	b.WriteString("Read one in full with: unire memory <id>")
+	b.WriteString("Read one in full with: kennel memory <id>")
 	return b.String()
 }
 
@@ -1060,6 +1066,7 @@ func (m *Manager) Cleanup(ctx context.Context, keepLogs, keepWorkspaces time.Dur
 				if ctx.Err() != nil {
 					break
 				}
+				_ = k.RemoveWorkspace(ctx, legacyWorkspaceName(root))
 				if k.RemoveWorkspace(ctx, workspaceName(root)) == nil {
 					workspaces++
 				}

@@ -33,7 +33,7 @@ def main():
         raise SystemExit(f"CuraEngine not found: {engine}")
 
     here = os.path.dirname(os.path.realpath(__file__))
-    profiles = os.environ.get("UNIRE_HARDWARE_PROFILE_DIR", os.path.join(here, "..", "profiles"))
+    profiles = os.environ.get("KENNEL_HARDWARE_PROFILE_DIR", os.path.join(here, "..", "profiles"))
     with open(os.path.join(profiles, PROFILES[args.material]), encoding="utf-8") as handle:
         profile = json.load(handle)
 

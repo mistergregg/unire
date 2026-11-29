@@ -10,7 +10,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/mistergregg/unire/internal/agent"
+	"github.com/mistergregg/kennel/internal/agent"
 )
 
 // Attachments: files the owner adds to a message (the first one, a reply, or a
@@ -30,7 +30,7 @@ const (
 
 // AttachmentDir is where attachments are put in the sandbox: in the workspace but
 // outside every repo, so nothing is committed.
-const AttachmentDir = "/workspace/.unire/attachments"
+const AttachmentDir = "/workspace/.kennel/attachments"
 
 // Attachment is a file the owner sent with a message.
 type Attachment struct {
@@ -111,7 +111,7 @@ func attachName(name string) string {
 	return name
 }
 
-// savedAttachment is an attachment written to Unire's data directory.
+// savedAttachment is an attachment written to Kennel's data directory.
 type savedAttachment struct {
 	file string // stored file name: "<id>.<ext>"
 	name string // the owner's name for it
@@ -127,7 +127,7 @@ var (
 )
 
 // AttachmentPath is where a stored attachment of a session is on the host, or ""
-// when the name is not one Unire gave a file (so a request cannot reach elsewhere).
+// when the name is not one Kennel gave a file (so a request cannot reach elsewhere).
 func AttachmentPath(dir, id, file string) string {
 	if dir == "" || !storedFile.MatchString(file) || !sessionIDRe.MatchString(id) {
 		return ""
@@ -153,7 +153,7 @@ func (m *Manager) saveAttachments(sessionID string, list []Attachment) ([]savedA
 	}
 	root := m.config().Attachments
 	if root == "" {
-		return nil, errors.New("this Unire cannot keep attachments")
+		return nil, errors.New("this Kennel cannot keep attachments")
 	}
 	dir := filepath.Join(root, sessionID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {

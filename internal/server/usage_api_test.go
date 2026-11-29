@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mistergregg/unire/internal/agent"
-	"github.com/mistergregg/unire/internal/runner"
+	"github.com/mistergregg/kennel/internal/agent"
+	"github.com/mistergregg/kennel/internal/runner"
 )
 
 // RunOnline makes the fake runner answer usage and model discovery probes.
@@ -218,7 +218,7 @@ func TestAntigravityUsageIsAskedInTheBackgroundAndStored(t *testing.T) {
 	}
 }
 
-// An answer in a shape Unire does not know gives "no reading" and a note,
+// An answer in a shape Kennel does not know gives "no reading" and a note,
 // never a number.
 func TestAntigravityUsageWithAnUnknownShapeIsNoReading(t *testing.T) {
 	e := newEnv(t)

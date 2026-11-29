@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/mistergregg/unire/internal/agent"
+	"github.com/mistergregg/kennel/internal/agent"
 )
 
 // eventParser turns one line of an agent's output into an event. A Streamer

@@ -3,8 +3,8 @@ package sessions
 import (
 	"errors"
 
-	"github.com/mistergregg/unire/internal/agent"
-	"github.com/mistergregg/unire/internal/store"
+	"github.com/mistergregg/kennel/internal/agent"
+	"github.com/mistergregg/kennel/internal/store"
 )
 
 // Steering: the owner says something to an agent while it works. A message is

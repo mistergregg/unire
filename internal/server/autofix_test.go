@@ -10,8 +10,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/mistergregg/unire/internal/pulls"
-	"github.com/mistergregg/unire/internal/store"
+	"github.com/mistergregg/kennel/internal/pulls"
+	"github.com/mistergregg/kennel/internal/store"
 )
 
 // A GitHub whose pull request 5 has one failing check on whatever commit is current.

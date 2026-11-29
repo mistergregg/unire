@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mistergregg/unire/internal/agent"
-	"github.com/mistergregg/unire/internal/runner"
+	"github.com/mistergregg/kennel/internal/agent"
+	"github.com/mistergregg/kennel/internal/runner"
 )
 
 // These run the real wrapper (agentWrapper) in a real sandbox, because what
 // they check is how docker exec behaves: it does not return while its input is
 // open, even after the process in it has ended. They need Docker and the
-// unire-sandbox image, so they run only with UNIRE_DOCKER_TESTS=1.
+// kennel-sandbox image, so they run only with KENNEL_DOCKER_TESTS=1.
 
 // output collects what a process prints and calls onLine for each line.
 type output struct {
@@ -58,17 +58,17 @@ func (o *output) String() string {
 
 func dockerWorker(t *testing.T) (*worker, func()) {
 	t.Helper()
-	if os.Getenv("UNIRE_DOCKER_TESTS") != "1" {
-		t.Skip("set UNIRE_DOCKER_TESTS=1 (needs Docker and the unire-sandbox image)")
+	if os.Getenv("KENNEL_DOCKER_TESTS") != "1" {
+		t.Skip("set KENNEL_DOCKER_TESTS=1 (needs Docker and the kennel-sandbox image)")
 	}
-	d := runner.Docker{Image: "unire-sandbox:latest", CredsVolume: "unire-wrapper-test-creds"}
+	d := runner.Docker{Image: "kennel-sandbox:latest", CredsVolume: "kennel-wrapper-test-creds"}
 	sb, err := d.Start(context.Background(), runner.StartSpec{SessionID: "wrappertest"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return &worker{sb: sb, opt: Options{Out: io.Discard, Err: io.Discard}}, func() {
 		sb.Stop(context.Background())
-		exec.Command("docker", "volume", "rm", "-f", "unire-wrapper-test-creds").Run()
+		exec.Command("docker", "volume", "rm", "-f", "kennel-wrapper-test-creds").Run()
 	}
 }
 

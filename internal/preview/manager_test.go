@@ -108,21 +108,21 @@ func waitState(t *testing.T, m *Manager, key string, want State) Status {
 }
 
 var flutter = Preview{Name: "app", Dir: "app", Recipe: Catalog["flutter"]}
-var opts = StartOpts{Network: "unire-net", Workspace: "ws-1", RepoDir: "myrepo"}
+var opts = StartOpts{Network: "kennel-net", Workspace: "ws-1", RepoDir: "myrepo"}
 
 func TestReadyWhenAppAnswers(t *testing.T) {
 	e := &fakeEngine{have: true}
 	m := newMgr(e, 200, nil)
 	m.Start("s1.app", flutter, opts)
 	st := waitState(t, m, "s1.app", StateReady)
-	if st.Target != "unire-preview-s1.app:8080" {
+	if st.Target != "kennel-preview-s1.app:8080" {
 		t.Fatalf("target %q", st.Target)
 	}
 	if len(e.pulled) != 0 {
 		t.Fatal("an image already on the host must not be pulled")
 	}
 	spec := e.ran[0]
-	if spec.WorkDir != "/workspace/myrepo/app" || spec.User != "1000:1000" || spec.Workspace != "ws-1" || spec.Network != "unire-net" {
+	if spec.WorkDir != "/workspace/myrepo/app" || spec.User != "1000:1000" || spec.Workspace != "ws-1" || spec.Network != "kennel-net" {
 		t.Fatalf("spec %+v", spec)
 	}
 }
@@ -170,7 +170,7 @@ func TestContainerThatDiesFailsWithLogs(t *testing.T) {
 	waitState(t, m, "s1.app", StateStarting)
 	e.set(func(f *fakeEngine) { f.running = false })
 	st := waitState(t, m, "s1.app", StateFailed)
-	if !strings.Contains(st.Logs, "pubspec.yaml not found") || !slices.Contains(e.removed, "unire-preview-s1.app") {
+	if !strings.Contains(st.Logs, "pubspec.yaml not found") || !slices.Contains(e.removed, "kennel-preview-s1.app") {
 		t.Fatalf("status %+v removed %v", st, e.removed)
 	}
 }
@@ -249,7 +249,7 @@ func TestStopRemovesContainerAndAllowsRestart(t *testing.T) {
 	if err := m.Stop(context.Background(), "s1.app"); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(e.removed, "unire-preview-s1.app") {
+	if !slices.Contains(e.removed, "kennel-preview-s1.app") {
 		t.Fatalf("removed %v", e.removed)
 	}
 	m.Start("s1.app", flutter, opts)
@@ -301,7 +301,7 @@ func TestGatedPreviewIsRegisteredBeforeTheAppIsLetGo(t *testing.T) {
 	var mu sync.Mutex
 	note := func(s string) { mu.Lock(); order = append(order, s); mu.Unlock() }
 	o := opts
-	o.Env = map[string]string{"HTTP_PROXY": "http://unire-egress:3128"}
+	o.Env = map[string]string{"HTTP_PROXY": "http://kennel-egress:3128"}
 	o.Register = func(ip string) func() {
 		note("register " + ip)
 		return func() { note("unregister") }
@@ -373,7 +373,7 @@ func TestGatedAddressFailureFails(t *testing.T) {
 }
 
 func TestSafeNetworkNames(t *testing.T) {
-	for _, ok := range []string{"unire-sandbox", "net_1", "a.b"} {
+	for _, ok := range []string{"kennel-sandbox", "net_1", "a.b"} {
 		if !safeName.MatchString(ok) {
 			t.Errorf("%q should be allowed", ok)
 		}
@@ -400,7 +400,7 @@ func TestStopAllStopsEverything(t *testing.T) {
 			t.Errorf("%s: %+v", k, st)
 		}
 	}
-	if !slices.Contains(e.removed, "unire-preview-s1.a") || !slices.Contains(e.removed, "unire-preview-s1.b") {
+	if !slices.Contains(e.removed, "kennel-preview-s1.a") || !slices.Contains(e.removed, "kennel-preview-s1.b") {
 		t.Fatalf("removed %v", e.removed)
 	}
 }

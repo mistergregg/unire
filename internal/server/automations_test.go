@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mistergregg/unire/internal/agent"
-	"github.com/mistergregg/unire/internal/store"
-	"github.com/mistergregg/unire/internal/tools"
+	"github.com/mistergregg/kennel/internal/agent"
+	"github.com/mistergregg/kennel/internal/store"
+	"github.com/mistergregg/kennel/internal/tools"
 )
 
 func TestNextRunSkipsMissedTimesAndRollsDailyOver(t *testing.T) {
@@ -122,12 +122,12 @@ func TestAutomationRunsIntoItsOwnChatAndKeepsItsScheduleOverARestart(t *testing.
 	e.box.mu.Lock()
 	told := strings.Join(e.box.prompts, "\n")
 	e.box.mu.Unlock()
-	for _, want := range []string{"started by itself, on a schedule", `automation "Nightly"`, "unire pr-list", "may not merge", "say hello"} {
+	for _, want := range []string{"started by itself, on a schedule", `automation "Nightly"`, "kennel pr-list", "may not merge", "say hello"} {
 		if !strings.Contains(told, want) {
 			t.Errorf("the agent should be told %q", want)
 		}
 	}
-	if strings.Contains(told, "unire pr-merge \"owner") {
+	if strings.Contains(told, "kennel pr-merge \"owner") {
 		t.Error("an automation that may not merge does not get pr-merge")
 	}
 	if events, _ := e.srv.store.Events(first.ID, 0, 1000); !hasEventText(events, "scheduled run") {

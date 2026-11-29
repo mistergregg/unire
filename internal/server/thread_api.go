@@ -8,11 +8,11 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/mistergregg/unire/internal/agent"
-	"github.com/mistergregg/unire/internal/egress"
-	"github.com/mistergregg/unire/internal/repopick"
-	"github.com/mistergregg/unire/internal/sessions"
-	"github.com/mistergregg/unire/internal/store"
+	"github.com/mistergregg/kennel/internal/agent"
+	"github.com/mistergregg/kennel/internal/egress"
+	"github.com/mistergregg/kennel/internal/repopick"
+	"github.com/mistergregg/kennel/internal/sessions"
+	"github.com/mistergregg/kennel/internal/store"
 )
 
 // A conversation is a chain of sessions: the first one, then one per reply.
@@ -87,7 +87,7 @@ func (e replyError) Error() string { return e.msg }
 func replyFail(code int, msg string) error { return replyError{code, msg} }
 
 // startReply starts the next turn of the conversation that x ends. It is the one path
-// for a reply the owner types and for one Unire starts itself (see autofix.go).
+// for a reply the owner types and for one Kennel starts itself (see autofix.go).
 // A nil model means none was given: the same agent keeps the model of the turn before,
 // and another agent starts from the model saved for it on the Agents page. An empty
 // one asks for that saved model, or the CLI's own default when none is saved.
@@ -95,7 +95,7 @@ func (s *Server) startReply(ctx context.Context, x store.Session, prompt, agentI
 	return s.startReplyWith(ctx, x, prompt, agentID, model, images, replyExtra{})
 }
 
-// replyExtra is what a turn Unire starts itself can add to a reply: text the agent is
+// replyExtra is what a turn Kennel starts itself can add to a reply: text the agent is
 // told before the message (not shown as what the owner wrote), lines for the activity
 // log, and the scheduled task it runs for.
 type replyExtra struct {

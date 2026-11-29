@@ -13,11 +13,11 @@ import (
 	"strings"
 )
 
-// Unwrap recognises the command Unire runs a steerable agent with: the agent
+// Unwrap recognises the command Kennel runs a steerable agent with: the agent
 // behind a small `sh -c` that records its process id. It returns the agent's own
 // command, or reports that the command is a signal sent to it.
 func Unwrap(argv []string) (inner []string, isAgent, isSignal bool) {
-	if len(argv) >= 3 && argv[0] == "sh" && argv[1] == "-c" && strings.Contains(argv[2], "unire-agent.pid") {
+	if len(argv) >= 3 && argv[0] == "sh" && argv[1] == "-c" && strings.Contains(argv[2], "kennel-agent.pid") {
 		if strings.Contains(argv[2], "kill -") {
 			return nil, false, true
 		}

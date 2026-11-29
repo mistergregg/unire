@@ -54,13 +54,13 @@ func TestHealthSaysWhatIsFineAndWhatIsNot(t *testing.T) {
 	e.setup()
 	e.srv.probe = fakeProbe{imageFound: true, imageAge: time.Hour, volume: true}
 	r, st := health(t, e)
-	for _, id := range []string{"unire", "docker", "image", "volume", "containers", "chats", "egress", "database", "limits", "cleanup"} {
+	for _, id := range []string{"kennel", "docker", "image", "volume", "containers", "chats", "egress", "database", "limits", "cleanup"} {
 		if st[id] != "ok" {
 			t.Errorf("%s = %q, want ok (%+v)", id, st[id], r.Checks)
 		}
 	}
-	if r.Checks[0].ID != "unire" {
-		t.Errorf("checks keep a fixed order, unire first: %v", r.Checks[0])
+	if r.Checks[0].ID != "kennel" {
+		t.Errorf("checks keep a fixed order, kennel first: %v", r.Checks[0])
 	}
 
 	// Docker is down: that is broken, and it says what to do.

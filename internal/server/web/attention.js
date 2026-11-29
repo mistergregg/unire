@@ -1,9 +1,9 @@
 "use strict";
 
 // Tells you when an agent is waiting for your answer, wherever you are in
-// Unire: a count on the Chats tab and in the page title, and a browser
+// Kennel: a count on the Chats tab and in the page title, and a browser
 // notification when the tab is in the background. It checks the session list
-// every few seconds while Unire is open. Browsers only allow notifications on
+// every few seconds while Kennel is open. Browsers only allow notifications on
 // https (or localhost); the count and the title work everywhere.
 
 const attention = { started: false, notified: new Set(), knownPRs: new Set(), prsInitialized: false,
@@ -47,7 +47,7 @@ async function checkAttention() {
   const waiting = list.filter((s) => s.waiting > 0);
   const count = waiting.reduce((n, s) => n + s.waiting, 0);
 
-  document.title = count ? "(" + count + ") Unire: needs you" : "Unire";
+  document.title = count ? "(" + count + ") Kennel: needs you" : "Kennel";
   const tab = document.querySelector('.tab[data-view="sessions"]');
   // Only the label changes: replacing the tab's text would also remove its icon.
   const label = tab && (tab.querySelector("span") || tab);
@@ -83,7 +83,7 @@ async function checkAttention() {
 }
 
 // An automation's run that fails is worth hearing about: nobody was watching it.
-// Only changes seen while Unire is open count, so old failures are not announced.
+// Only changes seen while Kennel is open count, so old failures are not announced.
 function checkAutomationTurns(list) {
   const seen = new Map();
   for (const s of list) {
@@ -120,7 +120,7 @@ async function checkAutomationStarts() {
 function tellAutomationProblem(name, what, open, tag) {
   const text = "Automation " + name + ": " + what;
   if (document.hidden && "Notification" in window && Notification.permission === "granted") {
-    const n = new Notification("Unire: automation problem", { body: text, tag: "auto/" + tag });
+    const n = new Notification("Kennel: automation problem", { body: text, tag: "auto/" + tag });
     n.onclick = () => { window.focus(); guarded(null, open); n.close(); };
   } else if (!document.hidden) {
     banner(text, true);
@@ -130,7 +130,7 @@ function tellAutomationProblem(name, what, open, tag) {
 function tellOwner(s, tail) {
   const text = s.task + " is waiting for your answer.";
   if (document.hidden && "Notification" in window && Notification.permission === "granted") {
-    const n = new Notification("Unire", { body: text, tag: tail });
+    const n = new Notification("Kennel", { body: text, tag: tail });
     n.onclick = () => { window.focus(); guarded(null, () => openSession(s.id)); n.close(); };
   } else if (!document.hidden) {
     banner(text);
@@ -141,7 +141,7 @@ function tellOwnerNewPR(s, p) {
   playPRChime();
   const text = "Pull request #" + p.number + " opened in " + p.repo + " for “" + s.task + "”";
   if (document.hidden && "Notification" in window && Notification.permission === "granted") {
-    const n = new Notification("Unire: Pull request #" + p.number + " opened", {
+    const n = new Notification("Kennel: Pull request #" + p.number + " opened", {
       body: p.repo + ": " + p.title,
       tag: s.id + "/" + p.number
     });
@@ -162,7 +162,7 @@ function tellOwnerNewPR(s, p) {
 // ---- Settings: turn notifications on ----
 function notificationsText() {
   if (!("Notification" in window)) return "This browser cannot show notifications here (they need https). The tab count and title still work.";
-  if (Notification.permission === "granted") return "On. You get a notification when an agent is waiting for you, or an automation's run fails, and Unire is in the background.";
+  if (Notification.permission === "granted") return "On. You get a notification when an agent is waiting for you, or an automation's run fails, and Kennel is in the background.";
   if (Notification.permission === "denied") return "Blocked in the browser's settings for this site.";
   return "Off. Turn them on to hear about questions while you are in another tab.";
 }

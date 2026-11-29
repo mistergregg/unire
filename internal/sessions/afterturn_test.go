@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mistergregg/unire/internal/store"
+	"github.com/mistergregg/kennel/internal/store"
 )
 
 func TestAfterTurnRunsOnceTheWorkIsPushedAndIsLogged(t *testing.T) {

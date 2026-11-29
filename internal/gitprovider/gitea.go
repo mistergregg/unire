@@ -31,7 +31,7 @@ func (g gitea) TestConnection(ctx context.Context) (string, error) {
 		return u.Login, nil
 	}
 	// Gitea tokens have scopes. One made with repository access only is refused
-	// by /user (which needs "user: Read") but is perfectly good for what Unire
+	// by /user (which needs "user: Read") but is perfectly good for what Kennel
 	// does, so check the thing that matters: can it see repositories?
 	if hasStatus(err, http.StatusForbidden) {
 		var res struct {

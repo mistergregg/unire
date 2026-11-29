@@ -1,7 +1,7 @@
-// Package server is the Unire controller: the owner's login, the vault, git
+// Package server is the Kennel controller: the owner's login, the vault, git
 // server settings and the web UI. No API response ever contains a secret.
 //
-// Unire has exactly one account, the owner's. There is no way to add users:
+// Kennel has exactly one account, the owner's. There is no way to add users:
 // agent logins and tokens belong to one person, and a second person runs
 // their own instance.
 package server
@@ -29,21 +29,21 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
-	"github.com/mistergregg/unire/internal/egress"
-	"github.com/mistergregg/unire/internal/gitprovider"
-	"github.com/mistergregg/unire/internal/pulls"
-	"github.com/mistergregg/unire/internal/runner"
-	"github.com/mistergregg/unire/internal/safe"
-	"github.com/mistergregg/unire/internal/sessions"
-	"github.com/mistergregg/unire/internal/store"
-	"github.com/mistergregg/unire/internal/vault"
+	"github.com/mistergregg/kennel/internal/egress"
+	"github.com/mistergregg/kennel/internal/gitprovider"
+	"github.com/mistergregg/kennel/internal/pulls"
+	"github.com/mistergregg/kennel/internal/runner"
+	"github.com/mistergregg/kennel/internal/safe"
+	"github.com/mistergregg/kennel/internal/sessions"
+	"github.com/mistergregg/kennel/internal/store"
+	"github.com/mistergregg/kennel/internal/vault"
 )
 
 //go:embed web
 var webFS embed.FS
 
 const (
-	cookieName   = "unire_session"
+	cookieName   = "kennel_session"
 	minPassword  = 10
 	maxFailures  = 5
 	lockoutTime  = time.Minute
@@ -317,7 +317,7 @@ func (s *Server) csrf(next http.Handler) http.Handler {
 				writeErr(w, http.StatusForbidden, "cross-site request rejected")
 				return
 			}
-			if r.Header.Get("X-Requested-With") != "unire" {
+			if r.Header.Get("X-Requested-With") != "kennel" {
 				writeErr(w, http.StatusForbidden, "missing X-Requested-With header")
 				return
 			}
@@ -604,7 +604,7 @@ func (s *Server) backup(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", `attachment; filename="unire-backup-`+time.Now().Format("2006-01-02")+`.zip"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="kennel-backup-`+time.Now().Format("2006-01-02")+`.zip"`)
 	zw := zip.NewWriter(w)
 	defer zw.Close()
 	add := func(name, path string) {

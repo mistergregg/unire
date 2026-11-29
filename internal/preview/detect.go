@@ -10,12 +10,15 @@ import (
 // skipDirs are never searched for projects.
 var skipDirs = map[string]bool{"node_modules": true, "build": true, "dist": true, "vendor": true}
 
-// Load returns the previews for a repo: those in unire.preview.json if the
-// repo has one, otherwise whatever Detect finds. A repo with nothing to preview
-// returns no previews and no error.
+// Load returns the previews for a repo: those in kennel.preview.json (or
+// unire.preview.json, its name before the rename) if the repo has one,
+// otherwise whatever Detect finds. A repo with nothing to preview returns no
+// previews and no error.
 func Load(repo fs.FS) ([]Preview, error) {
-	if data, err := fs.ReadFile(repo, ConfigFile); err == nil {
-		return ParseConfig(data)
+	for _, name := range []string{ConfigFile, LegacyConfigFile} {
+		if data, err := fs.ReadFile(repo, name); err == nil {
+			return ParseConfig(data)
+		}
 	}
 	return Detect(repo), nil
 }

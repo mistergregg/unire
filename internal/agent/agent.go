@@ -1,6 +1,6 @@
 // Package agent holds agent adapters: how to launch each agent CLI, how to
 // sign it in, and how to tell whether it is signed in. Each agent is one file
-// that registers itself; the rest of Unire (sessions, the Agents page) only
+// that registers itself; the rest of Kennel (sessions, the Agents page) only
 // uses this interface. See docs/adding-an-agent.md.
 package agent
 
@@ -28,7 +28,7 @@ const (
 	MemoryPrompt MemoryMode = "prompt"
 )
 
-// Info describes an agent to the Agents page and to the rest of Unire.
+// Info describes an agent to the Agents page and to the rest of Kennel.
 type Info struct {
 	ID          string `json:"id"`    // stable id, e.g. "codex"
 	Label       string `json:"label"` // shown in the UI

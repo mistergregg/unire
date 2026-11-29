@@ -5,20 +5,20 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/mistergregg/unire/internal/agent"
-	"github.com/mistergregg/unire/internal/egress"
-	"github.com/mistergregg/unire/internal/repopick"
-	"github.com/mistergregg/unire/internal/runner"
-	"github.com/mistergregg/unire/internal/safe"
-	"github.com/mistergregg/unire/internal/sessions"
-	"github.com/mistergregg/unire/internal/store"
+	"github.com/mistergregg/kennel/internal/agent"
+	"github.com/mistergregg/kennel/internal/egress"
+	"github.com/mistergregg/kennel/internal/envvar"
+	"github.com/mistergregg/kennel/internal/repopick"
+	"github.com/mistergregg/kennel/internal/runner"
+	"github.com/mistergregg/kennel/internal/safe"
+	"github.com/mistergregg/kennel/internal/sessions"
+	"github.com/mistergregg/kennel/internal/store"
 )
 
 // ---- sandbox settings ----
@@ -67,13 +67,13 @@ func (s *Server) sandbox() Sandbox {
 		}
 		return def
 	}
-	defaultImage := os.Getenv("UNIRE_SANDBOX_IMAGE") // set in the container image
+	defaultImage := envvar.Get("SANDBOX_IMAGE") // set in the container image
 	if defaultImage == "" {
-		defaultImage = "unire-sandbox"
+		defaultImage = "kennel-sandbox"
 	}
 	return Sandbox{
-		Image:       get("sandbox_image", defaultImage),
-		CredsVolume: get("sandbox_creds_volume", "unire-creds-claude"),
+		Image:       envvar.Image(get("sandbox_image", defaultImage)), // an image name from before the rename gets its new name
+		CredsVolume: get("sandbox_creds_volume", "kennel-creds-claude"),
 		Memory:      get("sandbox_memory", ""),
 		CPUs:        get("sandbox_cpus", ""),
 	}
@@ -687,7 +687,7 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {
 func noRepoNote(ranked []repopick.Candidate) string {
 	var b strings.Builder
 	b.WriteString("No repo was chosen for this chat and the owner's message does not clearly name one, so it started without a repo. ")
-	b.WriteString("Many tasks need none; do them in /workspace. If this one needs code from one of the owner's repos, or they ask for a pull request, bring the repo in with the repo tool (Unire asks the owner first unless they named it). If you cannot tell which repo they mean, ask them.")
+	b.WriteString("Many tasks need none; do them in /workspace. If this one needs code from one of the owner's repos, or they ask for a pull request, bring the repo in with the repo tool (Kennel asks the owner first unless they named it). If you cannot tell which repo they mean, ask them.")
 	var near []string
 	for i, c := range ranked {
 		if i >= 5 {

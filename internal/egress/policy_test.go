@@ -134,7 +134,7 @@ func TestParseMode(t *testing.T) {
 }
 
 func TestTheSandboxsOwnLocalhostNeverGoesThroughTheProxy(t *testing.T) {
-	env := Info{ProxyURL: "http://unire-egress:3128"}.ProxyEnv()
+	env := Info{ProxyURL: "http://kennel-egress:3128"}.ProxyEnv()
 	for _, k := range []string{"NO_PROXY", "no_proxy"} {
 		for _, want := range []string{"localhost", "127.0.0.1", "::1"} {
 			if !strings.Contains(env[k], want) {
@@ -142,7 +142,7 @@ func TestTheSandboxsOwnLocalhostNeverGoesThroughTheProxy(t *testing.T) {
 			}
 		}
 	}
-	if env["HTTPS_PROXY"] != "http://unire-egress:3128" {
+	if env["HTTPS_PROXY"] != "http://kennel-egress:3128" {
 		t.Errorf("everything else still goes through the proxy: %v", env)
 	}
 }

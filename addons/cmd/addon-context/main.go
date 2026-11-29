@@ -1,14 +1,14 @@
-// Command addon-context writes the Docker build context Unire uses for a set of
+// Command addon-context writes the Docker build context Kennel uses for a set of
 // add-ons, as a tar stream, so CI (and anyone) can build the same image:
 //
-//	go run ./addons/cmd/addon-context 3d-print cad | docker build --build-arg BASE=unire-sandbox -t test -
+//	go run ./addons/cmd/addon-context 3d-print cad | docker build --build-arg BASE=kennel-sandbox -t test -
 package main
 
 import (
 	"fmt"
 	"os"
 
-	"github.com/mistergregg/unire/addons"
+	"github.com/mistergregg/kennel/addons"
 )
 
 func main() {

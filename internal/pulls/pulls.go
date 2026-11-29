@@ -2,7 +2,7 @@
 // the branches a conversation pushed, opens a pull request for one when the owner
 // agrees, and reports each pull request's state, checks and comments from its git
 // server. The same service answers the owner (the web UI) and the agent (the
-// `unire pr-*` tools).
+// `kennel pr-*` tools).
 package pulls
 
 import (
@@ -15,10 +15,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mistergregg/unire/internal/gitprovider"
-	"github.com/mistergregg/unire/internal/safe"
-	"github.com/mistergregg/unire/internal/sessions"
-	"github.com/mistergregg/unire/internal/store"
+	"github.com/mistergregg/kennel/internal/gitprovider"
+	"github.com/mistergregg/kennel/internal/safe"
+	"github.com/mistergregg/kennel/internal/sessions"
+	"github.com/mistergregg/kennel/internal/store"
 )
 
 // Service finds, opens and follows a conversation's pull requests.
@@ -64,7 +64,7 @@ type View struct {
 	Error    string                `json:"error,omitempty"`
 	HeadSHA  string                `json:"headSha,omitempty"`
 	Pending  bool                  `json:"pending,omitempty"`  // some check has not finished
-	FixTries int                   `json:"fixTries,omitempty"` // fixes Unire started by itself for this pull request
+	FixTries int                   `json:"fixTries,omitempty"` // fixes Kennel started by itself for this pull request
 }
 
 const maxComments = 40
@@ -216,7 +216,7 @@ func titleOf(st *store.Store, thread []store.Session, t store.Session) string {
 // from an earlier turn: a later turn's work would be described by the first turn's
 // text. The owner sees and can edit it before anything is opened.
 func bodyOf(st *store.Store, thread []store.Session, t store.Session, task string) string {
-	footer := "\n\n---\n_Opened from a Unire conversation: " + task + "_"
+	footer := "\n\n---\n_Opened from a Kennel conversation: " + task + "_"
 	var wrote string
 	for _, x := range since(thread, t) {
 		if _, w := written(st, x.ID); w != "" {
@@ -251,7 +251,7 @@ func bodyOf(st *store.Store, thread []store.Session, t store.Session, task strin
 }
 
 // cleanFallback removes conversational chat preamble addressed to the owner
-// (such as "I can't open the pull request myself, so Unire will offer it to you...")
+// (such as "I can't open the pull request myself, so Kennel will offer it to you...")
 // when using the agent's chat answer as a fallback pull request description.
 func cleanFallback(text string) string {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
@@ -271,7 +271,7 @@ func isChatPreamble(lower string) bool {
 	if strings.Contains(lower, "can't open the pull request") || strings.Contains(lower, "cannot open the pull request") {
 		return true
 	}
-	if strings.Contains(lower, "unire will offer") || strings.Contains(lower, "unire asks") || strings.Contains(lower, "unire pushes") {
+	if strings.Contains(lower, "kennel will offer") || strings.Contains(lower, "kennel asks") || strings.Contains(lower, "kennel pushes") {
 		return true
 	}
 	if (strings.Contains(lower, "committed on its own branch") || strings.Contains(lower, "committed on a separate branch") || strings.Contains(lower, "committed on branch") || strings.Contains(lower, "pushed to branch")) &&
@@ -515,7 +515,7 @@ func (s *Service) Call(ctx context.Context, rootID, tool, args string) string {
 			}
 		}
 		if len(parts) == 0 {
-			return "No check is failing right now. Run unire pr-status to see where they stand."
+			return "No check is failing right now. Run kennel pr-status to see where they stand."
 		}
 		return strings.TrimSpace(strings.Join(parts, "\n"))
 	case ToolComments:
@@ -559,7 +559,7 @@ func (s *Service) Call(ctx context.Context, rootID, tool, args string) string {
 		case len(cands) == 0:
 			return "There is no pull request to " + verb + "."
 		case len(cands) > 1:
-			return fmt.Sprintf("There is more than one pull request to %s. Name it, like: unire pr-%s \"owner/repo#12\"", verb, verb)
+			return fmt.Sprintf("There is more than one pull request to %s. Name it, like: kennel pr-%s \"owner/repo#12\"", verb, verb)
 		}
 		rec := cands[0]
 		if _, err := s.SetOpen(ctx, rootID, rec.ServerID, rec.Repo, rec.Number, want); err != nil {
@@ -581,11 +581,11 @@ func (s *Service) Call(ctx context.Context, rootID, tool, args string) string {
 		}
 		switch {
 		case text == "":
-			return `usage: unire pr-reply "<comment>"`
+			return `usage: kennel pr-reply "<comment>"`
 		case len(target) == 0:
 			return "There is no open pull request to comment on."
 		case len(target) > 1:
-			return `There is more than one open pull request. Start the comment with the one it is for, like: unire pr-reply "owner/repo#12: <comment>"`
+			return `There is more than one open pull request. Start the comment with the one it is for, like: kennel pr-reply "owner/repo#12: <comment>"`
 		}
 		rec := target[0]
 		prs, _, err := s.prsFor(rec.ServerID)
@@ -594,7 +594,7 @@ func (s *Service) Call(ctx context.Context, rootID, tool, args string) string {
 		}
 		cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
-		if err := prs.AddComment(cctx, rec.Repo, rec.Number, text+"\n\n_Posted by an agent through Unire._"); err != nil {
+		if err := prs.AddComment(cctx, rec.Repo, rec.Number, text+"\n\n_Posted by an agent through Kennel._"); err != nil {
 			return "Could not comment: " + err.Error()
 		}
 		s.forget(rec)
@@ -667,7 +667,7 @@ func (s *Service) FailureMessage(ctx context.Context, v View) string {
 	}
 	for i, c := range failed {
 		if i >= 2 {
-			b.WriteString("\n(" + fmt.Sprint(len(failed)-2) + " more failing checks are not shown; run `unire pr-status` for all of them.)\n")
+			b.WriteString("\n(" + fmt.Sprint(len(failed)-2) + " more failing checks are not shown; run `kennel pr-status` for all of them.)\n")
 			break
 		}
 		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -798,7 +798,7 @@ func (s *Service) SyncText(ctx context.Context, rootID string) []string {
 		if title == "" {
 			title = rec.Title
 		}
-		body += "\n\n---\n_Opened from a Unire conversation: " + thread[0].Task + "_"
+		body += "\n\n---\n_Opened from a Kennel conversation: " + thread[0].Task + "_"
 		if _, err := s.SetText(ctx, rootID, rec.ServerID, rec.Repo, rec.Number, title, body); err != nil {
 			log = append(log, fmt.Sprintf("could not update the text of pull request #%d in %s: %v", rec.Number, rec.Repo, err))
 			continue

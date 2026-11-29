@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mistergregg/unire/internal/agent"
+	"github.com/mistergregg/kennel/internal/agent"
 )
 
 func TestUsageStoreAndSurvivesRestart(t *testing.T) {

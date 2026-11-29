@@ -6,8 +6,8 @@ import (
 	"log"
 	"sync"
 
-	"github.com/mistergregg/unire/internal/pulls"
-	"github.com/mistergregg/unire/internal/store"
+	"github.com/mistergregg/kennel/internal/pulls"
+	"github.com/mistergregg/kennel/internal/store"
 )
 
 // An open pull request whose branch has fallen behind the branch it goes into (main
@@ -94,7 +94,7 @@ func (s *Server) keepPullCurrent(ctx context.Context, last store.Session, v pull
 			return keepNothing // the owner sees it on the pull request
 		}
 		try := s.keep.bump(key)
-		prompt := fmt.Sprintf("Unire is starting this turn by itself because pull request #%d (%s into %s) has fallen behind %s and cannot be updated automatically: they conflict (try %d of %d).\n\n"+
+		prompt := fmt.Sprintf("Kennel is starting this turn by itself because pull request #%d (%s into %s) has fallen behind %s and cannot be updated automatically: they conflict (try %d of %d).\n\n"+
 			"Run `git fetch origin` and `git merge origin/%s` on this branch, resolve every conflict so that both sides' intent is kept and nothing that works breaks (read both versions, do not just pick one side), run the tests if there are any, commit the merge and push so the pull request is up to date. "+
 			"If the conflict is not something you can resolve safely, say so plainly instead of guessing.",
 			v.Number, v.Branch, v.Base, v.Base, try, maxKeepTries, v.Base)

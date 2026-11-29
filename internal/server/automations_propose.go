@@ -8,11 +8,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mistergregg/unire/internal/store"
+	"github.com/mistergregg/kennel/internal/store"
 )
 
 // An agent in any chat can propose an automation when the owner asks for something
-// to happen regularly (the automation tool). Unire checks the proposal and puts it in
+// to happen regularly (the automation tool). Kennel checks the proposal and puts it in
 // the chat as an "automation" event, which the page shows as a card with Save and
 // Edit. Nothing is created until the owner saves it: an automation keeps using the
 // agent by itself, so one misread message must not start one. Merging is never
@@ -38,11 +38,11 @@ func (s *Server) proposeAutomation(ctx context.Context, rootID, args string) str
 	dec := json.NewDecoder(bytes.NewReader([]byte(strings.TrimSpace(args))))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&p); err != nil {
-		return "unire automation: the proposal must be one JSON object with the fields name, prompt, repos, daily_at or every_minutes, max_per_day, max_usage (" + err.Error() + ")."
+		return "kennel automation: the proposal must be one JSON object with the fields name, prompt, repos, daily_at or every_minutes, max_per_day, max_usage (" + err.Error() + ")."
 	}
 	thread, err := s.threadOf(rootID)
 	if err != nil || len(thread) == 0 {
-		return "unire automation: this chat could not be found."
+		return "kennel automation: this chat could not be found."
 	}
 	last := thread[len(thread)-1]
 	if p.Agent == "" {
@@ -58,13 +58,13 @@ func (s *Server) proposeAutomation(ctx context.Context, rootID, args string) str
 	for _, name := range p.Repos {
 		ref, msg := s.findRepoByName(rctx, thread, strings.TrimSpace(name))
 		if msg != "" {
-			return "unire automation: " + msg
+			return "kennel automation: " + msg
 		}
 		in.Repos = append(in.Repos, ref)
 	}
 	a, err := automationFrom(in)
 	if err != nil {
-		return "unire automation: " + err.Error()
+		return "kennel automation: " + err.Error()
 	}
 	in.Name, in.DailyAt, in.EveryMinutes = a.Name, a.DailyAt, a.EveryMinutes // as tidied
 	if in.Repos == nil {
@@ -72,10 +72,10 @@ func (s *Server) proposeAutomation(ctx context.Context, rootID, args string) str
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
-		return "unire automation: could not record the proposal."
+		return "kennel automation: could not record the proposal."
 	}
 	if err := s.store.AddEvent(last.ID, "automation", string(body)); err != nil {
-		return "unire automation: could not record the proposal."
+		return "kennel automation: could not record the proposal."
 	}
 	when := scheduleText(a)
 	if a.EveryMinutes == 0 {

@@ -249,7 +249,7 @@ var (
 
 // CallTools are the tools whose answer comes from Unire while the agent runs.
 func CallTools() []Tool {
-	return []Tool{Name, PRStatus, PRLogs, PRComments, PRReply, PRClose, PRReopen, Memory, Repo, Parent}
+	return []Tool{Name, PRStatus, PRLogs, PRComments, PRReply, PRClose, PRReopen, Memory, Repo, Parent, PRList, PRMerge, AutomationNew}
 }
 
 // PRTools are the call tools for a conversation with an open pull request.
@@ -331,6 +331,35 @@ var Branches = Tool{
 		"`git checkout -b \"$(git rev-parse --abbrev-ref HEAD)-<suffix>\" origin/<target>`, apply the change there (`git cherry-pick <commit>`), commit, and go back. " +
 		"Unire pushes every branch named like that when you finish and offers the owner a pull request into the branch it started from. Do not push anything yourself. " +
 		"The same works for separate work in this conversation (a different task that should not share a pull request with the code on your branch): start a branch the same way from the target, with a suffix that names the task, and do only that work there.",
+}
+
+// PRList and PRMerge are for automations (tasks that run by themselves on a schedule):
+// the agent can see the open pull requests on the chat's repos, such as dependency
+// updates, and, when the owner allows it for the automation, merge one. Unire merges
+// only a pull request whose checks all passed, on the commit they ran on.
+var (
+	PRList = Tool{
+		Name: "pr-list",
+		Usage: `unire pr-list ["owner/repo"] - list the open pull requests on this chat's repos (or one of them): number, title, author, branch and the state of its checks. ` +
+			`Add the number to see one in detail: unire pr-list "owner/repo#12". To read its changes, fetch it with git (git fetch origin pull/12/head on GitHub).`,
+	}
+	PRMerge = Tool{
+		Name: "pr-merge",
+		Usage: `unire pr-merge "owner/repo#12" - merge an open pull request on one of this chat's repos. ` +
+			`Unire merges it only if it is not a draft, it has checks and every one of them passed, and nothing was pushed to it since; otherwise it says why not. ` +
+			`Merge only what the task asks you to, after looking at the change, and say in your reply what you merged and what you left and why.`,
+	}
+)
+
+// AutomationNew lets the agent propose a scheduled task when the owner asks for
+// something to happen regularly. Nothing is created until the owner presses Save on
+// the card it shows in the chat, because an automation keeps using the agent by itself.
+var AutomationNew = Tool{
+	Name: "automation",
+	Usage: `unire automation <<'EOF' {"name": "...", "prompt": "...", "repos": ["owner/repo"], "daily_at": "09:00"} EOF - propose an automation (a task that runs by itself on a schedule, in a chat of its own) when the owner asks for something to be done regularly. ` +
+		`Fields: name; prompt (what to do on each run, written as instructions to an agent that starts with no memory of this chat); repos (full names); either daily_at ("HH:MM", the owner's own time) or every_minutes (5 or more); ` +
+		`optional max_per_day (0: no limit) and max_usage (skip runs while the agent's usage is at this percent; default 80). ` +
+		`Unire checks it and prints any problem; the owner then sees a card with Save and Edit, and nothing runs until they save it. Merging pull requests is always left off for the owner to turn on. Only propose one when asked.`,
 }
 
 // Repo lets the agent bring another of the owner's repos into the session while it

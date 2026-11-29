@@ -205,7 +205,19 @@ func (s *Server) allowAddress(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	list, err := cleanAllowList(append(s.allowList(), req.Address))
+	// Check the new address on its own, so an entry saved earlier that is no longer
+	// allowed (for example a loopback one) cannot make every later Allow fail.
+	if _, err := cleanAllowList([]string{req.Address}); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var kept []string
+	for _, l := range s.allowList() {
+		if _, err := cleanAllowList([]string{l}); err == nil {
+			kept = append(kept, l)
+		}
+	}
+	list, err := cleanAllowList(append(kept, req.Address))
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return

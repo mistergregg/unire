@@ -8,12 +8,12 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/mistergregg/unire/internal/safe"
-	"github.com/mistergregg/unire/internal/store"
+	"github.com/mistergregg/kennel/internal/safe"
+	"github.com/mistergregg/kennel/internal/store"
 )
 
 // A conversation whose pull request has failing checks starts a turn to fix them by
-// itself: Unire reads why the checks failed (only it holds the token that can read the
+// itself: Kennel reads why the checks failed (only it holds the token that can read the
 // logs), tells the agent, and the agent pushes a fix to the same branch. It is on by
 // default for each conversation, can be turned off on the pull request's card, and stops
 // after a few tries per pull request, so a failure the agent cannot fix cannot loop.
@@ -104,7 +104,7 @@ func (s *Server) autoFixConversation(ctx context.Context, rootID string) bool {
 			continue
 		}
 		try := rec.FixAttempts + 1
-		prompt := fmt.Sprintf("Unire is starting this turn by itself because the checks on pull request #%d failed (try %d of %d; the owner can turn this off on the pull request's card).\n\n%s\n"+
+		prompt := fmt.Sprintf("Kennel is starting this turn by itself because the checks on pull request #%d failed (try %d of %d; the owner can turn this off on the pull request's card).\n\n%s\n"+
 			"Find the cause from the log above, fix it on this branch, check what you can by running it, and push so the pull request updates. "+
 			"If the failure is not something you can fix (a missing secret, a service that is down), say so plainly instead of guessing.",
 			v.Number, try, maxAutoFix, s.pulls.FailureMessage(ctx, v))

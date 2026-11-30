@@ -6,9 +6,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mistergregg/unire/internal/agent"
-	"github.com/mistergregg/unire/internal/runner"
-	"github.com/mistergregg/unire/internal/safe"
+	"github.com/mistergregg/kennel/internal/agent"
+	"github.com/mistergregg/kennel/internal/runner"
+	"github.com/mistergregg/kennel/internal/safe"
 )
 
 const (
@@ -23,7 +23,7 @@ const (
 	usageProbeTimeout = 45 * time.Second
 )
 
-// usageProbes remembers, per agent, the last time Unire asked the agent for
+// usageProbes remembers, per agent, the last time Kennel asked the agent for
 // its usage outside a chat, whether it is asking now, and why the last try failed.
 type usageProbes struct {
 	mu   sync.Mutex
@@ -64,7 +64,7 @@ func (s *Server) usageFor(agentID string) agent.AgentUsage {
 	return u
 }
 
-// canProbeOnline reports whether Unire can run a short online probe for agentID
+// canProbeOnline reports whether Kennel can run a short online probe for agentID
 // right now (the runner supports RunOnline, no chat is using the agent, and if
 // requireLogin is true the agent is not known to be signed out).
 func (s *Server) canProbeOnline(agentID string, requireLogin bool) (runner.OnlineShot, bool) {

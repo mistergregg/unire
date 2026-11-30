@@ -1,22 +1,22 @@
 # Live previews
 
-Unire can run the app an agent is building and let you open it in your browser while the agent works. Start and view previews from the **Preview** tab in the chat side panel, or through the API below.
+Kennel can run the app an agent is building and let you open it in your browser while the agent works. Start and view previews from the **Preview** tab in the chat side panel, or through the API below.
 
 ## What it does
 
-- Looks in the chat's workspace for something to preview. A `pubspec.yaml` means a Flutter app, a lone `index.html` means a static site. A repo can also say what to run in a `unire.preview.json` (see below).
+- Looks in the chat's workspace for something to preview. A `pubspec.yaml` means a Flutter app, a lone `index.html` means a static site. A repo can also say what to run in a `kennel.preview.json` (see below).
 - Runs it in its own container, next to the agent's, using a ready-made image for that kind of project. The image is downloaded the first time it is needed.
 - Gives it its own port, so the app thinks it lives at the root of a site (a Flutter web app needs that). You open it from the dashboard with a link that works for two minutes and then keeps you signed in to that one preview.
 
 ## Turn it on
 
-Previews are off until you give Unire a range of ports for them:
+Previews are off until you give Kennel a range of ports for them:
 
-1. Publish a range on the Unire container, for example `9100-9199`, and set `UNIRE_PREVIEW_PORTS=9100-9199` to the same range. In `deploy/docker-compose.yml` uncomment the two lines marked for previews.
-2. On Unraid, add the range under **Extra Parameters** as `-p 9100-9199:9100-9199` and add a variable `UNIRE_PREVIEW_PORTS` with the same range. This has not been tried on Unraid yet.
-3. Your phone or computer must be able to reach those ports on the Unire host, the same way it reaches the dashboard.
+1. Publish a range on the Kennel container, for example `9100-9199`, and set `KENNEL_PREVIEW_PORTS=9100-9199` to the same range. In `deploy/docker-compose.yml` uncomment the two lines marked for previews.
+2. On Unraid, add the range under **Extra Parameters** as `-p 9100-9199:9100-9199` and add a variable `KENNEL_PREVIEW_PORTS` with the same range. This has not been tried on Unraid yet.
+3. Your phone or computer must be able to reach those ports on the Kennel host, the same way it reaches the dashboard.
 
-Previews also need what network protection needs: Unire running in Docker with the Docker socket mounted (see [network.md](network.md)).
+Previews also need what network protection needs: Kennel running in Docker with the Docker socket mounted (see [network.md](network.md)).
 
 ## Network rules
 
@@ -30,7 +30,7 @@ A preview follows the network setting of the chat it belongs to. Its package dow
 
 A preview never gets the agent's login, your git tokens, or the Docker socket.
 
-## `unire.preview.json`
+## `kennel.preview.json`
 
 Optional, in the repo root. It chooses a built-in recipe and may change its command, port and readiness check. It can not choose a container image: a repo, or an agent editing it, must not be able to run any image it likes next to your data.
 
@@ -58,6 +58,6 @@ All of these need the dashboard login. `{id}` is any chat of the conversation; `
 ## Limits
 
 - If the dashboard is served over HTTPS, the preview URL is still plain `http://` on its own port, and browsers block it inside the page. Open it in its own tab.
-- Previews stop when Unire stops. Leftover preview containers are removed at the next start.
-- Cookies are shared between ports of one host. The preview proxy hides Unire's own cookies from the app and stops the app setting any, but the app's own cookies are shared with other previews on the same host.
+- Previews stop when Kennel stops. Leftover preview containers are removed at the next start.
+- Cookies are shared between ports of one host. The preview proxy hides Kennel's own cookies from the app and stops the app setting any, but the app's own cookies are shared with other previews on the same host.
 - The Flutter image and the `flutter run` options have not been tried against a real project yet.

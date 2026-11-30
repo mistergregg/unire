@@ -13,23 +13,23 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mistergregg/unire/addons"
-	"github.com/mistergregg/unire/internal/runner"
+	"github.com/mistergregg/kennel/addons"
+	"github.com/mistergregg/kennel/internal/runner"
 )
 
 // Add-on images are built on this host: one image FROM the sandbox image with
 // every add-on that is on (addons.Dockerfile). Any combination works, and a new
 // add-on needs no published image. An image is tagged
 //
-//	unire-sandbox-addons:<set>-<build>  the exact build (add-ons + base image id)
-//	unire-sandbox-addons:<set>          the newest build of that set
+//	kennel-sandbox-addons:<set>-<build>  the exact build (add-ons + base image id)
+//	kennel-sandbox-addons:<set>          the newest build of that set
 //
 // where <set> hashes the add-ons' files and the base image name. When the base
 // image is updated, the previous build of the set keeps being used while the
 // new one is built in the background, so only the very first build makes a
 // chat wait.
 
-const addonRepo = "unire-sandbox-addons"
+const addonRepo = "kennel-sandbox-addons"
 
 // Docker calls, replaced in tests.
 var (

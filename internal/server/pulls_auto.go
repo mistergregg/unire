@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Opening pull requests without asking. By default Unire asks the owner before it
+// Opening pull requests without asking. By default Kennel asks the owner before it
 // opens a pull request for a branch an agent pushed. The owner can let it open
 // them as soon as the agent is done: a turn that pushed a branch and suggested a
 // pull request for it (with the pr tool) then gets one, with the agent's title and

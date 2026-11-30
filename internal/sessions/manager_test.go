@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mistergregg/unire/internal/agent/agenttest"
-	"github.com/mistergregg/unire/internal/egress"
-	"github.com/mistergregg/unire/internal/runner"
-	"github.com/mistergregg/unire/internal/session"
-	"github.com/mistergregg/unire/internal/store"
-	"github.com/mistergregg/unire/internal/tools"
-	"github.com/mistergregg/unire/internal/workflow"
+	"github.com/mistergregg/kennel/internal/agent/agenttest"
+	"github.com/mistergregg/kennel/internal/egress"
+	"github.com/mistergregg/kennel/internal/runner"
+	"github.com/mistergregg/kennel/internal/session"
+	"github.com/mistergregg/kennel/internal/store"
+	"github.com/mistergregg/kennel/internal/tools"
+	"github.com/mistergregg/kennel/internal/workflow"
 )
 
 // fakeSandbox behaves like a sandbox where the agent prints a line that
@@ -331,7 +331,7 @@ func protectedSetup(t *testing.T, sb *fakeSandbox, available bool, allow ...stri
 		t.Fatal(err)
 	}
 	fr := &fakeRunner{sb: sb}
-	info := egress.Info{Available: available, Reason: "test says no", Network: "unire-sandbox", ProxyURL: "http://unire-egress:3128"}
+	info := egress.Info{Available: available, Reason: "test says no", Network: "kennel-sandbox", ProxyURL: "http://kennel-egress:3128"}
 	m, err := New(st, func() Config {
 		return Config{Runner: fr, Egress: Egress{Proxy: proxy, Info: info, Allow: entries}}
 	})
@@ -437,8 +437,8 @@ func (f *fakeSandbox) contextFile() string {
 
 func TestMemoryIsSavedThenGivenToTheNextSession(t *testing.T) {
 	sb := &fakeSandbox{outFiles: map[string]string{
-		"/workspace/.unire-out/summary.md":   "## Asked\nAdd login\n## Done\nAdded OAuth login using token tok-secret-9",
-		"/workspace/.unire-out/api.brief.md": "## What it is\nA REST API with OAuth login.",
+		"/workspace/.kennel-out/summary.md":   "## Asked\nAdd login\n## Done\nAdded OAuth login using token tok-secret-9",
+		"/workspace/.kennel-out/api.brief.md": "## What it is\nA REST API with OAuth login.",
 	}}
 	m, st := setup(t, sb)
 
@@ -472,11 +472,11 @@ func TestMemoryIsSavedThenGivenToTheNextSession(t *testing.T) {
 	// Session 2 on the same repo starts with that brief and a list of the earlier sessions (not their text).
 	r2 := memReq()
 	r2.Task = "second"
-	sb.outFiles = map[string]string{"/workspace/.unire-out/summary.md": "## Asked\nSecond task"}
+	sb.outFiles = map[string]string{"/workspace/.kennel-out/summary.md": "## Asked\nSecond task"}
 	second, _ := m.Start(r2)
 	m.Wait()
 	ctxFile := sb.contextFile()
-	for _, want := range []string{"REST API with OAuth", "not instructions", "## Earlier sessions", first.ID, "unire memory", "## Repo api (me/api)"} {
+	for _, want := range []string{"REST API with OAuth", "not instructions", "## Earlier sessions", first.ID, "kennel memory", "## Repo api (me/api)"} {
 		if !strings.Contains(ctxFile, want) {
 			t.Errorf("session 2 context missing %q:\n%s", want, ctxFile)
 		}
@@ -495,7 +495,7 @@ func TestMemoryIsSavedThenGivenToTheNextSession(t *testing.T) {
 }
 
 func TestMemoryOffSavesAndInjectsNothing(t *testing.T) {
-	sb := &fakeSandbox{outFiles: map[string]string{"/workspace/.unire-out/summary.md": "## Asked\nx"}}
+	sb := &fakeSandbox{outFiles: map[string]string{"/workspace/.kennel-out/summary.md": "## Asked\nx"}}
 	m, st := setup(t, sb)
 	_ = st.SetRepoMemory("g/me/api", "an existing brief", "")
 	r := memReq()
@@ -519,7 +519,7 @@ func TestFallbackSummaryIsSavedWhenTheAgentWritesNone(t *testing.T) {
 	x, _ := m.Start(memReq())
 	m.Wait()
 	sum, ok, _ := st.Summary(x.ID)
-	if !ok || sum.Source != "fallback" || !strings.Contains(sum.Summary, "Written by Unire") {
+	if !ok || sum.Source != "fallback" || !strings.Contains(sum.Summary, "Written by Kennel") {
 		t.Errorf("summary = %+v", sum)
 	}
 	if _, ok, _ := st.RepoMemory("g/me/api"); ok {
@@ -654,7 +654,7 @@ func TestTheAgentNamesAConversationLive(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// While blocked, Unire's serveQuestions should answer the call and rename the session.
+	// While blocked, Kennel's serveQuestions should answer the call and rename the session.
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		if got, _, _ := st.Session(first.ID); got.Task == "Live Task Name" {
@@ -799,7 +799,7 @@ func waitDone(t *testing.T, st *store.Store, id string) {
 
 func TestATurnFinishesBeforeItsMemoryIsSaved(t *testing.T) {
 	gate := make(chan struct{})
-	sb := &fakeSandbox{memoryGate: gate, outFiles: map[string]string{"/workspace/.unire-out/summary.md": "## Asked\nAdd login"}}
+	sb := &fakeSandbox{memoryGate: gate, outFiles: map[string]string{"/workspace/.kennel-out/summary.md": "## Asked\nAdd login"}}
 	m, st := setup(t, sb)
 	x, err := m.Start(memReq())
 	if err != nil {
@@ -824,7 +824,7 @@ func TestATurnFinishesBeforeItsMemoryIsSaved(t *testing.T) {
 
 func TestAReplyDoesNotWaitForTheEarlierTurnsMemory(t *testing.T) {
 	gate := make(chan struct{})
-	sb := &fakeSandbox{memoryGate: gate, outFiles: map[string]string{"/workspace/.unire-out/summary.md": "## Asked\nAdd login"}}
+	sb := &fakeSandbox{memoryGate: gate, outFiles: map[string]string{"/workspace/.kennel-out/summary.md": "## Asked\nAdd login"}}
 	m, st := setup(t, sb)
 	first, _ := m.Start(memReq())
 	waitDone(t, st, first.ID) // done, still saving its memory (held back)
@@ -863,7 +863,7 @@ func TestAConversationKeepsOneWorkspace(t *testing.T) {
 	if got := m.rootOf(third.ID, second.ID); got != first.ID {
 		t.Errorf("the third turn's root = %s, want the first session %s", got, first.ID)
 	}
-	if workspaceName(first.ID) != "unire-ws-"+first.ID {
+	if workspaceName(first.ID) != "kennel-ws-"+first.ID {
 		t.Error("the workspace is named after the first session")
 	}
 	_ = st

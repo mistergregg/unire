@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mistergregg/unire/internal/agent"
-	"github.com/mistergregg/unire/internal/safe"
+	"github.com/mistergregg/kennel/internal/agent"
+	"github.com/mistergregg/kennel/internal/safe"
 )
 
 const (

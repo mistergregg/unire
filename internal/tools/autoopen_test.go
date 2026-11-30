@@ -13,7 +13,7 @@ func TestWithAutoOpenTellsTheAgentItsPullRequestIsOpenedForIt(t *testing.T) {
 			pr = x
 		}
 	}
-	if !strings.Contains(pr.Usage, "Unire opens the pull request for you") || strings.Contains(pr.Usage, "asks the owner") {
+	if !strings.Contains(pr.Usage, "Kennel opens the pull request for you") || strings.Contains(pr.Usage, "asks the owner") {
 		t.Errorf("pr = %q", pr.Usage)
 	}
 	if len(set) != len(ForNewConversation()) {

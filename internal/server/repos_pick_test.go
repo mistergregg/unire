@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mistergregg/unire/internal/repopick"
-	"github.com/mistergregg/unire/internal/store"
+	"github.com/mistergregg/kennel/internal/repopick"
+	"github.com/mistergregg/kennel/internal/store"
 )
 
 // pickEnv has a git server with a few repos, like an owner's real one.
@@ -18,7 +18,7 @@ func pickEnv(t *testing.T) (*env, string) {
 	t.Helper()
 	e := newEnv(t)
 	e.setup()
-	names := []string{"Gbreed/echotalk-mobile", "Gbreed/echotalk-backend", "Gbreed/gbr-client", "Gbreed/gbr-control-panel", "mistergregg/unire"}
+	names := []string{"Gbreed/echotalk-mobile", "Gbreed/echotalk-backend", "Gbreed/gbr-client", "Gbreed/gbr-control-panel", "mistergregg/kennel"}
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -167,8 +167,8 @@ func TestFindingARepoForTheAgent(t *testing.T) {
 	have := []store.RepoRef{{ServerID: "g", FullName: "Gbreed/echotalk-mobile", CloneURL: base + "/Gbreed/echotalk-mobile.git"}}
 
 	// An exact name is taken as it is. The owner never wrote it, so it is not "named".
-	got, msg := e.srv.Find(ctx, "mistergregg/unire", "fix the echotalk mobile app", have)
-	if msg != "" || got.Repo.Ref.FullName != "mistergregg/unire" || got.Named || got.Repo.Token == "" {
+	got, msg := e.srv.Find(ctx, "mistergregg/kennel", "fix the echotalk mobile app", have)
+	if msg != "" || got.Repo.Ref.FullName != "mistergregg/kennel" || got.Named || got.Repo.Token == "" {
 		t.Fatalf("exact = %+v %q", got, msg)
 	}
 	// Words that name one repo, which the owner also wrote: no question needed.

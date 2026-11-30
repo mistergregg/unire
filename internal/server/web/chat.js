@@ -548,13 +548,13 @@ function saveReplyDraft() {
   if (!selectedRoot) return;
   try {
     const v = $("reply-text").value;
-    if (v) localStorage.setItem("unire_draft_reply_" + selectedRoot, v);
-    else localStorage.removeItem("unire_draft_reply_" + selectedRoot);
+    if (v) localStorage.setItem("kennel_draft_reply_" + selectedRoot, v);
+    else localStorage.removeItem("kennel_draft_reply_" + selectedRoot);
   } catch (_) {}
 }
 function clearReplyDraft() {
   if (!selectedRoot) return;
-  try { localStorage.removeItem("unire_draft_reply_" + selectedRoot); } catch (_) {}
+  try { localStorage.removeItem("kennel_draft_reply_" + selectedRoot); } catch (_) {}
 }
 function autoGrow() {
   const box = $("reply-text");
@@ -610,7 +610,7 @@ async function openSession(id) {
   selectedRoot = thread[0].s.id;
   setHash(selectedRoot);
   try {
-    const draft = localStorage.getItem("unire_draft_reply_" + selectedRoot);
+    const draft = localStorage.getItem("kennel_draft_reply_" + selectedRoot);
     if (draft) { $("reply-text").value = draft; autoGrow(); }
   } catch (_) {}
   refreshSidebar();
@@ -990,7 +990,7 @@ function initRightResizer() {
   // Restore saved width
   let savedWidth = DEFAULT_RIGHT_WIDTH;
   try {
-    const w = parseInt(localStorage.getItem("unire_side_right_w"), 10);
+    const w = parseInt(localStorage.getItem("kennel_side_right_w"), 10);
     if (!isNaN(w) && w >= MIN_RIGHT_WIDTH && w <= MAX_RIGHT_WIDTH) {
       savedWidth = w;
     }
@@ -1074,7 +1074,7 @@ function initRightResizer() {
         }
         finalWidth = Math.round(finalWidth);
         ws.style.setProperty("--side-right-w", finalWidth + "px");
-        try { localStorage.setItem("unire_side_right_w", String(finalWidth)); } catch (_) {}
+        try { localStorage.setItem("kennel_side_right_w", String(finalWidth)); } catch (_) {}
       }
     };
 
@@ -1085,7 +1085,7 @@ function initRightResizer() {
 
   resizer.addEventListener("dblclick", () => {
     ws.style.setProperty("--side-right-w", DEFAULT_RIGHT_WIDTH + "px");
-    try { localStorage.setItem("unire_side_right_w", String(DEFAULT_RIGHT_WIDTH)); } catch (_) {}
+    try { localStorage.setItem("kennel_side_right_w", String(DEFAULT_RIGHT_WIDTH)); } catch (_) {}
     resizer.classList.add("snapped-lock");
     setTimeout(() => resizer.classList.remove("snapped-lock"), 450);
   });
@@ -1105,18 +1105,18 @@ function initRightResizer() {
       } else {
         const w = Math.max(MIN_RIGHT_WIDTH, next);
         ws.style.setProperty("--side-right-w", w + "px");
-        try { localStorage.setItem("unire_side_right_w", String(w)); } catch (_) {}
+        try { localStorage.setItem("kennel_side_right_w", String(w)); } catch (_) {}
       }
     } else if (e.key === "ArrowLeft") {
       e.preventDefault();
       const maxW = Math.min(MAX_RIGHT_WIDTH, window.innerWidth * 0.5);
       const next = Math.min(maxW, currentW + 15);
       ws.style.setProperty("--side-right-w", next + "px");
-      try { localStorage.setItem("unire_side_right_w", String(next)); } catch (_) {}
+      try { localStorage.setItem("kennel_side_right_w", String(next)); } catch (_) {}
     } else if (e.key === "Home" || e.key === "Enter") {
       e.preventDefault();
       ws.style.setProperty("--side-right-w", DEFAULT_RIGHT_WIDTH + "px");
-      try { localStorage.setItem("unire_side_right_w", String(DEFAULT_RIGHT_WIDTH)); } catch (_) {}
+      try { localStorage.setItem("kennel_side_right_w", String(DEFAULT_RIGHT_WIDTH)); } catch (_) {}
       resizer.classList.add("snapped-lock");
       setTimeout(() => resizer.classList.remove("snapped-lock"), 450);
     }
@@ -1191,7 +1191,7 @@ function setSidePanelOpen(open) {
     toggleBtn.setAttribute("aria-expanded", String(open));
     toggleBtn.classList.toggle("active", open);
   }
-  try { localStorage.setItem("unire_side_right_open", String(open)); } catch (_) {}
+  try { localStorage.setItem("kennel_side_right_open", String(open)); } catch (_) {}
 }
 
 function selectSideTab(tab) {
@@ -1271,7 +1271,7 @@ function resetSidePanel() {
   selectSideTab("files");
   let shouldOpen = window.innerWidth >= 1100;
   try {
-    const saved = localStorage.getItem("unire_side_right_open");
+    const saved = localStorage.getItem("kennel_side_right_open");
     if (saved !== null) {
       shouldOpen = saved === "true" && window.innerWidth >= 1100;
     }

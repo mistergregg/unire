@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/mistergregg/unire/internal/sessions"
+	"github.com/mistergregg/kennel/internal/sessions"
 )
 
 // Files the owner attaches to a message come base64-encoded in its JSON body. They

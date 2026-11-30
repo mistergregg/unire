@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mistergregg/unire/internal/gitprovider"
-	"github.com/mistergregg/unire/internal/store"
+	"github.com/mistergregg/kennel/internal/gitprovider"
+	"github.com/mistergregg/kennel/internal/store"
 )
 
 type fakeGitea struct {
@@ -152,7 +152,7 @@ func TestTheAgentToolsReadTheStatusAndComment(t *testing.T) {
 	if got := svc.Call(ctx, "s1", ToolReply, "added the test"); !strings.Contains(got, "Commented on o/r#4") {
 		t.Errorf("reply = %q", got)
 	}
-	if body := api.sent["POST /api/v1/repos/o/r/issues/4/comments"]; !strings.Contains(body, "added the test") || !strings.Contains(body, "through Unire") {
+	if body := api.sent["POST /api/v1/repos/o/r/issues/4/comments"]; !strings.Contains(body, "added the test") || !strings.Contains(body, "through Kennel") {
 		t.Errorf("the comment sent = %q: it should say an agent wrote it", body)
 	}
 	if got := svc.Call(ctx, "s1", ToolReply, ""); !strings.Contains(got, "usage") {
@@ -172,7 +172,7 @@ func TestTheAgentsOwnDescriptionIsUsedAndTheAnswerLinesKeepTheirBreaks(t *testin
 	if !strings.HasPrefix(props[0].Body, "Fixes the redirect.\n\n- checked with the tests") || strings.Contains(props[0].Body, "I fixed") {
 		t.Errorf("the agent's own description wins: %q", props[0].Body)
 	}
-	if !strings.Contains(props[0].Body, "Opened from a Unire conversation") {
+	if !strings.Contains(props[0].Body, "Opened from a Kennel conversation") {
 		t.Errorf("the description says where it came from: %q", props[0].Body)
 	}
 }
@@ -388,7 +388,7 @@ func TestALaterTurnUpdatesThePullRequestOnlyWhenItWroteANewDescription(t *testin
 	}
 }
 
-// As Unire runs it: when the turn's work is pushed, before the turn is marked finished.
+// As Kennel runs it: when the turn's work is pushed, before the turn is marked finished.
 func TestATurnStillEndingUpdatesItsPullRequest(t *testing.T) {
 	svc, thread, api := setup(t)
 	ctx := context.Background()
@@ -459,7 +459,7 @@ func TestFallbackDescriptionStripsConversationalPreamble(t *testing.T) {
 	if err := st.CreateSession(push); err != nil {
 		t.Fatal(err)
 	}
-	chat := "PR 2 is committed on its own branch, `agent/x-run`. I can't open the pull request myself, so Unire will offer it to you when this turn ends. It starts from the PR #45 branch, so it should show up as a PR into that branch with only the new commit. #45 itself is untouched.\n\n" +
+	chat := "PR 2 is committed on its own branch, `agent/x-run`. I can't open the pull request myself, so Kennel will offer it to you when this turn ends. It starts from the PR #45 branch, so it should show up as a PR into that branch with only the new commit. #45 itself is untouched.\n\n" +
 		"What PR 2 adds (still no UI, no proxy, no API):\n\n- A manager that starts a preview container in the background."
 	st.AddEvent("s2", "out", chat)
 	st.AddEvent("s2", "log", "r: also pushed agent/x-run (into agent/x)")
@@ -469,7 +469,7 @@ func TestFallbackDescriptionStripsConversationalPreamble(t *testing.T) {
 		t.Fatalf("proposals = %+v, %v", props, err)
 	}
 	p := props[1]
-	if strings.Contains(p.Body, "I can't open the pull request myself") || strings.Contains(p.Body, "Unire will offer it to you") {
+	if strings.Contains(p.Body, "I can't open the pull request myself") || strings.Contains(p.Body, "Kennel will offer it to you") {
 		t.Errorf("preamble was not stripped from body: %q", p.Body)
 	}
 	if !strings.Contains(p.Body, "What PR 2 adds") || !strings.Contains(p.Body, "A manager that starts") {

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mistergregg/unire/internal/store"
+	"github.com/mistergregg/kennel/internal/store"
 )
 
 const repoKey = "g/greg/api"
@@ -23,8 +23,8 @@ func (e *env) get(path string) (int, map[string]any) {
 func (e *env) memoryAfterSession(base string, extra map[string]any) string {
 	e.t.Helper()
 	e.box.outFiles = map[string]string{
-		"/workspace/.unire-out/summary.md":   "## Asked\nAdd OAuth login\n## Done\nImplemented the login flow with the password: s3cretpass99",
-		"/workspace/.unire-out/api.brief.md": "## What it is\nA REST API.\n## Commands\ngo test ./...",
+		"/workspace/.kennel-out/summary.md":   "## Asked\nAdd OAuth login\n## Done\nImplemented the login flow with the password: s3cretpass99",
+		"/workspace/.kennel-out/api.brief.md": "## What it is\nA REST API.\n## Commands\ngo test ./...",
 	}
 	code, sess := e.launch(base, extra)
 	if code != http.StatusCreated {

@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mistergregg/unire/internal/egress"
-	"github.com/mistergregg/unire/internal/runner"
+	"github.com/mistergregg/kennel/internal/egress"
+	"github.com/mistergregg/kennel/internal/runner"
 )
 
 const goodPassword = "correct horse battery"
@@ -35,7 +35,7 @@ func newEnv(t *testing.T) *env {
 	dir := t.TempDir()
 	jar, _ := cookiejar.New(nil)
 	e := &env{t: t, dir: dir, c: &http.Client{Jar: jar}, seen: &bytes.Buffer{}, box: &fakeBox{},
-		info: egress.Info{Available: true, Network: "unire-sandbox", ProxyURL: "http://unire-egress:3128"}}
+		info: egress.Info{Available: true, Network: "kennel-sandbox", ProxyURL: "http://kennel-egress:3128"}}
 	e.start()
 	return e
 }
@@ -67,7 +67,7 @@ func (e *env) do(method, path string, body any, noCSRF ...bool) (int, string) {
 	req, _ := http.NewRequest(method, e.ts.URL+path, rd)
 	req.Header.Set("Content-Type", "application/json")
 	if len(noCSRF) == 0 {
-		req.Header.Set("X-Requested-With", "unire")
+		req.Header.Set("X-Requested-With", "kennel")
 	}
 	resp, err := e.c.Do(req)
 	if err != nil {
@@ -196,7 +196,7 @@ func TestDevicesAndRevoke(t *testing.T) {
 	jar2, _ := cookiejar.New(nil)
 	phone := &http.Client{Jar: jar2}
 	req, _ := http.NewRequest("POST", e.ts.URL+"/api/login", strings.NewReader(`{"password":"`+goodPassword+`"}`))
-	req.Header.Set("X-Requested-With", "unire")
+	req.Header.Set("X-Requested-With", "kennel")
 	req.Header.Set("User-Agent", "Phone Browser")
 	if resp, err := phone.Do(req); err != nil || resp.StatusCode != 200 {
 		t.Fatalf("second login: %v %v", resp, err)
@@ -244,7 +244,7 @@ func TestChangePassword(t *testing.T) {
 	jar2, _ := cookiejar.New(nil)
 	other := &http.Client{Jar: jar2}
 	req, _ := http.NewRequest("POST", e.ts.URL+"/api/login", strings.NewReader(`{"password":"`+goodPassword+`"}`))
-	req.Header.Set("X-Requested-With", "unire")
+	req.Header.Set("X-Requested-With", "kennel")
 	other.Do(req)
 
 	if code, _ := e.do("POST", "/api/password", map[string]string{"current": "wrong", "new": "brand new password"}); code != http.StatusUnauthorized {
@@ -274,7 +274,7 @@ func TestChangePassword(t *testing.T) {
 
 func TestBackupContainsDatabaseAndKey(t *testing.T) {
 	e := newEnv(t)
-	t.Setenv("UNIRE_MASTER_KEY", "") // key is in a file in this test
+	t.Setenv("KENNEL_MASTER_KEY", "") // key is in a file in this test
 	e.setup()
 	if code, _ := func() (int, string) {
 		jar, _ := cookiejar.New(nil)
@@ -299,7 +299,7 @@ func TestBackupContainsDatabaseAndKey(t *testing.T) {
 	for _, f := range zr.File {
 		got[f.Name] = true
 	}
-	if !got["unire.db"] || !got["master.key"] || len(got) != 2 {
+	if !got["kennel.db"] || !got["master.key"] || len(got) != 2 {
 		t.Errorf("zip contents = %v", got)
 	}
 	left, _ := filepath.Glob(filepath.Join(e.dir, "backup-*"))
@@ -336,7 +336,7 @@ func TestBackupContainsAttachments(t *testing.T) {
 	var attBytes []byte
 	var attName string
 	for _, f := range zr.File {
-		if f.Name == "unire.db" {
+		if f.Name == "kennel.db" {
 			hasDB = true
 		}
 		if strings.HasPrefix(f.Name, "attachments/"+id+"/") {
@@ -353,7 +353,7 @@ func TestBackupContainsAttachments(t *testing.T) {
 		}
 	}
 	if !hasDB {
-		t.Error("zip is missing unire.db")
+		t.Error("zip is missing kennel.db")
 	}
 	if attName == "" {
 		t.Fatalf("zip has no attachment for session %s", id)
@@ -462,7 +462,7 @@ func TestBackupWithoutAttachmentsDir(t *testing.T) {
 
 	var hasDB bool
 	for _, f := range zr.File {
-		if f.Name == "unire.db" {
+		if f.Name == "kennel.db" {
 			hasDB = true
 		}
 		if strings.HasPrefix(f.Name, "attachments/") {
@@ -470,7 +470,7 @@ func TestBackupWithoutAttachmentsDir(t *testing.T) {
 		}
 	}
 	if !hasDB {
-		t.Error("backup is missing unire.db")
+		t.Error("backup is missing kennel.db")
 	}
 }
 

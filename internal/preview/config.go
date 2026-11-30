@@ -10,9 +10,13 @@ import (
 )
 
 // ConfigFile is the name of the optional per-repo preview config.
-const ConfigFile = "unire.preview.json"
+const ConfigFile = "kennel.preview.json"
 
-// Config is the content of unire.preview.json.
+// LegacyConfigFile is the name the config had before the rename; a repo that
+// still has one is read the same way.
+const LegacyConfigFile = "unire.preview.json"
+
+// Config is the content of kennel.preview.json.
 type Config struct {
 	Previews []ConfigPreview `json:"previews"`
 }
@@ -29,7 +33,7 @@ type ConfigPreview struct {
 	ReadyWhen *Ready   `json:"ready_when,omitempty"`
 }
 
-// ParseConfig reads and checks a unire.preview.json and returns the previews it describes.
+// ParseConfig reads and checks a kennel.preview.json and returns the previews it describes.
 func ParseConfig(data []byte) ([]Preview, error) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {

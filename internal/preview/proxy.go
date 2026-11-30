@@ -19,9 +19,18 @@ const (
 	// SessionTTL is how long the browser stays signed in to one preview.
 	SessionTTL = 12 * time.Hour
 
-	linkParam    = "unire_token"
-	cookiePrefix = "unire_" // cookies with this prefix never reach the app, and the app cannot set them
+	linkParam    = "kennel_token"
+	cookiePrefix = "kennel_" // cookies with this prefix never reach the app, and the app cannot set them
 )
+
+// legacyCookiePrefix is the prefix from before the rename. A browser can still
+// hold the old dashboard login (unire_session), and it must not reach an app either.
+const legacyCookiePrefix = "unire_"
+
+// ownCookie reports whether a cookie (name=value...) is one of Kennel's.
+func ownCookie(c string) bool {
+	return strings.HasPrefix(c, cookiePrefix) || strings.HasPrefix(c, legacyCookiePrefix)
+}
 
 func sessionCookieName(port int) string { return cookiePrefix + "preview_" + strconv.Itoa(port) }
 
@@ -30,9 +39,9 @@ func sessionCookieName(port int) string { return cookiePrefix + "preview_" + str
 //
 // Why a port per preview and not a path on the dashboard: an app such as a
 // Flutter web build expects to live at the root of its site. Browsers share
-// cookies between ports of the same host, so the proxy hides Unire's own
-// cookies from the app and refuses to let the app set cookies with Unire's
-// prefix (see filterCookieHeader and dropUnireSetCookies).
+// cookies between ports of the same host, so the proxy hides Kennel's own
+// cookies from the app and refuses to let the app set cookies with Kennel's
+// prefix (see filterCookieHeader and dropKennelSetCookies).
 type Hub struct {
 	Signer *Signer
 	// Host is the address to listen on. Empty means all addresses, which is what
@@ -145,7 +154,7 @@ func (h *Hub) Port(key string) (int, bool) {
 }
 
 // LinkToken returns a token for the URL that opens the preview: append it as
-// ?unire_token=... to the preview's address.
+// ?kennel_token=... to the preview's address.
 func (h *Hub) LinkToken(key string) string { return h.Signer.Mint(key, PurposeLink, LinkTTL) }
 
 // Close stops serving a preview.
@@ -183,12 +192,12 @@ func (h *Hub) handler(key string, port int, target string) http.Handler {
 			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
-			dropUnireSetCookies(resp.Header)
+			dropKennelSetCookies(resp.Header)
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			page(w, http.StatusBadGateway, "The preview is not answering",
-				"The app has not started yet, or it stopped. Check the preview log in Unire.")
+				"The app has not started yet, or it stopped. Check the preview log in Kennel.")
 		},
 	}
 	cname := sessionCookieName(port)
@@ -197,7 +206,7 @@ func (h *Hub) handler(key string, port int, target string) http.Handler {
 		//    sent to the same address without the token in it.
 		if tok := r.URL.Query().Get(linkParam); tok != "" {
 			if _, ok := h.Signer.Verify(key, PurposeLink, tok); !ok {
-				page(w, http.StatusUnauthorized, "This link has expired", "Open the preview again from Unire.")
+				page(w, http.StatusUnauthorized, "This link has expired", "Open the preview again from Kennel.")
 				return
 			}
 			http.SetCookie(w, &http.Cookie{
@@ -219,11 +228,11 @@ func (h *Hub) handler(key string, port int, target string) http.Handler {
 		// 2. Everyone else needs the cookie.
 		c, err := r.Cookie(cname)
 		if err != nil {
-			page(w, http.StatusUnauthorized, "Open this preview from Unire", "This address only works from the preview tab in Unire.")
+			page(w, http.StatusUnauthorized, "Open this preview from Kennel", "This address only works from the preview tab in Kennel.")
 			return
 		}
 		if _, ok := h.Signer.Verify(key, PurposeSession, c.Value); !ok {
-			page(w, http.StatusUnauthorized, "Your preview session ended", "Open the preview again from Unire.")
+			page(w, http.StatusUnauthorized, "Your preview session ended", "Open the preview again from Kennel.")
 			return
 		}
 		rp.ServeHTTP(w, r)
@@ -231,13 +240,13 @@ func (h *Hub) handler(key string, port int, target string) http.Handler {
 }
 
 // filterCookieHeader returns the Cookie header to send to the app: everything
-// except Unire's own cookies (the dashboard login and the preview sessions).
+// except Kennel's own cookies (the dashboard login and the preview sessions).
 func filterCookieHeader(values []string) string {
 	var keep []string
 	for _, v := range values {
 		for _, part := range strings.Split(v, ";") {
 			part = strings.TrimSpace(part)
-			if part == "" || strings.HasPrefix(part, cookiePrefix) {
+			if part == "" || ownCookie(part) {
 				continue
 			}
 			keep = append(keep, part)
@@ -246,17 +255,17 @@ func filterCookieHeader(values []string) string {
 	return strings.Join(keep, "; ")
 }
 
-// dropUnireSetCookies removes cookies the app tries to set with Unire's prefix.
+// dropKennelSetCookies removes cookies the app tries to set with Kennel's prefix.
 // Browsers share cookies between ports of one host, so an app could otherwise
 // overwrite or clear the owner's dashboard login.
-func dropUnireSetCookies(h http.Header) {
+func dropKennelSetCookies(h http.Header) {
 	vals := h.Values("Set-Cookie")
 	if len(vals) == 0 {
 		return
 	}
 	h.Del("Set-Cookie")
 	for _, v := range vals {
-		if strings.HasPrefix(strings.TrimSpace(v), cookiePrefix) {
+		if ownCookie(strings.TrimSpace(v)) {
 			continue
 		}
 		h.Add("Set-Cookie", v)

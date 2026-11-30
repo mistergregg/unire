@@ -5,7 +5,7 @@ package preview
 
 import "fmt"
 
-// Ready says how Unire knows a preview is up. Exactly one field is set.
+// Ready says how Kennel knows a preview is up. Exactly one field is set.
 type Ready struct {
 	// HTTPPath is fetched from the preview port; any answer below 500 means ready.
 	HTTPPath string `json:"http_path,omitempty"`

@@ -100,7 +100,7 @@ func (d *codexLive) Begin(in io.Writer, prompt string) error {
 	d.mu.Lock()
 	d.prompt = prompt
 	var o out
-	d.request(&o, "initialize", "initialize", map[string]any{"clientInfo": map[string]any{"name": "unire", "title": "Unire", "version": "1"}})
+	d.request(&o, "initialize", "initialize", map[string]any{"clientInfo": map[string]any{"name": "kennel", "title": "Kennel", "version": "1"}})
 	d.mu.Unlock()
 	return d.flush(o)
 }
@@ -217,9 +217,9 @@ func (d *codexLive) Line(line string) Event {
 			}
 			d.afterStop, d.queue = nil, nil
 		}
-	case hasID && method != "": // a request from the server that Unire does not handle
-		o.add(map[string]any{"id": idf, "error": map[string]any{"code": -32601, "message": "Unire does not handle " + method}})
-		ev.Progress = "codex asked for something Unire cannot answer: " + method
+	case hasID && method != "": // a request from the server that Kennel does not handle
+		o.add(map[string]any{"id": idf, "error": map[string]any{"code": -32601, "message": "Kennel does not handle " + method}})
+		ev.Progress = "codex asked for something Kennel cannot answer: " + method
 	default:
 		p, _ := m["params"].(map[string]any)
 		switch method {

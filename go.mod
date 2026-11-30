@@ -1,4 +1,4 @@
-module github.com/mistergregg/unire
+module github.com/mistergregg/kennel
 
 go 1.26.0
 

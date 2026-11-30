@@ -29,7 +29,7 @@ type AgentUsage struct {
 	Status    string        `json:"status,omitempty"` // the CLI's own status ("allowed", ...) or "not reported"
 	Plan      string        `json:"plan,omitempty"`   // e.g. "free", "plus", when the CLI says
 	Windows   []UsageWindow `json:"windows"`
-	UpdatedAt int64         `json:"updatedAt"`      // Unix seconds when Unire read it; 0: never
+	UpdatedAt int64         `json:"updatedAt"`      // Unix seconds when Kennel read it; 0: never
 	Stale     bool          `json:"stale"`          // the reading is old (set by the server)
 	Note      string        `json:"note,omitempty"` // why the last try to read it failed (set by the server)
 }
@@ -166,7 +166,7 @@ func ParseCodexUsage(m map[string]any) *AgentUsage {
 // pass). Nothing in it comes from outside: the requests are fixed.
 const codexUsageScript = `d=$(mktemp -d) || exit 1
 {
-  printf '%s\n' '{"method":"initialize","id":1,"params":{"clientInfo":{"name":"unire","title":"Unire","version":"1"}}}' '{"method":"initialized"}' '{"method":"account/rateLimits/read","id":2}'
+  printf '%s\n' '{"method":"initialize","id":1,"params":{"clientInfo":{"name":"kennel","title":"Kennel","version":"1"}}}' '{"method":"initialized"}' '{"method":"account/rateLimits/read","id":2}'
   i=0; while [ ! -e "$d/done" ] && [ $i -lt 100 ]; do sleep 0.2; i=$((i+1)); done
 } | timeout 25 codex app-server 2>/dev/null | while IFS= read -r l; do
   case "$l" in '{"id":2,'*|*',"id":2,'*|*',"id":2}'*|*'{"id": 2,'*|*'"id": 2,'*|*'"id": 2}'*) printf '%s\n' "$l"; touch "$d/done";; esac

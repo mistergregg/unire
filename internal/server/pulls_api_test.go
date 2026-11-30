@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mistergregg/unire/internal/gitprovider"
-	"github.com/mistergregg/unire/internal/store"
+	"github.com/mistergregg/kennel/internal/gitprovider"
+	"github.com/mistergregg/kennel/internal/store"
 )
 
 func TestAPushedBranchIsOfferedAndOpenedAfterTheOwnerSaysYes(t *testing.T) {
@@ -181,16 +181,16 @@ func TestSandboxMemoryHasADefaultAndCanBeChangedOrRemoved(t *testing.T) {
 	e := newEnv(t)
 	e.setup()
 	for body, want := range map[string]int{"0": 200, "4g": 200, "": 200, "lots": 400, "-1": 400} {
-		code, _ := e.do("PUT", "/api/sandbox", map[string]any{"image": "unire-sandbox", "credsVolume": "unire-creds-claude", "memory": body})
+		code, _ := e.do("PUT", "/api/sandbox", map[string]any{"image": "kennel-sandbox", "credsVolume": "kennel-creds-claude", "memory": body})
 		if code != want {
 			t.Errorf("saving memory %q = %d, want %d", body, code, want)
 		}
 	}
-	e.do("PUT", "/api/sandbox", map[string]any{"image": "unire-sandbox", "credsVolume": "unire-creds-claude", "memory": ""})
+	e.do("PUT", "/api/sandbox", map[string]any{"image": "kennel-sandbox", "credsVolume": "kennel-creds-claude", "memory": ""})
 	if cfg := e.srv.sessionConfig(); cfg.Memory != "4g" { // empty: the default
 		t.Errorf("a sandbox with no setting starts with %q, want 4g", cfg.Memory)
 	}
-	e.do("PUT", "/api/sandbox", map[string]any{"image": "unire-sandbox", "credsVolume": "unire-creds-claude", "memory": "0"})
+	e.do("PUT", "/api/sandbox", map[string]any{"image": "kennel-sandbox", "credsVolume": "kennel-creds-claude", "memory": "0"})
 	if cfg := e.srv.sessionConfig(); cfg.Memory != "" {
 		t.Errorf("0 means no limit, got %q", cfg.Memory)
 	}

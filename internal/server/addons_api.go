@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/mistergregg/unire/addons"
-	"github.com/mistergregg/unire/internal/runner"
+	"github.com/mistergregg/kennel/addons"
+	"github.com/mistergregg/kennel/internal/runner"
 )
 
 // Add-ons are optional tool sets for the sandbox (see package addons). The ones

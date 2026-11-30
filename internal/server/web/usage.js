@@ -74,7 +74,7 @@ function usageDetails(u) {
   const rows = [el("div", { class: "usage-pop-head" }, head, u.plan ? el("span", { class: "muted" }, " · " + u.plan + " plan") : "")];
   if (u.models) rows.push(el("div", { class: "muted" }, "Models: " + u.models));
   if (!u.reported) {
-    rows.push(el("div", {}, "Usage is not reported by " + (u.label || u.agentId) + ", so Unire cannot show how much is left."));
+    rows.push(el("div", {}, "Usage is not reported by " + (u.label || u.agentId) + ", so Kennel cannot show how much is left."));
     return rows;
   }
   if (!u.windows || !u.windows.length) {

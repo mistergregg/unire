@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mistergregg/unire/internal/store"
+	"github.com/mistergregg/kennel/internal/store"
 )
 
 func TestLastActiveIsTheLatestOfWhatHappenedToAConversation(t *testing.T) {

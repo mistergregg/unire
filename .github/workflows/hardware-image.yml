@@ -1,7 +1,7 @@
 name: Add-on images
 
 # Builds the sandbox image with each add-on, alone and together, the same way
-# Unire builds it on the owner's server (package addons), and runs each add-on's
+# Kennel builds it on the owner's server (package addons), and runs each add-on's
 # checks in it.
 on:
   workflow_dispatch:
@@ -39,20 +39,20 @@ jobs:
           go-version-file: go.mod
 
       - name: Build base sandbox image
-        run: docker build -t unire-sandbox:latest docker/sandbox
+        run: docker build -t kennel-sandbox:latest docker/sandbox
 
       - name: Build the image with the add-ons
         run: |
           start=$(date +%s)
-          go run ./addons/cmd/addon-context ${{ matrix.addons }} | docker build --build-arg BASE=unire-sandbox:latest -t unire-addons:test -
+          go run ./addons/cmd/addon-context ${{ matrix.addons }} | docker build --build-arg BASE=kennel-sandbox:latest -t kennel-addons:test -
           echo "BUILD_TIME=$(( $(date +%s) - start ))s" >> "$GITHUB_ENV"
-          echo "SIZE=$(docker images unire-addons:test --format '{{.Size}}')" >> "$GITHUB_ENV"
-          echo "BASE_SIZE=$(docker images unire-sandbox:latest --format '{{.Size}}')" >> "$GITHUB_ENV"
+          echo "SIZE=$(docker images kennel-addons:test --format '{{.Size}}')" >> "$GITHUB_ENV"
+          echo "BASE_SIZE=$(docker images kennel-sandbox:latest --format '{{.Size}}')" >> "$GITHUB_ENV"
 
       - name: Check each add-on's tools
         run: |
           for a in ${{ matrix.addons }}; do
-            docker run --rm -v "$PWD":/workspace -w /workspace unire-addons:test sh "experiments/hardware-pipeline/ci/test-$a.sh"
+            docker run --rm -v "$PWD":/workspace -w /workspace kennel-addons:test sh "experiments/hardware-pipeline/ci/test-$a.sh"
           done
 
       - name: Summary

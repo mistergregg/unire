@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
-<title>Unire</title>
+<title>Kennel</title>
 <link rel="stylesheet" href="/vendor/xterm.css">
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/look.css">
@@ -34,7 +34,7 @@
   <div id="workspace" class="workspace" hidden>
   <aside id="side" class="side" aria-label="Sidebar">
     <div class="side-brand-row">
-      <div class="brand">Unire</div>
+      <div class="brand">Kennel</div>
       <div class="side-brand-actions">
         <button id="side-collapse-btn" type="button" class="icon-btn tiny side-collapse-btn" title="Minimize sidebar" aria-label="Minimize sidebar">
           <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -170,7 +170,7 @@
           <label class="spaced">Parent chat (optional)
             <select id="n-parent"></select>
           </label>
-          <p class="muted">A parent keeps this chat informed: it hears what the parent chat does, at each message and when it asks (<code>unire parent</code>).</p>
+          <p class="muted">A parent keeps this chat informed: it hears what the parent chat does, at each message and when it asks (<code>kennel parent</code>).</p>
           <div class="row">
             <input id="n-ws-name" maxlength="60" placeholder="Save these repos as a workspace">
             <button type="button" id="n-ws-save">Save</button>
@@ -278,7 +278,7 @@
             <div id="side-files-empty" class="side-empty-msg">
               <span class="glyph-file" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M13 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V9z"/><polyline points="13 2 13 9 20 9"/></svg></span>
               <p>No files shared in this chat yet.</p>
-              <span class="muted">Files shared by agents (<code>unire share</code>) appear here for quick side viewing.</span>
+              <span class="muted">Files shared by agents (<code>kennel share</code>) appear here for quick side viewing.</span>
             </div>
             <div id="side-files-list" class="side-files-list" hidden></div>
           </div>
@@ -419,7 +419,7 @@
       <span class="icon-tile" data-icon="shield"></span>
       <div class="grow">
         <h1>Health</h1>
-        <p class="muted">Whether everything Unire depends on is working, and what to do when it is not.</p>
+        <p class="muted">Whether everything Kennel depends on is working, and what to do when it is not.</p>
       </div>
       <button id="health-refresh" class="ghost">Check again</button>
     </header>
@@ -434,7 +434,7 @@
       <span class="icon-tile" data-icon="agents"></span>
       <div class="grow">
         <h1>Agents</h1>
-        <p class="muted">Sign in to the coding agents Unire can run. Each uses its own login, shared by every chat.</p>
+        <p class="muted">Sign in to the coding agents Kennel can run. Each uses its own login, shared by every chat.</p>
       </div>
       <button id="agents-refresh-models" class="ghost" type="button">Refresh models</button>
     </header>
@@ -468,7 +468,7 @@
       <span class="icon-tile" data-icon="memory"></span>
       <div class="grow">
         <h1>Memory</h1>
-        <p class="muted">What Unire remembers about your repos. Agents start with a short brief for each repo, can look up older notes while they work, and update them when they finish. It is background information for the agent, not instructions, and you can edit or clear any of it.</p>
+        <p class="muted">What Kennel remembers about your repos. Agents start with a short brief for each repo, can look up older notes while they work, and update them when they finish. It is background information for the agent, not instructions, and you can edit or clear any of it.</p>
       </div>
     </header>
     <form id="mem-search-form" class="searchbar">
@@ -554,7 +554,7 @@
         <span class="icon-tile" data-icon="settings"></span>
         <div class="grow">
           <h1>Settings</h1>
-          <p class="muted">Unire has one owner: you. Anyone else who wants to use it runs their own copy.</p>
+          <p class="muted">Kennel has one owner: you. Anyone else who wants to use it runs their own copy.</p>
         </div>
       </header>
 
@@ -635,7 +635,7 @@
                 <span class="icon-tile sm" data-icon="git"></span>
                 <div class="grow">
                   <label class="setting-row-title setting-row-label" for="pr-auto">Open pull requests without asking</label>
-                  <p class="setting-row-desc muted">When this is on and an agent finishes a turn that pushed a branch and asked for a pull request (<code>unire pr</code>), Unire opens it straight away with the agent's title and description. Off: the chat asks you first. Branches pushed earlier are still offered as before.</p>
+                  <p class="setting-row-desc muted">When this is on and an agent finishes a turn that pushed a branch and asked for a pull request (<code>kennel pr</code>), Kennel opens it straight away with the agent's title and description. Off: the chat asks you first. Branches pushed earlier are still offered as before.</p>
                 </div>
               </div>
               <div class="setting-row-control">
@@ -685,7 +685,7 @@
         <div class="card">
           <div class="card-head">
             <span class="icon-tile sm" data-icon="layers"></span>
-            <div class="grow"><h2>Add-ons</h2><p class="muted">Extra tool sets for the sandbox. Tick any mix: Unire builds one image with all of them on this server, and tells the agent how to use them.</p></div>
+            <div class="grow"><h2>Add-ons</h2><p class="muted">Extra tool sets for the sandbox. Tick any mix: Kennel builds one image with all of them on this server, and tells the agent how to use them.</p></div>
           </div>
           <form id="addon-form" autocomplete="off">
             <div id="addon-list" class="setting-rows"></div>
@@ -782,9 +782,9 @@
           <div class="card">
             <div class="card-head">
               <span class="icon-tile sm" data-icon="download"></span>
-              <div class="grow"><h2>Backup</h2><p class="muted">Everything needed to restore Unire.</p></div>
+              <div class="grow"><h2>Backup</h2><p class="muted">Everything needed to restore Kennel.</p></div>
             </div>
-            <p class="muted small setting-card-copy">Downloads a zip with the database and the key that decrypts your saved tokens. Anyone with this file can read those tokens, so store it somewhere private. If you supply the key through the <code>UNIRE_MASTER_KEY</code> environment variable, it is not included and you must keep it yourself.</p>
+            <p class="muted small setting-card-copy">Downloads a zip with the database and the key that decrypts your saved tokens. Anyone with this file can read those tokens, so store it somewhere private. If you supply the key through the <code>KENNEL_MASTER_KEY</code> environment variable, it is not included and you must keep it yourself.</p>
             <div class="setting-form-actions setting-form-actions-end">
               <a class="button" href="/api/backup" download>Download backup</a>
             </div>

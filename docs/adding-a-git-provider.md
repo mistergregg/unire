@@ -1,6 +1,6 @@
 # Adding a git provider
 
-A provider teaches Unire how to talk to one kind of git server (list repos, check a token). Adding one is a single Go file plus a test file. You do not touch the UI: the "add server" form is built from the provider's `Info`.
+A provider teaches Kennel how to talk to one kind of git server (list repos, check a token). Adding one is a single Go file plus a test file. You do not touch the UI: the "add server" form is built from the provider's `Info`.
 
 ## 1. Write `internal/gitprovider/<name>.go`
 

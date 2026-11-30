@@ -13,17 +13,17 @@ right after a turn ends.
 
 ## Where the numbers come from
 
-Unire shows only what each CLI reports; it never estimates.
+Kennel shows only what each CLI reports; it never estimates.
 
-| Agent | What it reports | When Unire reads it |
+| Agent | What it reports | When Kennel reads it |
 | --- | --- | --- |
-| Claude Code | `rate_limit_event` in its stream-json: `rate_limit_info.unifiedWindows.five_hour` and `.seven_day`, each with `utilization` (0 to 1) and `resetsAt` (Unix seconds) | During each turn, and outside chats: when the reading is over 5 minutes old and a page asks for it, Unire runs `claude -p /usage --output-format json` in a throwaway sandbox (no model call, no tokens). That gives only a text report ("Current session: 45% used · resets ..."), which is parsed into the 5-hour and 7-day windows; if its shape changes, it shows "no reading" with a note |
-| Codex | app-server `account/rateLimits/read` and the `account/rateLimits/updated` notification: `primary` / `secondary` windows with `usedPercent` (0 to 100), `windowDurationMins` and `resetsAt`, and `planType` | During each turn, and outside chats: when the reading is over 5 minutes old and a page asks for it, Unire runs `codex app-server` with just those two requests in a throwaway sandbox (the agent login volume and the network, no repos, no tokens). It uses none of the limits and takes about a second |
-| Antigravity CLI | `agy --print=/usage --output-format=json`: `command.data.groups[].buckets[]`, each with `window` (`5h` or `weekly`), `remaining_fraction` (0 to 1, what is left) and `reset_time` (RFC 3339), and the group's name and models | Only outside chats (agy refuses `/usage` in stream-json mode, so no turn carries it): when the reading is over 5 minutes old and a page asks for it, Unire runs that command in a throwaway sandbox (the agent login volume and the network, no repos, no tokens). agy answers it itself: no model call, no tokens, about a second |
+| Claude Code | `rate_limit_event` in its stream-json: `rate_limit_info.unifiedWindows.five_hour` and `.seven_day`, each with `utilization` (0 to 1) and `resetsAt` (Unix seconds) | During each turn, and outside chats: when the reading is over 5 minutes old and a page asks for it, Kennel runs `claude -p /usage --output-format json` in a throwaway sandbox (no model call, no tokens). That gives only a text report ("Current session: 45% used · resets ..."), which is parsed into the 5-hour and 7-day windows; if its shape changes, it shows "no reading" with a note |
+| Codex | app-server `account/rateLimits/read` and the `account/rateLimits/updated` notification: `primary` / `secondary` windows with `usedPercent` (0 to 100), `windowDurationMins` and `resetsAt`, and `planType` | During each turn, and outside chats: when the reading is over 5 minutes old and a page asks for it, Kennel runs `codex app-server` with just those two requests in a throwaway sandbox (the agent login volume and the network, no repos, no tokens). It uses none of the limits and takes about a second |
+| Antigravity CLI | `agy --print=/usage --output-format=json`: `command.data.groups[].buckets[]`, each with `window` (`5h` or `weekly`), `remaining_fraction` (0 to 1, what is left) and `reset_time` (RFC 3339), and the group's name and models | Only outside chats (agy refuses `/usage` in stream-json mode, so no turn carries it): when the reading is over 5 minutes old and a page asks for it, Kennel runs that command in a throwaway sandbox (the agent login volume and the network, no repos, no tokens). agy answers it itself: no model call, no tokens, about a second |
 
 The Antigravity reading comes from `agy --print=/usage`, a CLI command that is
-not a documented API, so its format may change. Unire reads the structured JSON
-(not the text table) and checks its shape; if it is not what Unire expects, it
+not a documented API, so its format may change. Kennel reads the structured JSON
+(not the text table) and checks its shape; if it is not what Kennel expects, it
 shows "no reading" with a note in the details rather than a wrong number. The
 used percent is 100 minus `remaining_fraction`.
 

@@ -12,7 +12,7 @@ func TestRunArgs(t *testing.T) {
 		SessionID: "ab12", Memory: "2g",
 		Mounts: []Mount{{HostPath: "/h/api", ContainerPath: "/remotes/api"}},
 	})
-	want := []string{"run", "-d", "--name", "unire-ab12", "--hostname", "unire-sandbox", "--label", "unire.session=ab12",
+	want := []string{"run", "-d", "--name", "kennel-ab12", "--hostname", "kennel-sandbox", "--label", "kennel.session=ab12",
 		"-v", "creds:/home/node", "-w", "/workspace",
 		"--cap-drop", "NET_RAW", "--security-opt", "no-new-privileges", "--memory", "2g",
 		"-v", "/h/api:/remotes/api", "img", "sleep", "infinity"}
@@ -23,9 +23,9 @@ func TestRunArgs(t *testing.T) {
 
 func TestRunArgsNetworkAndEnv(t *testing.T) {
 	d := Docker{Image: "img", CredsVolume: "creds"}
-	got := d.runArgs(StartSpec{SessionID: "x", Network: "unire-sandbox", Env: map[string]string{"HTTPS_PROXY": "http://p:3128", "A": "1"}})
+	got := d.runArgs(StartSpec{SessionID: "x", Network: "kennel-sandbox", Env: map[string]string{"HTTPS_PROXY": "http://p:3128", "A": "1"}})
 	joined := strings.Join(got, " ")
-	for _, want := range []string{"--network unire-sandbox", "-e A=1", "-e HTTPS_PROXY=http://p:3128"} {
+	for _, want := range []string{"--network kennel-sandbox", "-e A=1", "-e HTTPS_PROXY=http://p:3128"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %q in %v", want, got)
 		}
@@ -50,7 +50,7 @@ func TestEveryContainerShareOneHostname(t *testing.T) {
 	}
 	for name, args := range cases {
 		joined := " " + strings.Join(args, " ") + " "
-		if !strings.Contains(joined, " --hostname unire-sandbox ") {
+		if !strings.Contains(joined, " --hostname kennel-sandbox ") {
 			t.Errorf("%s does not set the shared hostname: %v", name, args)
 		}
 	}
@@ -73,7 +73,7 @@ func TestOneShotHasNoNetworkAndOnlyTheLoginVolume(t *testing.T) {
 func TestOnlineShotMountsOnlyTheLoginVolumeAndIsLabelled(t *testing.T) {
 	d := Docker{Image: "img", CredsVolume: "creds"}
 	got := strings.Join(append(d.onlineShotArgs(), "sh", "-c", "x"), " ")
-	for _, want := range []string{"run --rm", "--label unire.login=1", "--cap-drop NET_RAW", "no-new-privileges", "-v creds:/home/node", "img sh -c x"} {
+	for _, want := range []string{"run --rm", "--label kennel.login=1", "--cap-drop NET_RAW", "no-new-privileges", "-v creds:/home/node", "img sh -c x"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("online one-shot args missing %q: %s", want, got)
 		}
@@ -85,9 +85,9 @@ func TestOnlineShotMountsOnlyTheLoginVolumeAndIsLabelled(t *testing.T) {
 
 func TestLoginTerminalMountsOnlyTheLoginVolumeAndIsLabelled(t *testing.T) {
 	d := Docker{Image: "img", CredsVolume: "creds"}
-	got := d.LoginTerminalArgs("unire-login-ab", []string{"codex", "login", "--device-auth"})
+	got := d.LoginTerminalArgs("kennel-login-ab", []string{"codex", "login", "--device-auth"})
 	joined := strings.Join(got, " ")
-	for _, want := range []string{"run -it --rm", "--name unire-login-ab", "--label unire.login=1", "--cap-drop NET_RAW",
+	for _, want := range []string{"run -it --rm", "--name kennel-login-ab", "--label kennel.login=1", "--cap-drop NET_RAW",
 		"-v creds:/home/node", "img codex login --device-auth"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %q: %s", want, joined)
@@ -101,9 +101,9 @@ func TestLoginTerminalMountsOnlyTheLoginVolumeAndIsLabelled(t *testing.T) {
 func TestExecArgsHidesEnvValues(t *testing.T) {
 	got := execArgs("c", ExecOpts{
 		Argv: []string{"git", "push"}, Dir: "/workspace/api",
-		Env: map[string]string{"UNIRE_GIT_TOKEN": "secret-value"},
+		Env: map[string]string{"KENNEL_GIT_TOKEN": "secret-value"},
 	})
-	want := []string{"exec", "-w", "/workspace/api", "-e", "UNIRE_GIT_TOKEN", "c", "git", "push"}
+	want := []string{"exec", "-w", "/workspace/api", "-e", "KENNEL_GIT_TOKEN", "c", "git", "push"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("execArgs = %v, want %v", got, want)
 	}
@@ -127,10 +127,10 @@ func TestAWorkspaceVolumeIsMountedWhenNamed(t *testing.T) {
 		}
 		return false
 	}
-	if has(d.runArgs(StartSpec{SessionID: "s1"}), "-v", "unire-ws-x:/workspace") {
+	if has(d.runArgs(StartSpec{SessionID: "s1"}), "-v", "kennel-ws-x:/workspace") {
 		t.Error("no workspace named, so none is mounted")
 	}
-	if !has(d.runArgs(StartSpec{SessionID: "s1", Workspace: "unire-ws-x"}), "-v", "unire-ws-x:/workspace") {
+	if !has(d.runArgs(StartSpec{SessionID: "s1", Workspace: "kennel-ws-x"}), "-v", "kennel-ws-x:/workspace") {
 		t.Error("a named workspace is mounted at /workspace")
 	}
 }

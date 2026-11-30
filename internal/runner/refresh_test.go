@@ -27,8 +27,8 @@ func fakePull(t *testing.T) *[]string {
 
 func TestRefreshPullsRegistryImagesOnlyOnce(t *testing.T) {
 	pulled := fakePull(t)
-	Refresh(context.Background(), "ghcr.io/x/unire-sandbox:latest")
-	Refresh(context.Background(), "ghcr.io/x/unire-sandbox:latest")
+	Refresh(context.Background(), "ghcr.io/x/kennel-sandbox:latest")
+	Refresh(context.Background(), "ghcr.io/x/kennel-sandbox:latest")
 	if len(*pulled) != 1 {
 		t.Fatalf("pulled %v, want exactly one pull", *pulled)
 	}
@@ -47,8 +47,8 @@ func TestRefreshChecksAgainAfterAWhile(t *testing.T) {
 
 func TestRefreshSkipsLocalImages(t *testing.T) {
 	pulled := fakePull(t)
-	Refresh(context.Background(), "unire-sandbox")
-	Refresh(context.Background(), "myuser/unire-sandbox") // no dot or port in the first part: not a registry host
+	Refresh(context.Background(), "kennel-sandbox")
+	Refresh(context.Background(), "myuser/kennel-sandbox") // no dot or port in the first part: not a registry host
 	if len(*pulled) != 0 {
 		t.Fatalf("pulled %v, want none", *pulled)
 	}

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mistergregg/unire/internal/memory"
-	"github.com/mistergregg/unire/internal/store"
+	"github.com/mistergregg/kennel/internal/memory"
+	"github.com/mistergregg/kennel/internal/store"
 )
 
 // A repo key is "<server id>/<full name>".

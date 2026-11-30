@@ -8,7 +8,7 @@ import (
 )
 
 // A sign-in terminal is a program drawing on a screen, so its raw bytes are
-// mostly cursor movement. To help work out why a sign-in went wrong, Unire
+// mostly cursor movement. To help work out why a sign-in went wrong, Kennel
 // keeps the most recent output of each agent's sign-in terminal in memory
 // (never on disk), turned back into plain text, with sign-in codes, links and
 // email addresses removed. It is shown only to the owner.

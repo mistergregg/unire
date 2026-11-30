@@ -243,7 +243,7 @@ func TestModelsRefreshEndpointErrorNoteDefaultModelAndCrossSiteCheck(t *testing.
 
 	// Cross-site Sec-Fetch-Site must be rejected even with X-Requested-With set.
 	req := httptest.NewRequest("PUT", "/api/agents/claude/model", strings.NewReader(`{"model":"opus"}`))
-	req.Header.Set("X-Requested-With", "unire")
+	req.Header.Set("X-Requested-With", "kennel")
 	req.Header.Set("Sec-Fetch-Site", "cross-site")
 	rr := httptest.NewRecorder()
 	e.srv.Handler().ServeHTTP(rr, req)

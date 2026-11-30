@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/mistergregg/unire/internal/gitprovider"
+	"github.com/mistergregg/kennel/internal/gitprovider"
 )
 
 // Freshness is how a pull request's branch stands against the branch it goes into.

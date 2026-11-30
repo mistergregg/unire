@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/mistergregg/unire/internal/store"
+	"github.com/mistergregg/kennel/internal/store"
 )
 
 // A conversation can have a parent: another conversation it keeps getting updates

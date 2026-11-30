@@ -14,10 +14,10 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/mistergregg/unire/internal/agent"
-	"github.com/mistergregg/unire/internal/runner"
-	"github.com/mistergregg/unire/internal/safe"
-	"github.com/mistergregg/unire/internal/terminal"
+	"github.com/mistergregg/kennel/internal/agent"
+	"github.com/mistergregg/kennel/internal/runner"
+	"github.com/mistergregg/kennel/internal/safe"
+	"github.com/mistergregg/kennel/internal/terminal"
 )
 
 // TerminalFactory builds the way to start a login terminal for a sandbox
@@ -31,7 +31,7 @@ func dockerTerminal(sb Sandbox) terminal.Starter {
 	return func(argv []string, cols, rows uint16) (terminal.Process, error) {
 		b := make([]byte, 4)
 		_, _ = rand.Read(b)
-		name := "unire-login-" + hex.EncodeToString(b)
+		name := "kennel-login-" + hex.EncodeToString(b)
 		d.Refresh(context.Background()) // an old image on this host may lack the agent
 		cmd := exec.Command("docker", d.LoginTerminalArgs(name, argv)...)
 		return terminal.StartCmd(cmd, cols, rows, func() {
@@ -235,7 +235,7 @@ func (s *Server) lastSignin(w http.ResponseWriter, r *http.Request) {
 	}
 	text, at, ok := s.transcripts.get(ad.Info().ID)
 	if !ok {
-		writeErr(w, http.StatusNotFound, "no sign-in has been opened since Unire started")
+		writeErr(w, http.StatusNotFound, "no sign-in has been opened since Kennel started")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"output": text, "startedAt": at.Unix()})

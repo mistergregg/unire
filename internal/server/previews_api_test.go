@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mistergregg/unire/internal/preview"
+	"github.com/mistergregg/kennel/internal/preview"
 )
 
 type fakePreviewEngine struct {
@@ -65,11 +65,11 @@ func previewEnv(t *testing.T) (*env, string, *fakePreviewEngine) {
 		},
 		hub: &preview.Hub{Signer: preview.NewSigner(), Host: "127.0.0.1"},
 		detect: func(ctx context.Context, image, volume string) ([]preview.Found, error) {
-			if volume != "unire-ws-"+id {
+			if volume != "kennel-ws-"+id {
 				t.Errorf("detection looked at volume %q, want the conversation's workspace", volume)
 			}
 			ps, _ := preview.ParseConfig([]byte(`{"previews":[{"name":"app","recipe":"flutter"}]}`))
-			return []preview.Found{{Repo: "echotalk-mobile", Previews: ps}, {Repo: "broken", Err: "unire.preview.json: nope"}}, nil
+			return []preview.Found{{Repo: "echotalk-mobile", Previews: ps}, {Repo: "broken", Err: "kennel.preview.json: nope"}}, nil
 		},
 	}
 	e.srv.previews = p
@@ -96,13 +96,13 @@ func previewState(t *testing.T, e *env, path string, want string) map[string]any
 
 func TestPreviewsAreOffWithoutAPortRange(t *testing.T) {
 	e, id, _ := previewEnv(t)
-	e.srv.previews = &previewService{mgr: &preview.Manager{Engine: &fakePreviewEngine{}}, hubErr: "Previews are off. Set UNIRE_PREVIEW_PORTS"}
+	e.srv.previews = &previewService{mgr: &preview.Manager{Engine: &fakePreviewEngine{}}, hubErr: "Previews are off. Set KENNEL_PREVIEW_PORTS"}
 	list := getJSON(t, e, "/api/sessions/"+id+"/previews")
-	if list["available"] != false || !strings.Contains(list["reason"].(string), "UNIRE_PREVIEW_PORTS") {
+	if list["available"] != false || !strings.Contains(list["reason"].(string), "KENNEL_PREVIEW_PORTS") {
 		t.Fatalf("list = %v", list)
 	}
 	code, body := e.do("POST", "/api/sessions/"+id+"/previews/echotalk-mobile/app/start", nil)
-	if code != http.StatusServiceUnavailable || !strings.Contains(body, "UNIRE_PREVIEW_PORTS") {
+	if code != http.StatusServiceUnavailable || !strings.Contains(body, "KENNEL_PREVIEW_PORTS") {
 		t.Fatalf("start = %d %s", code, body)
 	}
 }
@@ -150,17 +150,17 @@ func TestStartingAPreviewRunsItUnderTheChatsNetworkRules(t *testing.T) {
 	if !strings.HasPrefix(url, "http://127.0.0.1:") || port == "" || strings.Contains(port, ":") {
 		t.Fatalf("url %q must be on this host at the preview's own port", url)
 	}
-	tok := url[strings.Index(url, "unire_token=")+len("unire_token="):]
+	tok := url[strings.Index(url, "kennel_token=")+len("kennel_token="):]
 	key := id + ".echotalk-mobile.app"
 	if _, ok := e.srv.previews.hub.Signer.Verify(key, preview.PurposeLink, tok); !ok {
 		t.Fatal("the link token must be a valid link token for this preview")
 	}
 
 	spec := eng.ran[0]
-	if spec.Workspace != "unire-ws-"+id || spec.Network != "unire-sandbox" || spec.WorkDir != "/workspace/echotalk-mobile" {
+	if spec.Workspace != "kennel-ws-"+id || spec.Network != "kennel-sandbox" || spec.WorkDir != "/workspace/echotalk-mobile" {
 		t.Fatalf("spec %+v", spec)
 	}
-	if spec.Env["HTTPS_PROXY"] != "http://unire-egress:3128" {
+	if spec.Env["HTTPS_PROXY"] != "http://kennel-egress:3128" {
 		t.Fatalf("the app must be pointed at the egress proxy: %v", spec.Env)
 	}
 	// The chat was started with full access, so the proxy holds that mode for the preview.
@@ -221,7 +221,7 @@ func TestPreviewEndpointsNeedALogin(t *testing.T) {
 		{"GET", "/api/sessions/" + id + "/previews/r/n/logs"},
 	} {
 		req, _ := http.NewRequest(c[0], e.ts.URL+c[1], nil)
-		req.Header.Set("X-Requested-With", "unire")
+		req.Header.Set("X-Requested-With", "kennel")
 		resp, err := anon.Do(req)
 		if err != nil {
 			t.Fatal(err)

@@ -1,13 +1,13 @@
 #!/bin/sh
-# unire-diff: review your changes before you call `unire pr`.
-#   unire-diff [path]
+# kennel-diff: review your changes before you call `kennel pr`.
+#   kennel-diff [path]
 # Shows what changed against the base branch (committed, staged, unstaged and
 # untracked), then checks the added lines for conflict markers and secrets, and
 # the changed files for scratch files and Go formatting.
 # Exit 1 if a conflict marker or secret-like text was added, else 0.
 dir=${1:-.}
-cd "$dir" 2>/dev/null || { echo "unire-diff: no such directory: $dir" >&2; exit 2; }
-git rev-parse --show-toplevel >/dev/null 2>&1 || { echo "unire-diff: not a git repository" >&2; exit 2; }
+cd "$dir" 2>/dev/null || { echo "kennel-diff: no such directory: $dir" >&2; exit 2; }
+git rev-parse --show-toplevel >/dev/null 2>&1 || { echo "kennel-diff: not a git repository" >&2; exit 2; }
 cd "$(git rev-parse --show-toplevel)" || exit 2
 
 base=
@@ -68,7 +68,7 @@ hits=$(grep -E '(\.orig|\.rej|\.swp|\.bak|~|\.DS_Store)$' "$tmp/changed")
 if [ -n "$hits" ]; then echo "WARN scratch files in the change:"; echo "$hits" | sed 's/^/  /'; warn=1; else echo "ok   no scratch files"; fi
 
 hits=$(grep -E '^[^	]*\.md	.*file:///' "$tmp/added" | cut -f1 | sort -u)
-if [ -n "$hits" ]; then echo "WARN sandbox file:/// URLs added to markdown files (use unire share instead):"; echo "$hits" | sed 's/^/  /'; warn=1; else echo "ok   no file:/// URLs in markdown"; fi
+if [ -n "$hits" ]; then echo "WARN sandbox file:/// URLs added to markdown files (use kennel share instead):"; echo "$hits" | sed 's/^/  /'; warn=1; else echo "ok   no file:/// URLs in markdown"; fi
 
 brain_dir=
 if [ -n "$ANTIGRAVITY_CONVERSATION_ID" ] && [ -d "$HOME/.gemini/antigravity-cli/brain/$ANTIGRAVITY_CONVERSATION_ID" ]; then
@@ -81,7 +81,7 @@ if [ -n "$brain_dir" ]; then
     for uf in $unshared; do
       ubase=$(basename "$uf")
       found=0
-      for sf in /workspace/.unire-tools/share/*.s; do
+      for sf in /workspace/.kennel-tools/share/*.s; do
         if [ -f "$sf" ] && [ "$(head -n 1 "$sf" 2>/dev/null)" = "$ubase" ]; then
           found=1
           break
@@ -89,7 +89,7 @@ if [ -n "$brain_dir" ]; then
       done
       if [ "$found" -eq 0 ]; then
         if [ "$need_warn" -eq 0 ]; then
-          echo "WARN unshared artifacts in $brain_dir (run unire share <file>):"
+          echo "WARN unshared artifacts in $brain_dir (run kennel share <file>):"
           need_warn=1
           warn=1
         fi
@@ -109,6 +109,6 @@ if command -v gofmt >/dev/null 2>&1; then
 fi
 
 echo
-if [ $fail -ne 0 ]; then echo "FAIL: fix the items above before unire pr"; exit 1; fi
-if [ $warn -ne 0 ]; then echo "WARN: check the items above before unire pr"; exit 0; fi
-echo "PASS: ready for unire pr"
+if [ $fail -ne 0 ]; then echo "FAIL: fix the items above before kennel pr"; exit 1; fi
+if [ $warn -ne 0 ]; then echo "WARN: check the items above before kennel pr"; exit 0; fi
+echo "PASS: ready for kennel pr"

@@ -1,6 +1,6 @@
 #!/bin/sh
-# unire-enclosure: generate parametric 3D printable enclosure from board JSON.
-#   unire-enclosure <board.json> [outdir]
+# kennel-enclosure: generate parametric 3D printable enclosure from board JSON.
+#   kennel-enclosure <board.json> [outdir]
 # Works with build123d, trimesh, numpy, and Pillow installed.
 
 set -e
@@ -9,12 +9,12 @@ BOARD="$1"
 OUTDIR="${2:-}"
 
 if [ -z "$BOARD" ]; then
-    echo "usage: unire-enclosure <board.json> [outdir]" >&2
+    echo "usage: kennel-enclosure <board.json> [outdir]" >&2
     exit 2
 fi
 
 if [ ! -f "$BOARD" ]; then
-    echo "unire-enclosure: board specification not found: $BOARD" >&2
+    echo "kennel-enclosure: board specification not found: $BOARD" >&2
     exit 1
 fi
 
@@ -27,9 +27,9 @@ else
     PYTHON="python3"
 fi
 
-SCRIPT_DIR="${UNIRE_HARDWARE_HOME:-$(cd "$(dirname "$0")/.." && pwd)}"
+SCRIPT_DIR="${KENNEL_HARDWARE_HOME:-$(cd "$(dirname "$0")/.." && pwd)}"
 if [ ! -f "$SCRIPT_DIR/gen_enclosure.py" ]; then
-    echo "unire-enclosure: pipeline files not found in $SCRIPT_DIR" >&2
+    echo "kennel-enclosure: pipeline files not found in $SCRIPT_DIR" >&2
     exit 1
 fi
 exec "$PYTHON" "$SCRIPT_DIR/gen_enclosure.py" "$BOARD" "$OUTDIR"

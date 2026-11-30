@@ -416,7 +416,7 @@ func TestCodexFailuresEndTheRunInsteadOfHanging(t *testing.T) {
 	if !d.Done() {
 		t.Error("a failed start is the end: done, so input is closed and the process leaves")
 	}
-	// A request from the server that Unire cannot answer is refused, not left waiting.
+	// A request from the server that Kennel cannot answer is refused, not left waiting.
 	var in2 bytes.Buffer
 	_, d2 := liveOf(t, "codex", LiveOptions{Mode: HandsOff})
 	d2.Begin(&in2, "task")

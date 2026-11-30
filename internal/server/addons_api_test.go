@@ -122,7 +122,7 @@ func TestAddonsAreBuiltIntoOneImageAndToldToTheAgent(t *testing.T) {
 		t.Fatalf("%d builds, first:\n%s", f.buildCount(), b)
 	}
 	cfg := e.srv.sessionConfig()
-	if _, ok := cfg.Runner.(addonRunner); !ok || !strings.Contains(cfg.Guide, "unire-3d") || !strings.Contains(cfg.Guide, "kicad-cli") {
+	if _, ok := cfg.Runner.(addonRunner); !ok || !strings.Contains(cfg.Guide, "kennel-3d") || !strings.Contains(cfg.Guide, "kicad-cli") {
 		t.Fatalf("runner %T, guide %q", cfg.Runner, cfg.Guide)
 	}
 	ctx := context.Background()

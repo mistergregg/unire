@@ -1,6 +1,6 @@
 "use strict";
 
-// The Health page: what Unire depends on, whether each is working, and what to do when
+// The Health page: what Kennel depends on, whether each is working, and what to do when
 // it is not. Uses helpers from app.js.
 
 const HEALTH_LABEL = { ok: "OK", warn: "Look at this", bad: "Broken", unknown: "Unknown" };

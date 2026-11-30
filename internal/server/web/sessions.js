@@ -276,7 +276,7 @@ async function openNew(prefill) {
     if (prefill.note) { $("n-note").textContent = prefill.note; $("n-note").hidden = false; }
   } else {
     try {
-      const draft = localStorage.getItem("unire_draft_new");
+      const draft = localStorage.getItem("kennel_draft_new");
       if (draft) $("n-prompt").value = draft;
     } catch (_) {}
   }
@@ -397,7 +397,7 @@ $("new-form").addEventListener("submit", (e) => {
       forkFrom, parent: $("n-parent").value, images: newAttach.list(),
     });
     newAttach.clear();
-    try { localStorage.removeItem("unire_draft_new"); } catch (_) {}
+    try { localStorage.removeItem("kennel_draft_new"); } catch (_) {}
     await openSession(s.id);
   });
 });
@@ -417,13 +417,13 @@ $("n-prompt").addEventListener("input", () => {
   updateNewPromptCount();
   try {
     const v = $("n-prompt").value;
-    if (v) localStorage.setItem("unire_draft_new", v);
-    else localStorage.removeItem("unire_draft_new");
+    if (v) localStorage.setItem("kennel_draft_new", v);
+    else localStorage.removeItem("kennel_draft_new");
   } catch (_) {}
 });
 
 // ---- repo suggestions for what you are writing ----
-// Leave the repos empty and Unire picks them from your message (the repos it names,
+// Leave the repos empty and Kennel picks them from your message (the repos it names,
 // and those usually used with them); here it says which, and offers the near misses.
 let suggestTimer = null;
 let suggestSeq = 0;
@@ -475,7 +475,7 @@ function renderSuggest(cands) {
   };
   const parts = [];
   if (!selected.length && autos.length) {
-    parts.push(el("div", { class: "muted" }, "Unire will use ", el("strong", {}, autos.map((c) => c.fullName).join(", ")),
+    parts.push(el("div", { class: "muted" }, "Kennel will use ", el("strong", {}, autos.map((c) => c.fullName).join(", ")),
       " (from your message" + (autos.some((c) => c.why.some((w) => w.startsWith("usually"))) ? " and what you usually use together" : "") +
       "). Choose repos yourself to change that."));
   } else if (selected.length && autos.length) {

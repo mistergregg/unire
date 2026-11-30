@@ -28,7 +28,7 @@ func TestPromptHasTalkingWithOwner(t *testing.T) {
 				t.Errorf("prompt is missing %q", want)
 			}
 		}
-		if strings.Index(p, "# Talking with the owner") > strings.Index(p, "# Unire tools") {
+		if strings.Index(p, "# Talking with the owner") > strings.Index(p, "# Kennel tools") {
 			t.Error("talking guidance should come before the tools")
 		}
 	}

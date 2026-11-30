@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// unire-lsp: ask a language server about code, from the command line.
-//   unire-lsp refs    <file>:<line>[:<col>] [name]   every use of the symbol
-//   unire-lsp def     <file>:<line>[:<col>] [name]   where the symbol is defined
-//   unire-lsp symbols <file>                          the symbols a file declares
+// kennel-lsp: ask a language server about code, from the command line.
+//   kennel-lsp refs    <file>:<line>[:<col>] [name]   every use of the symbol
+//   kennel-lsp def     <file>:<line>[:<col>] [name]   where the symbol is defined
+//   kennel-lsp symbols <file>                          the symbols a file declares
 // Lines and columns start at 1. Give a name instead of a column to find it on that
 // line. Go files use gopls; .ts/.tsx/.js/.jsx use typescript-language-server.
 'use strict';
@@ -16,7 +16,7 @@ if (!['refs', 'def', 'symbols'].includes(cmd) || !target) usage();
 
 const m = /^(.*?)(?::(\d+))?(?::(\d+))?$/.exec(target);
 const file = path.resolve(m[1]);
-if (!fs.existsSync(file)) { console.error('unire-lsp: no such file: ' + m[1]); process.exit(1); }
+if (!fs.existsSync(file)) { console.error('kennel-lsp: no such file: ' + m[1]); process.exit(1); }
 const ext = path.extname(file);
 const servers = {
   '.go': { argv: ['gopls'], id: 'go' },
@@ -26,7 +26,7 @@ const servers = {
   '.jsx': { argv: ['typescript-language-server', '--stdio'], id: 'javascriptreact' },
 };
 const srv = servers[ext];
-if (!srv) { console.error('unire-lsp: no language server for ' + ext); process.exit(1); }
+if (!srv) { console.error('kennel-lsp: no language server for ' + ext); process.exit(1); }
 
 const text = fs.readFileSync(file, 'utf8');
 const lines = text.split('\n');
@@ -35,10 +35,10 @@ if (cmd !== 'symbols') {
   if (!m[2]) usage();
   line0 = Number(m[2]) - 1;
   const src = lines[line0];
-  if (src === undefined) { console.error('unire-lsp: the file has only ' + lines.length + ' lines'); process.exit(1); }
+  if (src === undefined) { console.error('kennel-lsp: the file has only ' + lines.length + ' lines'); process.exit(1); }
   if (name) {
     col0 = src.indexOf(name);
-    if (col0 < 0) { console.error('unire-lsp: "' + name + '" is not on line ' + m[2]); process.exit(1); }
+    if (col0 < 0) { console.error('kennel-lsp: "' + name + '" is not on line ' + m[2]); process.exit(1); }
   } else if (m[3]) {
     col0 = Number(m[3]) - 1;
   } else {
@@ -56,8 +56,8 @@ const uri = p => 'file://' + p;
 
 let child;
 try { child = spawn(srv.argv[0], srv.argv.slice(1), { cwd: root, stdio: ['pipe', 'pipe', 'inherit'] }); }
-catch (e) { console.error('unire-lsp: cannot start ' + srv.argv[0]); process.exit(1); }
-child.on('error', () => { console.error('unire-lsp: cannot start ' + srv.argv[0]); process.exit(1); });
+catch (e) { console.error('kennel-lsp: cannot start ' + srv.argv[0]); process.exit(1); }
+child.on('error', () => { console.error('kennel-lsp: cannot start ' + srv.argv[0]); process.exit(1); });
 
 let nextId = 1, buf = Buffer.alloc(0);
 const waiting = new Map();
@@ -100,7 +100,7 @@ const walk = (syms, depth) => syms.forEach(s => {
   if (s.children) walk(s.children, depth + 1);
 });
 
-const timer = setTimeout(() => { console.error('unire-lsp: the language server did not answer in 120 seconds'); child.kill(); process.exit(1); }, 120000);
+const timer = setTimeout(() => { console.error('kennel-lsp: the language server did not answer in 120 seconds'); child.kill(); process.exit(1); }, 120000);
 
 (async () => {
   await request('initialize', { processId: process.pid, rootUri: uri(root), capabilities: {}, workspaceFolders: [{ uri: uri(root), name: 'root' }] });
@@ -118,4 +118,4 @@ const timer = setTimeout(() => { console.error('unire-lsp: the language server d
   else out.map(loc).sort().forEach(l => console.log(l));
   clearTimeout(timer);
   child.kill();
-})().catch(e => { console.error('unire-lsp: ' + e.message); child.kill(); process.exit(1); });
+})().catch(e => { console.error('kennel-lsp: ' + e.message); child.kill(); process.exit(1); });

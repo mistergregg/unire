@@ -9,11 +9,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mistergregg/unire/internal/safe"
+	"github.com/mistergregg/kennel/internal/safe"
 )
 
 // The sandbox image is pulled once by Docker and then never refreshed, so after
-// Unire is updated the host can keep an old image that lacks a newer agent.
+// Kennel is updated the host can keep an old image that lacks a newer agent.
 // Refresh pulls the image when it is held in a registry. When the image is
 // already current, a pull is a quick check that downloads nothing; when it is
 // not, it is a download of a few gigabytes, so nothing the owner is waiting on
@@ -36,7 +36,7 @@ var (
 )
 
 // fromRegistry reports whether image names a registry (ghcr.io/owner/name):
-// a first part with a dot or a port. A plain local name such as "unire-sandbox"
+// a first part with a dot or a port. A plain local name such as "kennel-sandbox"
 // has nothing to pull.
 func fromRegistry(image string) bool {
 	first, _, ok := strings.Cut(image, "/")

@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mistergregg/unire/internal/agent"
-	"github.com/mistergregg/unire/internal/agent/agenttest"
-	"github.com/mistergregg/unire/internal/runner"
-	"github.com/mistergregg/unire/internal/tools"
+	"github.com/mistergregg/kennel/internal/agent"
+	"github.com/mistergregg/kennel/internal/agent/agenttest"
+	"github.com/mistergregg/kennel/internal/runner"
+	"github.com/mistergregg/kennel/internal/tools"
 )
 
 // gitConfigCalls are the `git config --global …` commands the workflow ran.

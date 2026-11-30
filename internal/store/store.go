@@ -1,4 +1,4 @@
-// Package store is Unire's single database: settings, git servers, encrypted
+// Package store is Kennel's single database: settings, git servers, encrypted
 // secrets, login sessions, and later workspaces, coding sessions and memory.
 // It is one SQLite file, so backing up means copying one folder.
 package store
@@ -193,7 +193,7 @@ var migrations = []string{
 }
 
 // DBFileName is the database file inside the data directory.
-const DBFileName = "unire.db"
+const DBFileName = "kennel.db"
 
 // Store wraps the database.
 type Store struct {
@@ -205,6 +205,10 @@ type Store struct {
 func Open(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
+	}
+	legacy, err := adoptLegacyDB(dir)
+	if err != nil {
+		return nil, fmt.Errorf("moving %s to %s: %w", legacyDBFileName, DBFileName, err)
 	}
 	dsn := filepath.Join(dir, DBFileName) +
 		"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)"
@@ -219,6 +223,12 @@ func Open(dir string) (*Store, error) {
 	if err := s.migrate(); err != nil {
 		db.Close()
 		return nil, err
+	}
+	if legacy {
+		if err := s.adoptLegacySettings(); err != nil {
+			db.Close()
+			return nil, err
+		}
 	}
 	return s, nil
 }
@@ -238,7 +248,7 @@ func (s *Store) migrate() error {
 		return err
 	}
 	if current > len(migrations) {
-		return fmt.Errorf("database is from a newer Unire (schema %d, this build knows %d)", current, len(migrations))
+		return fmt.Errorf("database is from a newer Kennel (schema %d, this build knows %d)", current, len(migrations))
 	}
 	for v := current + 1; v <= len(migrations); v++ {
 		tx, err := s.db.Begin()

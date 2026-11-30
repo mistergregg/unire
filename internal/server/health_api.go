@@ -13,10 +13,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mistergregg/unire/internal/agent"
-	"github.com/mistergregg/unire/internal/safe"
-	"github.com/mistergregg/unire/internal/sessions"
-	"github.com/mistergregg/unire/internal/store"
+	"github.com/mistergregg/kennel/internal/agent"
+	"github.com/mistergregg/kennel/internal/safe"
+	"github.com/mistergregg/kennel/internal/sessions"
+	"github.com/mistergregg/kennel/internal/store"
 )
 
 // The health page answers "why is it not working?" without a terminal: each check says
@@ -87,7 +87,7 @@ func (dockerProbe) VolumeExists(ctx context.Context, name string) (bool, error) 
 }
 
 func (dockerProbe) SandboxContainers(ctx context.Context) (int, error) {
-	out, err := dockerOut(ctx, "ps", "-q", "--filter", "label=unire.session")
+	out, err := dockerOut(ctx, "ps", "-q", "--filter", "label=kennel.session")
 	if err != nil {
 		return 0, fmt.Errorf("%s", shorten(out, 200))
 	}
@@ -153,7 +153,7 @@ func (s *Server) healthChecks(ctx context.Context) []healthItem {
 		}()
 	}
 
-	// Unire itself.
+	// Kennel itself.
 	version := "development build"
 	if bi, ok := debug.ReadBuildInfo(); ok {
 		for _, kv := range bi.Settings {
@@ -162,7 +162,7 @@ func (s *Server) healthChecks(ctx context.Context) []healthItem {
 			}
 		}
 	}
-	add(healthItem{ID: "unire", Name: "Unire", Status: healthOK, Summary: version})
+	add(healthItem{ID: "kennel", Name: "Kennel", Status: healthOK, Summary: version})
 
 	// Docker, the image and the login volume.
 	run("docker", func() {
@@ -171,7 +171,7 @@ func (s *Server) healthChecks(ctx context.Context) []healthItem {
 		v, err := s.probe.DockerVersion(cctx)
 		if err != nil {
 			add(healthItem{ID: "docker", Name: "Docker", Status: healthBad, Summary: "Docker is not reachable: " + err.Error(),
-				Fix: "Unire needs the Docker socket (/var/run/docker.sock) mounted into its container, and the Docker service running."})
+				Fix: "Kennel needs the Docker socket (/var/run/docker.sock) mounted into its container, and the Docker service running."})
 			return
 		}
 		add(healthItem{ID: "docker", Name: "Docker", Status: healthOK, Summary: "running, version " + v})
@@ -235,7 +235,7 @@ func (s *Server) healthChecks(ctx context.Context) []healthItem {
 		case n > running+1: // one may be starting or just ending
 			add(healthItem{ID: "containers", Name: "Sandbox containers", Status: healthWarn,
 				Summary: fmt.Sprintf("%d sandbox containers are running but only %d chat(s) are", n, running),
-				Fix:     "They may be left over from a crash. They are removed when Unire restarts."})
+				Fix:     "They may be left over from a crash. They are removed when Kennel restarts."})
 		default:
 			add(healthItem{ID: "containers", Name: "Sandbox containers", Status: healthOK, Summary: fmt.Sprintf("%d running, matching the chats that are", n)})
 		}
@@ -268,7 +268,7 @@ func (s *Server) healthChecks(ctx context.Context) []healthItem {
 		case free < 5<<30 || pct < 10:
 			st, fix = healthWarn, "Getting low. Old workspaces are removed automatically (Settings, Limits), or free some space."
 		}
-		add(healthItem{ID: "disk", Name: "Disk (Unire's data)", Status: st, Summary: fmt.Sprintf("%s free of %s", humanBytes(free), humanBytes(total)), Fix: fix})
+		add(healthItem{ID: "disk", Name: "Disk (Kennel's data)", Status: st, Summary: fmt.Sprintf("%s free of %s", humanBytes(free), humanBytes(total)), Fix: fix})
 	}
 	dbBytes := uint64(0)
 	for _, suffix := range []string{"", "-wal"} {

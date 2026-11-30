@@ -1,10 +1,10 @@
-# Unire on any Docker host. See docs/deploy.md first: the Docker socket mount
-# gives this container control of the host's Docker, so keep Unire on a
+# Kennel on any Docker host. See docs/deploy.md first: the Docker socket mount
+# gives this container control of the host's Docker, so keep Kennel on a
 # private network.
 services:
-  unire:
-    image: ghcr.io/mistergregg/unire:latest
-    container_name: unire
+  kennel:
+    image: ghcr.io/mistergregg/kennel:latest
+    container_name: kennel
     restart: unless-stopped
     ports:
       - "8080:8080"
@@ -12,12 +12,12 @@ services:
       # from this range. Uncomment both lines to turn previews on.
       # - "9100-9199:9100-9199"
     volumes:
-      - unire-data:/data # database and master key: back this up
-      - /var/run/docker.sock:/var/run/docker.sock # lets Unire start sandboxes
+      - kennel-data:/data # database and master key: back this up
+      - /var/run/docker.sock:/var/run/docker.sock # lets Kennel start sandboxes
     # environment:
-    #   UNIRE_PREVIEW_PORTS: "9100-9199"          # must match the published range above
-    #   UNIRE_MASTER_KEY: "<64 hex characters>"  # optional: keep the key out of /data
-    #   UNIRE_SANDBOX_IMAGE: ghcr.io/mistergregg/unire-sandbox:latest
+    #   KENNEL_PREVIEW_PORTS: "9100-9199"          # must match the published range above
+    #   KENNEL_MASTER_KEY: "<64 hex characters>"  # optional: keep the key out of /data
+    #   KENNEL_SANDBOX_IMAGE: ghcr.io/mistergregg/kennel-sandbox:latest
 
 volumes:
-  unire-data:
+  kennel-data:

@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/mistergregg/unire/internal/safe"
+	"github.com/mistergregg/kennel/internal/safe"
 	"io"
 	"net"
 	"net/http"
@@ -181,7 +181,7 @@ func (p *Proxy) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		r := p.lookup(req.RemoteAddr)
 		if r == nil {
-			http.Error(w, "Unire: this client is not a registered sandbox", http.StatusForbidden)
+			http.Error(w, "Kennel: this client is not a registered sandbox", http.StatusForbidden)
 			return
 		}
 		if req.Method == http.MethodConnect {
@@ -201,11 +201,11 @@ func (p *Proxy) Serve(l net.Listener) error {
 func writeBlocked(w http.ResponseWriter, err error) {
 	var be *BlockedError
 	if errors.As(err, &be) {
-		http.Error(w, "Blocked by Unire's network policy: "+be.Dest+" ("+be.Reason+"). "+
-			"The owner can allow it in Unire's network settings.", http.StatusForbidden)
+		http.Error(w, "Blocked by Kennel's network policy: "+be.Dest+" ("+be.Reason+"). "+
+			"The owner can allow it in Kennel's network settings.", http.StatusForbidden)
 		return
 	}
-	http.Error(w, "Unire proxy: "+err.Error(), http.StatusBadGateway)
+	http.Error(w, "Kennel proxy: "+err.Error(), http.StatusBadGateway)
 }
 
 func (p *Proxy) connect(w http.ResponseWriter, req *http.Request, r *registration) {
@@ -246,7 +246,7 @@ var hopHeaders = []string{"Connection", "Proxy-Connection", "Proxy-Authenticate"
 
 func (p *Proxy) forward(w http.ResponseWriter, req *http.Request, r *registration) {
 	if !req.URL.IsAbs() || req.URL.Scheme != "http" {
-		http.Error(w, "Unire proxy: only absolute http:// requests and CONNECT are supported", http.StatusBadRequest)
+		http.Error(w, "Kennel proxy: only absolute http:// requests and CONNECT are supported", http.StatusBadRequest)
 		return
 	}
 	out := req.Clone(req.Context())

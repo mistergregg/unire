@@ -6,14 +6,14 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mistergregg/unire/internal/gitprovider"
-	"github.com/mistergregg/unire/internal/store"
-	"github.com/mistergregg/unire/internal/tools"
+	"github.com/mistergregg/kennel/internal/gitprovider"
+	"github.com/mistergregg/kennel/internal/store"
+	"github.com/mistergregg/kennel/internal/tools"
 )
 
 // The tools of an automation's chat: the agent can list the open pull requests on the
 // chat's repos (dependency updates and the like), and merge one when the owner allows
-// it for the automation. Only Unire holds the tokens, so it does both; it merges only a
+// it for the automation. Only Kennel holds the tokens, so it does both; it merges only a
 // pull request that is open, not a draft, has checks that all passed, and still has the
 // commit those checks ran on.
 
@@ -200,7 +200,7 @@ func checksSummary(checks []gitprovider.Check) (state string, text string) {
 func (s *Server) prList(ctx context.Context, repos []store.RepoRef, args string) string {
 	name, number, ok := parsePRRef(args)
 	if !ok {
-		return `unire pr-list: give a repo ("owner/repo") or a pull request ("owner/repo#12").`
+		return `kennel pr-list: give a repo ("owner/repo") or a pull request ("owner/repo#12").`
 	}
 	if number > 0 {
 		ref, msg := pickRepo(repos, name)
@@ -295,7 +295,7 @@ func (s *Server) prDetail(ctx context.Context, ref store.RepoRef, number int) st
 func (s *Server) prMerge(ctx context.Context, repos []store.RepoRef, rootID, args string) string {
 	name, number, ok := parsePRRef(args)
 	if !ok || number == 0 {
-		return `unire pr-merge: name the pull request, like "owner/repo#12".`
+		return `kennel pr-merge: name the pull request, like "owner/repo#12".`
 	}
 	ref, msg := pickRepo(repos, name)
 	if msg != "" {
@@ -326,7 +326,7 @@ func (s *Server) prMerge(ctx context.Context, repos []store.RepoRef, rootID, arg
 	if state != gitprovider.CheckSuccess {
 		reason := sum
 		if state == "none" {
-			reason = "it has no checks, so Unire cannot tell that it works (the owner can merge it by hand)"
+			reason = "it has no checks, so Kennel cannot tell that it works (the owner can merge it by hand)"
 		}
 		return fmt.Sprintf("Not merged: %s: %s.", label, reason)
 	}

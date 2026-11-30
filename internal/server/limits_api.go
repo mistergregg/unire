@@ -2,7 +2,7 @@ package server
 
 import (
 	"context"
-	"github.com/mistergregg/unire/internal/safe"
+	"github.com/mistergregg/kennel/internal/safe"
 	"net/http"
 	"strconv"
 	"time"

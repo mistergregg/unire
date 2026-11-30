@@ -8,10 +8,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mistergregg/unire/internal/repopick"
-	"github.com/mistergregg/unire/internal/safe"
-	"github.com/mistergregg/unire/internal/sessions"
-	"github.com/mistergregg/unire/internal/store"
+	"github.com/mistergregg/kennel/internal/repopick"
+	"github.com/mistergregg/kennel/internal/safe"
+	"github.com/mistergregg/kennel/internal/sessions"
+	"github.com/mistergregg/kennel/internal/store"
 )
 
 // The repos each git server lists are remembered for a few minutes, so guessing
@@ -203,7 +203,7 @@ func (s *Server) Find(ctx context.Context, query, ownerText string, have []store
 	defer cancel()
 	query = strings.Trim(strings.TrimSpace(query), `"'`)
 	if query == "" {
-		return sessions.FoundRepo{}, `usage: unire repo "<name or words>"`
+		return sessions.FoundRepo{}, `usage: kennel repo "<name or words>"`
 	}
 	haveKeys := map[string]bool{}
 	var keys []string

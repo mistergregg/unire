@@ -13,16 +13,16 @@ import (
 
 	_ "time/tzdata" // time zone names work even in an image without zoneinfo files
 
-	"github.com/mistergregg/unire/internal/agent"
-	"github.com/mistergregg/unire/internal/safe"
-	"github.com/mistergregg/unire/internal/sessions"
-	"github.com/mistergregg/unire/internal/store"
+	"github.com/mistergregg/kennel/internal/agent"
+	"github.com/mistergregg/kennel/internal/safe"
+	"github.com/mistergregg/kennel/internal/sessions"
+	"github.com/mistergregg/kennel/internal/store"
 )
 
 // Automations are tasks that run by themselves on a schedule: every few minutes or once
 // a day. Each has a chat of its own and every run is a new turn in it, so its history
 // reads like a conversation (and the owner can reply in it). The schedule is kept in the
-// database, so a restart loses nothing: a run that fell due while Unire was down runs
+// database, so a restart loses nothing: a run that fell due while Kennel was down runs
 // once when it is back, not once for every time it was missed.
 //
 // A run is skipped, with the reason recorded, when the last run is still going, when the
@@ -30,7 +30,7 @@ import (
 // is at or above the owner's limit.
 
 const (
-	automationEvery      = 30 * time.Second // how often Unire looks for automations that are due
+	automationEvery      = 30 * time.Second // how often Kennel looks for automations that are due
 	minAutomationMinutes = 5
 	maxAutomationMinutes = 7 * 24 * 60
 	automationRunsShown  = 30
@@ -94,7 +94,7 @@ func zoneOf(a store.Automation) *time.Location {
 }
 
 // nextRun is the first time after now that a runs on its schedule. Times missed while
-// Unire was down are skipped. Daily times are in the automation's time zone.
+// Kennel was down are skipped. Daily times are in the automation's time zone.
 func nextRun(a store.Automation, now time.Time) time.Time {
 	if a.EveryMinutes > 0 {
 		step := time.Duration(a.EveryMinutes) * time.Minute
@@ -183,9 +183,9 @@ func automationPreamble(a store.Automation) string {
 	fmt.Fprintf(&b, "This turn was started by itself, on a schedule: it is a run of the owner's automation %q (%s). ", a.Name, scheduleText(a))
 	b.WriteString("The owner is probably not watching, so do not wait on questions: do the task with your best judgment, and if something needs their decision, leave it and say so. ")
 	b.WriteString("Your reply is the run's report, read later in this chat: start with what you did and found, keep it short, and say plainly when there was nothing to do. ")
-	b.WriteString("To see open pull requests on the repos, use unire pr-list.")
+	b.WriteString("To see open pull requests on the repos, use kennel pr-list.")
 	if a.MayMerge {
-		b.WriteString(" The owner allows this automation to merge pull requests (unire pr-merge), only ones whose checks all passed; merge only what the task asks for.")
+		b.WriteString(" The owner allows this automation to merge pull requests (kennel pr-merge), only ones whose checks all passed; merge only what the task asks for.")
 	} else {
 		b.WriteString(" This automation may not merge pull requests: if the task asks for it, say what you would merge and that merging is turned off for it.")
 	}

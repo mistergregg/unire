@@ -1,10 +1,10 @@
-# Contributing to Unire
+# Contributing to Kennel
 
-Thanks for your interest. Unire is early, so the best way to help right now is to read [SPEC.md](SPEC.md) and open an issue with feedback or ideas.
+Thanks for your interest. Kennel is early, so the best way to help right now is to read [SPEC.md](SPEC.md) and open an issue with feedback or ideas.
 
 ## Contributor License Agreement
 
-Unire is released under the AGPL-3.0, and the project owner also offers commercial licenses. To make that possible, every contribution must be covered by a contributor license agreement (CLA) that lets the project owner distribute your contribution under the AGPL and under other licenses.
+Kennel is released under the AGPL-3.0, and the project owner also offers commercial licenses. To make that possible, every contribution must be covered by a contributor license agreement (CLA) that lets the project owner distribute your contribution under the AGPL and under other licenses.
 
 The CLA text and signing process are not set up yet. Until they are, **please open an issue to discuss before sending a pull request; pull requests will not be merged until the CLA is in place.**
 

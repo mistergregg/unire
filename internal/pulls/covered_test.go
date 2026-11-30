@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mistergregg/unire/internal/gitprovider"
-	"github.com/mistergregg/unire/internal/store"
+	"github.com/mistergregg/kennel/internal/gitprovider"
+	"github.com/mistergregg/kennel/internal/store"
 )
 
 func TestCoveredMergedPullRequestOnlyCoversEarlierPushes(t *testing.T) {

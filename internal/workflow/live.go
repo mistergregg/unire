@@ -11,15 +11,15 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/mistergregg/unire/internal/agent"
-	"github.com/mistergregg/unire/internal/runner"
-	"github.com/mistergregg/unire/internal/safe"
-	"github.com/mistergregg/unire/internal/session"
+	"github.com/mistergregg/kennel/internal/agent"
+	"github.com/mistergregg/kennel/internal/runner"
+	"github.com/mistergregg/kennel/internal/safe"
+	"github.com/mistergregg/kennel/internal/session"
 )
 
 // agentPidFile holds the process id of the agent inside the sandbox, so it can
 // be signalled (docker exec's own process does not pass signals on).
-const agentPidFile = "/tmp/unire-agent.pid"
+const agentPidFile = "/tmp/kennel-agent.pid"
 
 // Timings. After its input is closed an agent gets exitGrace to leave. After an
 // interrupt it gets interruptGrace to end its turn and leave, and then it is

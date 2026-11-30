@@ -44,10 +44,10 @@ func TestPromptListsOnlyTheToolsGiven(t *testing.T) {
 		t.Error("no tools, no text")
 	}
 	p := Prompt(ForNewConversation())
-	if !strings.Contains(p, `unire name "<title>"`) {
+	if !strings.Contains(p, `kennel name "<title>"`) {
 		t.Errorf("prompt does not describe the name tool: %q", p)
 	}
-	if !strings.Contains(p, "unire-shot") || !strings.Contains(p, "unire-lsp") || !strings.Contains(p, "unire-diff") {
+	if !strings.Contains(p, "kennel-shot") || !strings.Contains(p, "kennel-lsp") || !strings.Contains(p, "kennel-diff") {
 		t.Errorf("prompt does not mention the checking tools: %q", p)
 	}
 }
@@ -69,7 +69,7 @@ func TestShareIsOfferedInEveryConversation(t *testing.T) {
 			t.Errorf("%s: the share tool is missing", name)
 		}
 	}
-	if !strings.Contains(Prompt(ForReply()), "unire share <file>") {
+	if !strings.Contains(Prompt(ForReply()), "kennel share <file>") {
 		t.Error("the prompt does not describe share")
 	}
 }

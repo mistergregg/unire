@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mistergregg/unire/internal/egress"
+	"github.com/mistergregg/kennel/internal/egress"
 )
 
 func startedSession(t *testing.T, m *Manager, mode egress.Mode) string {
@@ -27,10 +27,10 @@ func TestPreviewAccessFollowsTheChatsMode(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", mode, err)
 		}
-		if a.Network != "unire-sandbox" || a.Env["HTTPS_PROXY"] != "http://unire-egress:3128" {
+		if a.Network != "kennel-sandbox" || a.Env["HTTPS_PROXY"] != "http://kennel-egress:3128" {
 			t.Fatalf("%s: access %+v", mode, a)
 		}
-		if a.Workspace != "unire-ws-"+id || a.Root != id {
+		if a.Workspace != "kennel-ws-"+id || a.Root != id {
 			t.Fatalf("%s: workspace %q root %q", mode, a.Workspace, a.Root)
 		}
 		unregister := a.Register("172.30.0.77")
@@ -86,7 +86,7 @@ func TestPreviewAccessUsesTheConversationRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.Root != first || a.Workspace != "unire-ws-"+first {
+	if a.Root != first || a.Workspace != "kennel-ws-"+first {
 		t.Fatalf("a later turn must use the conversation's workspace: %+v", a)
 	}
 }

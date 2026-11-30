@@ -35,7 +35,7 @@ func TestParseAntigravityModelsOutputErrors(t *testing.T) {
 }
 
 func TestParseCodexModelsOutput(t *testing.T) {
-	out := `{"id":1,"result":{"userAgent":"unire"}}` + "\n" +
+	out := `{"id":1,"result":{"userAgent":"kennel"}}` + "\n" +
 		`{"id":2,"result":{"data":[{"id":"gpt-6.1-sol","model":"gpt-6.1-sol","hidden":false},{"id":"secret-hidden","model":"secret-hidden","hidden":true},{"id":"","model":"gpt-6-luna","hidden":false},{"id":"gpt-6.1-sol","model":"gpt-6.1-sol","hidden":false}]}}`
 	got, err := ParseCodexModelsOutput(out)
 	if err != nil {

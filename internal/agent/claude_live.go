@@ -162,7 +162,7 @@ func (d *claudeLive) Pending() []Steer { return nil }
 // are waiting and starts them straight after (its interrupt receipt lists them).
 func (d *claudeLive) Promote(string) error {
 	b, _ := json.Marshal(map[string]any{
-		"type": "control_request", "request_id": "unire-" + newUUID(),
+		"type": "control_request", "request_id": "kennel-" + newUUID(),
 		"request": map[string]any{"subtype": "interrupt"},
 	})
 	d.writeMu.Lock()

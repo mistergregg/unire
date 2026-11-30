@@ -1,6 +1,6 @@
 #!/bin/sh
-# unire-kicad-check: run PCB design rule check (DRC) and netlist validation on a .kicad_pcb file.
-#   unire-kicad-check <board.kicad_pcb> [report.json]
+# kennel-kicad-check: run PCB design rule check (DRC) and netlist validation on a .kicad_pcb file.
+#   kennel-kicad-check <board.kicad_pcb> [report.json]
 # Requires Setup C (kicad-cli). In Setup A/B, explains requirement and does basic syntax check.
 
 set -e
@@ -9,12 +9,12 @@ PCB="$1"
 REPORT="${2:-}"
 
 if [ -z "$PCB" ]; then
-    echo "usage: unire-kicad-check <board.kicad_pcb> [report.json]" >&2
+    echo "usage: kennel-kicad-check <board.kicad_pcb> [report.json]" >&2
     exit 2
 fi
 
 if [ ! -f "$PCB" ]; then
-    echo "unire-kicad-check: file not found: $PCB" >&2
+    echo "kennel-kicad-check: file not found: $PCB" >&2
     exit 1
 fi
 
@@ -36,7 +36,7 @@ if command -v kicad-cli >/dev/null 2>&1; then
     fi
     exit $rc
 else
-    echo "=== unire-kicad-check (Setup C tool required) ==="
+    echo "=== kennel-kicad-check (Setup C tool required) ==="
     echo "Note: 'kicad-cli' is not installed in current sandbox (requires Setup C image)."
     echo "Checking basic KiCad file format..."
     if grep -q "(kicad_pcb" "$PCB"; then

@@ -5,13 +5,13 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/mistergregg/unire/internal/preview"
-	"github.com/mistergregg/unire/internal/store"
+	"github.com/mistergregg/kennel/internal/envvar"
+	"github.com/mistergregg/kennel/internal/preview"
+	"github.com/mistergregg/kennel/internal/store"
 )
 
 // previewService runs the live previews of conversations. The preview package
@@ -19,7 +19,7 @@ import (
 // the web API.
 type previewService struct {
 	mgr *preview.Manager
-	// hub gives each running preview a port. It is nil when UNIRE_PREVIEW_PORTS
+	// hub gives each running preview a port. It is nil when KENNEL_PREVIEW_PORTS
 	// is not set (or not valid), which switches previews off; hubErr says why.
 	hub    *preview.Hub
 	hubErr string
@@ -29,14 +29,14 @@ type previewService struct {
 
 func newPreviewService() *previewService {
 	p := &previewService{mgr: &preview.Manager{Engine: preview.Docker{}}, detect: preview.DetectInVolume}
-	raw := strings.TrimSpace(os.Getenv("UNIRE_PREVIEW_PORTS"))
+	raw := strings.TrimSpace(envvar.Get("PREVIEW_PORTS"))
 	if raw == "" {
-		p.hubErr = "Previews are off. Set UNIRE_PREVIEW_PORTS (for example 9100-9199) and publish those ports on the Unire container."
+		p.hubErr = "Previews are off. Set KENNEL_PREVIEW_PORTS (for example 9100-9199) and publish those ports on the Kennel container."
 		return p
 	}
 	low, high, err := preview.ParsePortRange(raw)
 	if err != nil {
-		p.hubErr = "UNIRE_PREVIEW_PORTS: " + err.Error()
+		p.hubErr = "KENNEL_PREVIEW_PORTS: " + err.Error()
 		return p
 	}
 	p.hub = &preview.Hub{Signer: preview.NewSigner(), Low: low, High: high}
@@ -59,7 +59,7 @@ func (s *Server) previewsUnavailable() string {
 		return s.previews.hubErr
 	}
 	if !s.egressInfo.Available {
-		return "Previews need Unire to run in Docker with the Docker socket mounted: " + s.egressInfo.Reason
+		return "Previews need Kennel to run in Docker with the Docker socket mounted: " + s.egressInfo.Reason
 	}
 	return ""
 }
@@ -118,12 +118,12 @@ func (s *Server) previewStatusView(r *http.Request, key string) *previewStatusVi
 			v.State, v.Message = string(preview.StateFailed), err.Error()
 			return v
 		}
-		v.URL = "http://" + net.JoinHostPort(requestHost(r), strconv.Itoa(port)) + "/?unire_token=" + s.previews.hub.LinkToken(key)
+		v.URL = "http://" + net.JoinHostPort(requestHost(r), strconv.Itoa(port)) + "/?kennel_token=" + s.previews.hub.LinkToken(key)
 	}
 	return v
 }
 
-// requestHost is the host the browser used to reach Unire, without its port:
+// requestHost is the host the browser used to reach Kennel, without its port:
 // a preview is on the same host, at its own port.
 func requestHost(r *http.Request) string {
 	host := r.Host

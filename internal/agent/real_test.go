@@ -14,10 +14,10 @@ import (
 // drivers: each must understand the first message well enough to answer (with
 // an error, as nobody is signed in), and the run must end by itself once the
 // driver says it is done. It runs only where the CLIs are installed and
-// UNIRE_REAL_CLIS=1 is set (the sandbox image has them); see docs/tools.md.
+// KENNEL_REAL_CLIS=1 is set (the sandbox image has them); see docs/tools.md.
 func TestRealCLIs(t *testing.T) {
-	if os.Getenv("UNIRE_REAL_CLIS") != "1" {
-		t.Skip("set UNIRE_REAL_CLIS=1 to run against the real CLIs")
+	if os.Getenv("KENNEL_REAL_CLIS") != "1" {
+		t.Skip("set KENNEL_REAL_CLIS=1 to run against the real CLIs")
 	}
 	for _, id := range []string{"claude", "antigravity", "codex"} {
 		t.Run(id, func(t *testing.T) {

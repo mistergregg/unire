@@ -8,12 +8,14 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/mistergregg/kennel/internal/envvar"
 )
 
 // Names and ports used for the sandbox network.
 const (
-	NetworkName = "unire-sandbox" // Docker network with no route out
-	Alias       = "unire-egress"  // the proxy's name on that network
+	NetworkName = "kennel-sandbox" // Docker network with no route out
+	Alias       = "kennel-egress"  // the proxy's name on that network
 	Port        = 3128
 )
 
@@ -50,40 +52,40 @@ func inContainer() bool {
 }
 
 // Setup prepares the sandbox network and starts the proxy on it. It needs
-// Unire to run inside a Docker container with the Docker socket mounted, so it
+// Kennel to run inside a Docker container with the Docker socket mounted, so it
 // can join the sandbox network. When that is not the case it returns an Info
 // explaining why protection is unavailable, and sessions in a protected mode
 // are refused rather than run unprotected.
 func Setup(ctx context.Context, p *Proxy) Info {
 	off := func(why string) Info { return Info{Reason: why} }
 
-	if os.Getenv("UNIRE_EGRESS") == "off" {
-		return off("turned off with UNIRE_EGRESS=off")
+	if envvar.Get("EGRESS") == "off" {
+		return off("turned off with KENNEL_EGRESS=off")
 	}
 	if !inContainer() {
-		return off("Unire is not running in a Docker container, so it cannot join the sandbox network. Run the Unire container (see docs/deploy.md).")
+		return off("Kennel is not running in a Docker container, so it cannot join the sandbox network. Run the Kennel container (see docs/deploy.md).")
 	}
 	if _, err := docker(ctx, "version", "--format", "{{.Server.Version}}"); err != nil {
-		return off("Unire cannot reach Docker (is the Docker socket mounted?)")
+		return off("Kennel cannot reach Docker (is the Docker socket mounted?)")
 	}
 
 	// Create the network with no route out, or check an existing one is such.
 	internal, err := docker(ctx, "network", "inspect", "--format", "{{.Internal}}", NetworkName)
 	if err != nil {
-		if _, err := docker(ctx, "network", "create", "--internal", "--label", "unire=1", NetworkName); err != nil {
+		if _, err := docker(ctx, "network", "create", "--internal", "--label", "kennel=1", NetworkName); err != nil {
 			return off("could not create the sandbox network: " + err.Error())
 		}
 	} else if internal != "true" {
-		return off("a Docker network named " + NetworkName + " exists but is not internal; remove it and restart Unire")
+		return off("a Docker network named " + NetworkName + " exists but is not internal; remove it and restart Kennel")
 	}
 
 	// Join it, so sandboxes can reach the proxy by name.
-	self := os.Getenv("UNIRE_CONTAINER_NAME")
+	self := envvar.Get("CONTAINER_NAME")
 	if self == "" {
 		self, _ = os.Hostname()
 	}
 	if out, err := docker(ctx, "network", "connect", "--alias", Alias, NetworkName, self); err != nil && !strings.Contains(out, "already exists") {
-		return off("could not join the sandbox network (set UNIRE_CONTAINER_NAME to this container's name): " + out)
+		return off("could not join the sandbox network (set KENNEL_CONTAINER_NAME to this container's name): " + out)
 	}
 	ip, err := docker(ctx, "inspect", "--format", `{{(index .NetworkSettings.Networks "`+NetworkName+`").IPAddress}}`, self)
 	if err != nil || net.ParseIP(ip) == nil {

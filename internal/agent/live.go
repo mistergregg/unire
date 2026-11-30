@@ -69,7 +69,7 @@ func JoinSteers(list []Steer) string {
 type LiveOptions struct {
 	Prompt string
 	Mode   string
-	Ref    string // a conversation id Unire chose (for agents that accept one)
+	Ref    string // a conversation id Kennel chose (for agents that accept one)
 	Resume string // the agent's own conversation id, to carry on (a reply, or a restart)
 	// Fallback is the prompt to use if that conversation cannot be carried on (it was
 	// lost): it tells a fresh agent what happened so far.
@@ -110,8 +110,8 @@ type LiveDriver interface {
 
 // ExitMarker starts the line the sandbox prints when a steerable agent's process
 // ends (followed by its exit status). docker exec does not return while its input
-// is open, so seeing this, Unire closes the input.
-const ExitMarker = "unire-agent-exited:"
+// is open, so seeing this, Kennel closes the input.
+const ExitMarker = "kennel-agent-exited:"
 
 // CanSteer reports whether an agent can take messages while it works.
 func CanSteer(name string) bool {

@@ -180,7 +180,7 @@ func (claude) ParseEvent(line string) Event {
 		}
 		return ev
 	}
-	// Any other event type (the stream has several kinds Unire does not use) is
+	// Any other event type (the stream has several kinds Kennel does not use) is
 	// part of the stream, so it must never be printed as if it were the answer.
 	if _, ok := m["type"].(string); ok {
 		return Event{Known: true}

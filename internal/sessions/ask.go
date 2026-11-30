@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mistergregg/unire/internal/workflow"
+	"github.com/mistergregg/kennel/internal/workflow"
 )
 
 // How long an agent's question waits for the owner before the agent is told to

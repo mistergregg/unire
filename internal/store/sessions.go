@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mistergregg/unire/internal/session"
+	"github.com/mistergregg/kennel/internal/session"
 )
 
 // RepoRef points at a repo on a configured git server.
@@ -25,7 +25,7 @@ const (
 	StatusDone        = "done"
 	StatusFailed      = "failed"
 	StatusStopped     = "stopped"
-	StatusInterrupted = "interrupted" // Unire stopped while it was running
+	StatusInterrupted = "interrupted" // Kennel stopped while it was running
 )
 
 // Finished reports whether a status is final.
@@ -202,7 +202,7 @@ func (s *Store) MarkFinished(id, status, errMsg string) error {
 // InterruptUnfinished marks sessions left running by a previous process as
 // interrupted, and returns how many there were.
 func (s *Store) InterruptUnfinished() (int64, error) {
-	res, err := s.db.Exec(`UPDATE sessions SET status = ?, error = 'Unire stopped while this session was running', finished_at = ? WHERE status IN (?, ?)`,
+	res, err := s.db.Exec(`UPDATE sessions SET status = ?, error = 'Kennel stopped while this session was running', finished_at = ? WHERE status IN (?, ?)`,
 		StatusInterrupted, s.now().Unix(), StatusQueued, StatusRunning)
 	if err != nil {
 		return 0, err

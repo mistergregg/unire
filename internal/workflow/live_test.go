@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mistergregg/unire/internal/agent"
-	"github.com/mistergregg/unire/internal/agent/agenttest"
-	"github.com/mistergregg/unire/internal/runner"
+	"github.com/mistergregg/kennel/internal/agent"
+	"github.com/mistergregg/kennel/internal/agent/agenttest"
+	"github.com/mistergregg/kennel/internal/runner"
 )
 
 // states collects what became of each message, in order.

@@ -238,8 +238,8 @@ func TestAgentsAreCompleteAndSorted(t *testing.T) {
 		if in.Label == "" || in.Description == "" || in.LoginHelp == "" || len(in.LoginArgv) == 0 {
 			t.Errorf("%s: needs a label, description, login help and login command", in.ID)
 		}
-		if len(in.Models) == 0 {
-			t.Errorf("%s: should list known model names", in.ID)
+		if len(in.Models) == 0 && len(in.ModelsArgv) == 0 {
+			t.Errorf("%s: should list known model names or ask the CLI for them", in.ID)
 		}
 		if len(in.StatusArgv) > 0 && in.LoggedIn == nil {
 			t.Errorf("%s: a status command needs a way to read its result", in.ID)

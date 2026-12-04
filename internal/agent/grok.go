@@ -40,10 +40,14 @@ func (grok) Info() Info {
 		InspectArgv: []string{"grok", "whoami"},
 		ResetArgv:   []string{"grok", "logout"},
 		ResetHelp:   "Signs Grok out of the saved login.",
-		// "grok models" lists the real names only when signed in; this is the
-		// default model it reported when signed out.
-		Models:   []string{"grok-4.6"},
-		Verified: Verified{},
+		// No names are kept here: the list always comes from the CLI itself, so a
+		// new model shows up without a release. `grok models` needs no sign-in
+		// and spends no tokens. Until the first answer the picker is empty and
+		// the CLI's own default is used.
+		Models:      []string{},
+		ModelsArgv:  []string{"grok", "models"},
+		ParseModels: ParseGrokModelsOutput,
+		Verified:    Verified{},
 	}
 }
 

@@ -94,3 +94,14 @@ func TestParseCodexModelsOutputSpaceAndModelsKey(t *testing.T) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
+
+func TestParseGrokModelsOutput(t *testing.T) {
+	out := "You are not authenticated.\n\nDefault model: grok-4.6\n\nAvailable models:\n  * grok-4.6 (default)\n  - grok-4.5\n"
+	got, err := ParseGrokModelsOutput(out)
+	if err != nil || strings.Join(got, ",") != "grok-4.6,grok-4.5" {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	if _, err := ParseGrokModelsOutput("Default model: x\n"); err == nil {
+		t.Error("no list must be an error")
+	}
+}

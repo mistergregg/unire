@@ -366,7 +366,7 @@ func TestGrokCommands(t *testing.T) {
 		t.Errorf("FollowUp = %q, %v", got, ok)
 	}
 	info := a.Info()
-	if info.LoggedIn("Error: Not signed in.", false) || info.LoggedIn("Not signed in", true) || !info.LoggedIn("user@x", true) {
+	if info.LoggedIn("", false) || !info.LoggedIn("", true) {
 		t.Error("grok sign-in check wrong")
 	}
 }

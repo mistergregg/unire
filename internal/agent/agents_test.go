@@ -366,7 +366,35 @@ func TestGrokCommands(t *testing.T) {
 		t.Errorf("FollowUp = %q, %v", got, ok)
 	}
 	info := a.Info()
-	if info.LoggedIn("Error: Not signed in.", false) || info.LoggedIn("Not signed in", true) || !info.LoggedIn("user@x", true) {
+	if info.LoggedIn("", false) || !info.LoggedIn("", true) {
 		t.Error("grok sign-in check wrong")
+	}
+}
+
+// The Grok sign-in check and reset are shell scripts that run in the sandbox:
+// run them against a throwaway home.
+func TestGrokStatusAndResetScripts(t *testing.T) {
+	home := t.TempDir()
+	run := func(script string) error {
+		c := exec.Command("sh", "-c", script)
+		c.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+		return c.Run()
+	}
+	if run(grokStatusScript) == nil {
+		t.Fatal("no login file must read as signed out")
+	}
+	os.MkdirAll(home+"/.grok", 0o755)
+	os.WriteFile(home+"/.grok/auth.json", []byte(`{"k":{"refresh_token":"x"}}`), 0o600)
+	if err := run(grokStatusScript); err != nil {
+		t.Fatalf("a login file with a refresh token must read as signed in: %v", err)
+	}
+	if err := run(grokResetScript); err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+	if _, err := os.Stat(home + "/.grok/auth.json"); err == nil {
+		t.Error("reset must remove the saved login")
+	}
+	if run(grokStatusScript) == nil {
+		t.Error("after reset the check must read as signed out")
 	}
 }

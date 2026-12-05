@@ -2,7 +2,6 @@ package agent
 
 import (
 	"fmt"
-	"strings"
 )
 
 // Grok is xAI's coding agent (Grok Build, the `grok` CLI). Its command line was
@@ -24,21 +23,32 @@ func (g grok) WithModel(model string) Adapter {
 	return g
 }
 
+// grokStatusScript succeeds when the saved login holds a refresh token. It
+// prints nothing, so no account detail leaves the sandbox.
+const grokStatusScript = `grep -q '"refresh_token"' "$HOME/.grok/auth.json" 2>/dev/null`
+
+// grokInspectScript lists the saved login file by name and size only (its
+// contents name the account and hold tokens).
+const grokInspectScript = `echo "Grok files (name, bytes):"; ls -l "$HOME/.grok/auth.json" 2>/dev/null | awk '{print "  auth.json  " $5}'; echo "API key variable set in this sandbox: $(env | grep -c '^XAI_API_KEY=')"`
+
+// grokResetScript signs out with the CLI (which may need the network to revoke
+// the session) and then removes the saved login file itself, so the sign-in
+// check turns to "not signed in" even when the CLI could not reach the network.
+const grokResetScript = `timeout 20 grok logout >/dev/null 2>&1; rm -f "$HOME/.grok/auth.json"; echo "Grok's saved sign-in was removed."`
+
 func (grok) Info() Info {
 	return Info{
 		ID: "grok", Label: "Grok",
 		Description: "xAI (Grok Build). Uses your SuperGrok or X Premium+ subscription.",
 		LoginHelp:   "Open the link, sign in to your X or xAI account, and enter the one-time code it shows.",
 		LoginArgv:   []string{"grok", "login", "--device-code"},
-		// whoami exits non-zero and says "Not signed in" when signed out. What
-		// it prints when signed in needs an account to see.
-		StatusArgv: []string{"grok", "whoami"},
-		LoggedIn: func(out string, ok bool) bool {
-			o := strings.ToLower(out)
-			return ok && strings.TrimSpace(o) != "" && !strings.Contains(o, "not signed in") && !strings.Contains(o, "not authenticated")
-		},
-		InspectArgv: []string{"grok", "whoami"},
-		ResetArgv:   []string{"grok", "logout"},
+		// `grok whoami` signed in talks to the network and hangs in the status
+		// sandbox (it has none), so the check looks for the saved login instead.
+		// A sign-in was seen to leave ~/.grok/auth.json with a refresh token in it.
+		StatusArgv:  []string{"sh", "-c", grokStatusScript},
+		LoggedIn:    func(_ string, ok bool) bool { return ok },
+		InspectArgv: []string{"sh", "-c", grokInspectScript},
+		ResetArgv:   []string{"sh", "-c", grokResetScript},
 		ResetHelp:   "Signs Grok out of the saved login.",
 		// No names are kept here: the list always comes from the CLI itself, so a
 		// new model shows up without a release. `grok models` needs no sign-in
@@ -51,11 +61,12 @@ func (grok) Info() Info {
 	}
 }
 
-// Hosts are Grok's likely services (api.x.ai is the API). They have not been
-// measured with a real session, so agent-only mode may need an address allowed
-// from the log; sign-in hosts in particular are not known.
+// Hosts are the services a sign-in and `grok models` were seen to use:
+// accounts.x.ai and auth.x.ai (sign-in) and cli-chat-proxy.grok.com (models and
+// chat). api.x.ai is the API-key route. A real session may need more, so
+// agent-only mode may need an address allowed from the log.
 func (grok) Hosts() []string {
-	return []string{"api.x.ai", "x.ai", "accounts.x.ai", "grok.com"}
+	return []string{"cli-chat-proxy.grok.com", "accounts.x.ai", "auth.x.ai", "api.x.ai", "grok.com"}
 }
 
 func (g grok) Command(prompt, mode, ref string) ([]string, error) {

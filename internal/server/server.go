@@ -115,6 +115,7 @@ func New(dataDir string) (*Server, error) {
 			if s.bgCtx.Err() != nil {
 				return
 			}
+			s.warmAgentStatuses()
 			s.refreshAllModels(true)
 		})
 	}
@@ -171,6 +172,7 @@ func (s *Server) Close() error {
 	s.previews.shutdown()
 	s.usage.wg.Wait()
 	s.models.wg.Wait()
+	s.signins.wg.Wait()
 	s.bgWG.Wait()
 	return s.store.Close()
 }

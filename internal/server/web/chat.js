@@ -427,8 +427,15 @@ function renderAnswer(t) {
   t.answer.replaceChildren(el("div", { class: "md" }, renderMarkdown(t.text)));
 }
 
-function addEvents(t, events) {
+function addEvents(t, events, skipRender) {
   let textChanged = false;
+  let stepsFrag = null;
+  const flushSteps = () => {
+    if (stepsFrag) {
+      t.steps.append(stepsFrag);
+      stepsFrag = null;
+    }
+  };
   for (const e of events) {
     if (e.kind === "out") { t.text += (t.text ? "\n" : "") + formatLocalResets(e.text, e.ts); textChanged = true; continue; }
     if (e.kind === "ask") { askCard(t, e); continue; }
@@ -436,26 +443,35 @@ function addEvents(t, events) {
     if (e.kind === "share") { shareCard(t, e); continue; }
     if (e.kind === "automation") { automationProposalCard(t, e); continue; }
     if (e.kind === "attach") { attachedCard(t, e); continue; }
-    if (e.kind === "steer") { steerCard(t, e); continue; }
+    if (e.kind === "steer") {
+      flushSteps();
+      if (textChanged) { renderAnswer(t); textChanged = false; }
+      steerCard(t, e);
+      continue;
+    }
     if (e.kind === "steerstate") { steerState(t, e); continue; }
     if (e.kind === "prtitle" || e.kind === "prbody") continue; // what the agent suggests for a pull request, used when you are asked
-    t.steps.append(logLine(e));
+    if (!stepsFrag) stepsFrag = document.createDocumentFragment();
+    stepsFrag.append(logLine(e));
     t.count++;
     if (e.kind === "log") t.lastStep = formatLocalResets(e.text, e.ts);
     if (e.kind === "blocked") { t.activity.open = true; t.needsLook = true; } // something needs the owner's attention
   }
+  flushSteps();
   if (events.length) t.steps.scrollTop = t.steps.scrollHeight;
   renderSummary(t);
-  if (textChanged) renderAnswer(t);
+  if (textChanged && !skipRender) renderAnswer(t);
 }
 
 // After a turn ends: what it pushed, why it failed, and what it saved to memory.
-async function finishTurn(t) {
+async function finishTurn(t, fromInitial) {
   if (t.shownDone) return;
   t.shownDone = true;
   closeOpenAsks(t);
   if (!t.needsLook) t.activity.open = false;
-  try { t.s = await api("GET", "/api/sessions/" + encodeURIComponent(t.s.id)); } catch (_) { /* keep what we have */ }
+  if (!fromInitial) {
+    try { t.s = await api("GET", "/api/sessions/" + encodeURIComponent(t.s.id)); } catch (_) { /* keep what we have */ }
+  }
   renderSummary(t);
   renderAnswer(t);
   const bits = [];
@@ -476,10 +492,12 @@ async function finishTurn(t) {
   t.foot.replaceChildren(...bits);
   t.memoryNote = el("span", { class: "memory-note" });
   t.foot.append(t.memoryNote);
-  refreshPulls(); // the turn may have pushed a branch: offer a pull request
-  refreshLinks();
-  if (typeof refreshPreviews === "function") refreshPreviews();
-  if (t === thread[thread.length - 1]) usageChanged(); // the turn may have reported usage
+  if (!fromInitial) {
+    refreshPulls(); // the turn may have pushed a branch: offer a pull request
+    refreshLinks();
+    if (typeof refreshPreviews === "function") refreshPreviews();
+    if (t === thread[thread.length - 1]) usageChanged(); // the turn may have reported usage
+  }
   if (typeof nearBottom === "function" && nearBottom()) scrollToBottom();
 }
 
@@ -489,6 +507,7 @@ async function showMemory(t, saving) {
   if (saving) { t.memoryNote.textContent = "Saving to memory…"; return; }
   t.memoryShown = true;
   t.memoryNote.textContent = "";
+  if (!t.s.memory) return;
   const stick = typeof nearBottom === "function" && nearBottom();
   try {
     const m = await api("GET", "/api/memory/summaries/" + encodeURIComponent(t.s.id));
@@ -591,34 +610,93 @@ if ($("jump-bottom")) {
   });
 }
 
+function fillAgentDropdown(agents, selectedId) {
+  $("reply-agent").replaceChildren(...agents.map((a) => el("option", { value: a.id },
+    a.label + (a.loggedIn === false ? " (not signed in)" : ""))));
+  if (selectedId) $("reply-agent").value = selectedId;
+}
+
 async function openSession(id) {
   stopPolling();
+  const token = (pollToken = {});
+  selectedRoot = id;
+  thread = [];
+  if (typeof renderSidebar === "function" && sideList.length) renderSidebar(sideList);
   show("session");
-  $("chat").replaceChildren();
+  const known = typeof sideList !== "undefined" ? sideList.find((s) => s.id === id) : null;
+  const knownStatus = known ? (known.latestStatus || known.status) : "";
+  $("s-title").textContent = known ? known.task : "";
+  $("s-status").className = "badge" + (knownStatus ? " st-" + knownStatus : "");
+  $("s-status").textContent = knownStatus;
+  $("s-meta").replaceChildren();
+  $("s-error").hidden = true;
+  $("chat").replaceChildren(el("p", { class: "muted" }, "Loading chat…"));
   resetPulls();
   linksData = null;
   $("s-links").replaceChildren();
   resetSidePanel();
   $("reply-text").value = "";
+  $("reply-text").disabled = true;
+  $("reply-attach").disabled = true;
+  $("reply-send").hidden = true;
+  $("steer-now").hidden = true;
+  $("s-stop").hidden = true;
+  $("s-delete").hidden = true;
+  $("s-fork").disabled = true;
   replyAttach.clear();
   autoGrow();
-  const token = (pollToken = {});
-  const [turns, agents] = await Promise.all([api("GET", "/api/sessions/" + encodeURIComponent(id) + "/thread"), api("GET", "/api/agents")]);
+
+  const agentsPromise = api("GET", "/api/agents").then((agents) => {
+    if (pollToken !== token || currentView !== "session") return;
+    agentChoices = agents;
+    const tail = thread[thread.length - 1];
+    if (!tail) return;
+    const prevAgent = $("reply-agent").value;
+    const prevModel = replyModel.value();
+    const chosen = (prevAgent && agents.some((a) => a.id === prevAgent)) ? prevAgent : tail.s.agent;
+    fillAgentDropdown(agents, chosen);
+    replyModel.fill(agents.find((a) => a.id === chosen), prevModel || (tail.s.agent === chosen ? tail.s.model : ""));
+    for (const t of thread) {
+      t.avatar.textContent = initialOf(t.s.agent);
+      const nameEl = t.root.querySelector(".msg.agent .msg-head .name");
+      if (nameEl) nameEl.textContent = agentLabel(t.s.agent);
+    }
+    setComposer();
+  }).catch(() => { /* cached or fallback labels remain usable */ });
+
+  let turns;
+  try {
+    turns = await api("GET", "/api/sessions/" + encodeURIComponent(id) + "/thread");
+  } catch (err) {
+    if (pollToken === token && currentView === "session") $("chat").replaceChildren();
+    throw err;
+  }
   if (pollToken !== token) return;
-  agentChoices = agents;
+  if (!turns || !turns.length) {
+    $("chat").replaceChildren();
+    throw new Error("Chat not found.");
+  }
   thread = turns.map(makeTurn);
-  selectedRoot = thread[0].s.id;
+  const rootId = thread[0].s.id;
+  if (selectedRoot !== rootId) {
+    selectedRoot = rootId;
+    if (typeof renderSidebar === "function" && sideList.length) renderSidebar(sideList);
+  }
   setHash(selectedRoot);
   try {
     const draft = localStorage.getItem("unire_draft_reply_" + selectedRoot);
     if (draft) { $("reply-text").value = draft; autoGrow(); }
   } catch (_) {}
   refreshSidebar();
-  thread.forEach((t) => $("chat").append(t.root));
+  $("chat").replaceChildren(...thread.map((t) => t.root));
   const tail = thread[thread.length - 1];
-  $("reply-agent").replaceChildren(...agents.map((a) => el("option", { value: a.id },
-    a.label + (a.loggedIn === false ? " (not signed in)" : ""))));
-  $("reply-agent").value = tail.s.agent;
+  $("s-fork").disabled = false;
+  if (agentChoices.length) {
+    fillAgentDropdown(agentChoices, tail.s.agent);
+  } else {
+    $("reply-agent").replaceChildren(el("option", { value: tail.s.agent }, agentLabel(tail.s.agent)));
+    $("reply-agent").value = tail.s.agent;
+  }
   fillReplyModel();
   setComposer();
   scrollToBottom();
@@ -626,12 +704,13 @@ async function openSession(id) {
   // Keep reading the log in the background. Waiting for it here would leave the
   // button that opened this chat disabled until the agent has finished.
   (async () => {
-    for (const t of thread) await watch(t, token);
+    for (const t of thread) await watch(t, token, isFinished(t.s.status));
     if (nearBottom()) scrollToBottom();
   })().catch((e) => banner(e.message, true));
   watchPulls(token);
   if (typeof watchPreviews === "function") watchPreviews(token);
   syncThread(token);
+  void agentsPromise;
 }
 
 // A turn can be added to the chat you have open from somewhere else: a reply sent from
@@ -673,7 +752,7 @@ async function syncThread(token) {
 
 // Reads a turn's log until it ends. Finished turns are read once; the running
 // one is polled.
-async function watch(t, token) {
+async function watch(t, token, initialFinished) {
   for (;;) {
     if (pollToken !== token || currentView !== "session") return;
     let more = false;
@@ -681,7 +760,8 @@ async function watch(t, token) {
       const r = await api("GET", "/api/sessions/" + encodeURIComponent(t.s.id) + "/logs?after=" + t.after);
       if (pollToken !== token) return;
       const stick = nearBottom();
-      addEvents(t, r.events);
+      more = r.events.length === 500;
+      addEvents(t, r.events, more);
       if (!t.seen) { // the first look at a turn: open a chat at its newest message
         t.seen = true;
         if (stick || t === thread[thread.length - 1]) scrollToBottom();
@@ -689,11 +769,11 @@ async function watch(t, token) {
         scrollToBottom();
       }
       if (r.events.length) t.after = r.events[r.events.length - 1].id;
-      more = r.events.length === 500;
+      const statusChanged = r.status !== t.s.status;
       t.s.status = r.status; t.s.error = r.error;
       if (t === thread[thread.length - 1]) setComposer();
       if (r.finished && !more) {
-        await finishTurn(t);
+        await finishTurn(t, Boolean(initialFinished && !statusChanged));
         if (t === thread[thread.length - 1]) setComposer(); // the owner can reply now
         await showMemory(t, r.saving);
         if (stick) scrollToBottom();

@@ -27,6 +27,8 @@ const ICONS = {
   shield: '<path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
   layers: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>',
   monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   key: '<circle cx="8" cy="15" r="3.5"/><path d="M10.5 12.5L20 3M16 7l3 3"/>',
   bell: '<path d="M6 16v-5a6 6 0 0112 0v5l2 2H4z"/><path d="M10 21h4"/>',
   download: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
@@ -35,6 +37,8 @@ const ICONS = {
   zoomOut: '<path d="M4 14h6v6M20 10h-6V4M14 10l-7 7M10 14l-7 7"/>',
   close: '<path d="M18 6L6 18M6 6l12 12"/>',
   share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>',
+  external: '<path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>',
+  palette: '<circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16c3.3 0 6-2.7 6-6 0-4.9-4.5-8.6-10-8.6z"/>',
 };
 const iconSvg = (name) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + (ICONS[name] || "") + "</svg>";
 function iconTile(name, small) {
@@ -46,9 +50,11 @@ document.querySelectorAll("[data-icon]").forEach((n) => { n.innerHTML = iconSvg(
 
 // ---- model picker: "Default", the agent's known models, or a name typed in ----
 // The picker follows an agent: fill(agent, model) offers that agent's models (from
-// GET /api/agents) and selects model; an empty model is the agent's own default.
+// GET /api/agents) and selects model; an empty model means the model saved for the
+// agent on the Agents page, and the CLI's own default when none is saved. Pass
+// defaultLabel to name that first option something else.
 const OTHER_MODEL = "\u0000other";
-function modelPicker(select, input) {
+function modelPicker(select, input, defaultLabel) {
   // The picker is narrow, so long names are cut off: the full one shows on hover.
   const sync = () => {
     input.hidden = select.value !== OTHER_MODEL;
@@ -58,7 +64,9 @@ function modelPicker(select, input) {
   return {
     fill(agent, model) {
       const known = (agent && agent.models) || [];
-      select.replaceChildren(el("option", { value: "" }, "Default model"),
+      const saved = (agent && agent.defaultModel) || "";
+      const first = defaultLabel ? defaultLabel(agent) : saved ? "Default model (" + saved + ")" : "Default model";
+      select.replaceChildren(el("option", { value: "" }, first),
         ...known.map((m) => el("option", { value: m }, m)),
         el("option", { value: OTHER_MODEL }, "Other…"));
       model = model || "";
@@ -67,7 +75,7 @@ function modelPicker(select, input) {
       input.value = typed ? model : "";
       sync();
     },
-    // The model to send: "" for the agent's default.
+    // The model to send: "" for the model saved for the agent.
     value() { return select.value === OTHER_MODEL ? input.value.trim() : select.value; },
     set disabled(v) { select.disabled = v; input.disabled = v; },
   };
@@ -115,12 +123,18 @@ function ago(unix) {
 }
 
 // ---- views ----
-const VIEWS = ["auth", "sessions", "new", "session", "agents", "memory", "repomem", "servers", "settings", "health"];
-const TAB_OF = { sessions: "sessions", new: "sessions", session: "sessions", agents: "agents", memory: "memory", repomem: "memory", servers: "servers", settings: "settings", health: "health" };
+const VIEWS = ["auth", "sessions", "new", "session", "prs", "automations", "agents", "memory", "repomem", "servers", "settings", "health"];
+const TAB_OF = { sessions: "sessions", new: "sessions", session: "sessions", prs: "prs", automations: "automations", agents: "agents", memory: "memory", repomem: "memory", servers: "servers", settings: "settings", health: "health" };
 let currentView = "";
+function setViewHash(hash) {
+  const target = hash ? "#" + hash : location.pathname + location.search;
+  if ((hash ? "#" + hash : "") === location.hash) return;
+  try { history.replaceState(null, "", target); } catch (_) {}
+}
 function show(name) {
   currentView = name;
   if (name !== "auth" && typeof startAttention === "function") startAttention();
+  if (TAB_OF[name] !== "sessions" && typeof clearSelectedSession === "function") clearSelectedSession();
   for (const v of VIEWS) $("view-" + v).hidden = v !== name;
   $("workspace").hidden = name === "auth";
   $("workspace").classList.toggle("chat-open", name !== "sessions"); // on a phone: the active view in pane, not the sidebar
@@ -129,6 +143,8 @@ function show(name) {
   $("new-session").classList.toggle("selected", name === "new"); // lit while the new-chat screen is open
   $("nav").hidden = $("logout").hidden = name === "auth";
   document.querySelectorAll(".tab").forEach((t) => t.setAttribute("aria-current", String(TAB_OF[name] === t.dataset.view)));
+  if (name === "sessions") setViewHash("");
+  else if (name !== "auth" && name !== "session" && name !== "repomem" && name !== "settings") setViewHash(name);
   if (name === "sessions" || name === "auth") window.scrollTo(0, 0);
   if ((name === "new" || name === "session") && typeof refreshUsage === "function") refreshUsage();
 }
@@ -161,17 +177,48 @@ async function init() {
   await enter();
 }
 
+async function navigateHash() {
+  const h = location.hash;
+  const cm = /^#c=(.+)$/.exec(h);
+  if (cm) {
+    try { return await openSession(decodeURIComponent(cm[1])); } catch (_) { /* deleted: fall through */ }
+  }
+  const rm = /^#repomem=(.+)$/.exec(h);
+  if (rm) {
+    try { return await openRepoMemory(decodeURIComponent(rm[1])); } catch (_) {}
+  }
+  const sm = /^#settings(?:\/(general|sandboxes|account))?$/.exec(h);
+  if (sm) return await openSettings(sm[1] || "general");
+  const byHash = {
+    "#new": openNew, "#prs": openPullsOverview, "#automations": openAutomations, "#agents": openAgents,
+    "#memory": openMemory, "#servers": openServers, "#health": openHealth,
+  };
+  if (byHash[h]) return await byHash[h]();
+  await openSessions();
+}
+
 let typeInfos = [];
+async function loadAppearance() {
+  try {
+    const a = await api("GET", "/api/appearance");
+    if (a && a.customized) {
+      if (typeof setUnireTheme === "function") setUnireTheme(a.theme);
+      if (typeof setUnireScheme === "function") setUnireScheme(a.scheme);
+      syncThemePicker();
+      syncSchemePicker();
+    }
+  } catch (_) {}
+}
 async function enter() {
   typeInfos = await api("GET", "/api/types");
   $("f-type").replaceChildren(...typeInfos.map((t) => el("option", { value: t.type }, t.label)));
   updateUrlHint();
-  const m = /^#c=(.+)$/.exec(location.hash);
-  if (m) {
-    try { return await openSession(decodeURIComponent(m[1])); } catch (_) { /* it was deleted: show the list */ }
-  }
-  await openSessions();
+  loadAppearance();
+  await navigateHash();
 }
+window.addEventListener("hashchange", () => {
+  if (currentView && currentView !== "auth") guarded(null, navigateHash);
+});
 
 // ---- auth ----
 $("auth-form").addEventListener("submit", (e) => {
@@ -188,9 +235,28 @@ $("logout").addEventListener("click", () => guarded($("logout"), async () => {
 }));
 document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => {
   banner("");
-  const open = { sessions: openSessions, agents: openAgents, memory: openMemory, servers: openServers, settings: openSettings, health: openHealth }[t.dataset.view];
+  const open = { sessions: openSessions, prs: openPullsOverview, automations: openAutomations, agents: openAgents, memory: openMemory, servers: openServers, settings: openSettings, health: openHealth }[t.dataset.view];
   guarded(null, open);
 }));
+
+// Keyboard shortcut: "/" (when not in a field) or Cmd/Ctrl+K focuses chat search.
+document.addEventListener("keydown", (e) => {
+  if (currentView === "auth") return;
+  const search = $("side-search");
+  if (!search) return;
+  const isK = (e.key === "k" || e.key === "K") && (e.metaKey || e.ctrlKey);
+  const tag = document.activeElement && document.activeElement.tagName;
+  const inField = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (document.activeElement && document.activeElement.isContentEditable);
+  if (isK || (e.key === "/" && !inField && !e.metaKey && !e.ctrlKey && !e.altKey)) {
+    e.preventDefault();
+    if (typeof setLeftSidebarCollapsed === "function") setLeftSidebarCollapsed(false);
+    search.focus();
+    search.select();
+  } else if (e.key === "Escape" && document.activeElement === search) {
+    if (search.value) { search.value = ""; search.dispatchEvent(new Event("input")); }
+    search.blur();
+  }
+});
 
 // ---- git servers ----
 // The form is built from each provider's own description (label, URL hint,
@@ -316,14 +382,111 @@ $("net-form").addEventListener("submit", (e) => {
   });
 });
 
-async function openSettings() {
+function syncThemePicker() {
+  const picker = $("theme-picker");
+  if (!picker || typeof getUnireTheme !== "function") return;
+  const cur = getUnireTheme();
+  picker.querySelectorAll("[data-theme-choice]").forEach((btn) => {
+    const active = btn.dataset.themeChoice === cur;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-checked", String(active));
+  });
+}
+function syncSchemePicker() {
+  const picker = $("scheme-picker");
+  if (!picker || typeof getUnireScheme !== "function") return;
+  const cur = getUnireScheme();
+  picker.querySelectorAll("[data-scheme-choice]").forEach((btn) => {
+    const active = btn.dataset.schemeChoice === cur;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-checked", String(active));
+  });
+}
+async function saveAppearance() {
+  if (typeof getUnireTheme !== "function" || typeof getUnireScheme !== "function") return;
+  try {
+    await api("PUT", "/api/appearance", { theme: getUnireTheme(), scheme: getUnireScheme() });
+  } catch (err) {
+    banner(err && err.message ? err.message : "Could not save appearance setting.", true);
+  }
+}
+if ($("theme-picker")) {
+  $("theme-picker").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-theme-choice]");
+    if (!btn || typeof setUnireTheme !== "function") return;
+    setUnireTheme(btn.dataset.themeChoice);
+    syncThemePicker();
+    saveAppearance();
+  });
+}
+if ($("scheme-picker")) {
+  $("scheme-picker").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-scheme-choice]");
+    if (!btn || typeof setUnireScheme !== "function") return;
+    setUnireScheme(btn.dataset.schemeChoice);
+    syncSchemePicker();
+    saveAppearance();
+  });
+}
+
+const SETTINGS_TABS = ["general", "sandboxes", "account"];
+let activeSettingsTab = "general";
+
+function selectSettingsTab(tab, updateHash) {
+  const next = SETTINGS_TABS.includes(tab) ? tab : "general";
+  activeSettingsTab = next;
+  document.querySelectorAll("#view-settings .settings-tab").forEach((btn) => {
+    const active = btn.dataset.settingsTab === next;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", String(active));
+  });
+  for (const id of SETTINGS_TABS) {
+    const pane = $("settings-pane-" + id);
+    if (pane) pane.hidden = id !== next;
+  }
+  if (updateHash && currentView === "settings") {
+    setViewHash(next === "general" ? "settings" : "settings/" + next);
+  }
+}
+
+const settingsTabBar = document.querySelector("#view-settings .settings-tabs");
+if (settingsTabBar) {
+  settingsTabBar.addEventListener("click", (e) => {
+    const btn = e.target.closest(".settings-tab");
+    if (!btn) return;
+    selectSettingsTab(btn.dataset.settingsTab, true);
+  });
+  settingsTabBar.addEventListener("keydown", (e) => {
+    const tabs = [...settingsTabBar.querySelectorAll(".settings-tab")];
+    const idx = tabs.indexOf(document.activeElement);
+    if (idx < 0) return;
+    let nextIdx = -1;
+    if (e.key === "ArrowRight") nextIdx = (idx + 1) % tabs.length;
+    else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tabs.length) % tabs.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = tabs.length - 1;
+    if (nextIdx < 0) return;
+    e.preventDefault();
+    tabs[nextIdx].focus();
+    selectSettingsTab(tabs[nextIdx].dataset.settingsTab, true);
+  });
+}
+
+async function openSettings(tab) {
   show("settings");
-  fillSandbox(await api("GET", "/api/sandbox"));
-  fillLimits(await api("GET", "/api/limits"));
-  $("pr-auto").checked = (await api("GET", "/api/pulls/settings")).autoOpen;
-  fillNetwork(await api("GET", "/api/network"));
-  await renderWorkspaces();
-  await renderLogins();
+  selectSettingsTab(tab || activeSettingsTab, true);
+  syncThemePicker();
+  syncSchemePicker();
+  await Promise.all([
+    loadAppearance(),
+    api("GET", "/api/sandbox").then(fillSandbox),
+    api("GET", "/api/addons").then(fillAddons),
+    api("GET", "/api/limits").then(fillLimits),
+    api("GET", "/api/pulls/settings").then((r) => { $("pr-auto").checked = r.autoOpen; }),
+    api("GET", "/api/network").then(fillNetwork),
+    renderWorkspaces(),
+    renderLogins(),
+  ]);
 }
 
 $("sb-form").addEventListener("submit", (e) => {
@@ -334,6 +497,46 @@ $("sb-form").addEventListener("submit", (e) => {
       memory: $("sb-memory").value, cpus: $("sb-cpus").value,
     }));
     banner("Sandbox settings saved. They apply to new sessions.");
+  });
+});
+
+// Add-ons: optional tool sets (see addons/). Tick any mix: Unire builds one
+// sandbox image with all of them on this host and tells the agent about them.
+let addonPoll = null;
+function fillAddons(r) {
+  $("addon-list").replaceChildren(...r.addons.map((a) => {
+    const box = el("input", { type: "checkbox", id: "addon-on-" + a.id, "data-addon": a.id, "aria-label": a.name });
+    box.checked = a.enabled;
+    return el("div", { class: "setting-row setting-row-inline" },
+      el("div", { class: "setting-row-info" },
+        el("div", { class: "grow" },
+          el("label", { class: "setting-row-title setting-row-label", for: "addon-on-" + a.id }, a.name),
+          el("p", { class: "setting-row-desc muted" }, a.summary + " (" + a.size + ")"))),
+      el("div", { class: "setting-row-control" }, box));
+  }));
+  const on = r.addons.filter((a) => a.enabled).map((a) => a.name);
+  const b = r.build;
+  let text = "No add-ons: chats run in " + r.base + ".";
+  if (on.length && !b) text = "Chats get " + on.join(" + ") + ". The image is built on this server when you save or at the next chat (the first build takes several minutes).";
+  else if (b && b.state === "building") text = "Building the image with " + on.join(" + ") + " on this server, started " + new Date(b.started).toLocaleTimeString() + ". Chats started now wait for it.";
+  else if (b && b.state === "ready") text = "Ready: chats run with " + on.join(" + ") + ".";
+  else if (b && b.state === "failed") text = "The image build failed: " + b.error + ". Save again to retry.";
+  $("addon-image").textContent = text;
+  const log = $("addon-log");
+  log.hidden = !(b && b.log && b.state !== "ready");
+  log.textContent = b && b.log ? b.log.split("\n").slice(-12).join("\n") : "";
+  clearTimeout(addonPoll);
+  if (b && b.state === "building" && activeSettingsTab === "sandboxes") {
+    addonPoll = setTimeout(() => api("GET", "/api/addons").then(fillAddons).catch(() => {}), 5000);
+  }
+}
+
+$("addon-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  guarded($("addon-submit"), async () => {
+    const enabled = [...document.querySelectorAll("[data-addon]")].filter((b) => b.checked).map((b) => b.dataset.addon);
+    fillAddons(await api("PUT", "/api/addons", { enabled }));
+    banner(enabled.length ? "Add-ons saved. The image is being prepared; it applies to the next run." : "Add-ons turned off. The next run uses the plain sandbox image.");
   });
 });
 

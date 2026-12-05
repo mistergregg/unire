@@ -42,6 +42,8 @@ type fakeBox struct {
 	claudeAsked    int
 	agyUsageOut    string // what `agy --print=/usage` prints (RunOnline)
 	agyAsked       int
+	modelsOut      map[string]string // answers to model discovery commands (RunOnline)
+	modelsAsked    map[string]int
 }
 
 type fakeRunner struct{ box *fakeBox }
@@ -101,6 +103,9 @@ func (b *fakeBox) Exec(ctx context.Context, o runner.ExecOpts) error {
 	if len(o.Argv) > 0 {
 		switch o.Argv[0] {
 		case "git":
+			if slices.Contains(o.Argv, "diff") && slices.Contains(o.Argv, "--quiet") {
+				return errors.New("exit status 1") // differences exist
+			}
 			for _, a := range o.Argv {
 				if a == "rev-parse" {
 					b.mu.Lock()
@@ -304,8 +309,14 @@ func TestLaunchValidation(t *testing.T) {
 		"no prompt":     {"prompt": "  "},
 		"task too long": {"task": strings.Repeat("x", 81)},
 		"unknown agent": {"agent": "nope"},
-		"no repos":      {"repos": []any{}},
-		"unknown srv":   {"repos": []any{map[string]any{"serverId": "zzz", "fullName": "a/b", "cloneUrl": base + "/a/b.git"}}},
+		"too many repos": {"repos": func() []any {
+			var l []any
+			for i := 0; i < 11; i++ {
+				l = append(l, repoRef(base, fmt.Sprintf("greg/r%d", i)))
+			}
+			return l
+		}()},
+		"unknown srv": {"repos": []any{map[string]any{"serverId": "zzz", "fullName": "a/b", "cloneUrl": base + "/a/b.git"}}},
 	}
 	for name, extra := range cases {
 		if code, _ := e.launch(base, extra); code != http.StatusBadRequest {
@@ -1069,5 +1080,180 @@ func TestListSessionsIncludesPulls(t *testing.T) {
 	p := pulls[0].(map[string]any)
 	if p["number"].(float64) != 42 || p["state"] != "open" || p["repo"] != "greg/api" {
 		t.Errorf("pull mismatch: %v", p)
+	}
+}
+
+func TestTurnDigestPreservesSteerAndQABeyond5000EventsAndForkIncludesModel(t *testing.T) {
+	e := newEnv(t)
+	_ = withServer(t, e, "tok")
+	err := e.srv.store.CreateSession(store.Session{
+		ID:     "heavy1",
+		Task:   "heavy task",
+		Agent:  "claude",
+		Model:  "opus",
+		Mode:   "hands-off",
+		Prompt: "implement widget",
+		Branch: "agent/claude/heavy-task",
+		Status: "done",
+		Repos:  []store.RepoRef{{ServerID: "s", FullName: "greg/api"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := e.srv.store.DB().Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stmt, err := tx.Prepare(`INSERT INTO session_events (session_id, ts, kind, text) VALUES ('heavy1', 1, 'log', 'verbose build output line')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5100; i++ {
+		if _, err := stmt.Exec(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = stmt.Close()
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range []struct{ kind, text string }{
+		{"steer", "also handle empty input"},
+		{"ask", "Which HTTP status on empty input?"},
+		{"answer", "Return 400 Bad Request"},
+		{"out", "Implemented widget with validation."},
+		{"log", "api: pushed agent/claude/heavy-task"},
+	} {
+		if err := e.srv.store.AddEvent("heavy1", ev.kind, ev.text); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	digest := e.srv.turnDigestText("heavy1")
+	for _, want := range []string{"also handle empty input", "Return 400 Bad Request", "Implemented widget with validation."} {
+		if !strings.Contains(digest, want) {
+			t.Errorf("turnDigestText missing %q:\n%s", want, digest)
+		}
+	}
+	// Callers clip the digest keeping its start, so the answer must come first.
+	if !strings.HasPrefix(digest, "Implemented widget with validation.") {
+		t.Errorf("turnDigestText must start with the answer:\n%s", digest)
+	}
+
+	code, body := e.do("GET", "/api/sessions/heavy1/fork", nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/sessions/heavy1/fork = %d %s", code, body)
+	}
+	var fork map[string]any
+	_ = json.Unmarshal([]byte(body), &fork)
+	if fork["model"] != "opus" {
+		t.Errorf("fork model = %v; want opus", fork["model"])
+	}
+}
+
+// Many steers must not crowd the answer out of the digest: it is clipped from
+// the start, so the answer leads and only the most recent steers follow.
+func TestTurnDigestCapsGuidanceAndKeepsTheAnswerFirst(t *testing.T) {
+	e := newEnv(t)
+	_ = withServer(t, e, "tok")
+	if err := e.srv.store.CreateSession(store.Session{
+		ID: "chatty", Task: "chatty task", Agent: "claude", Mode: "hands-off",
+		Prompt: "do it", Branch: "agent/claude/chatty-task", Status: "done",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 20; i++ {
+		if err := e.srv.store.AddEvent("chatty", "steer", fmt.Sprint("note ", i, " ")+strings.Repeat("x", 900)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.srv.store.AddEvent("chatty", "out", "The final answer."); err != nil {
+		t.Fatal(err)
+	}
+	digest := e.srv.turnDigestText("chatty")
+	if !strings.HasPrefix(digest, "The final answer.") {
+		t.Errorf("digest must start with the answer:\n%s", digest[:min(300, len(digest))])
+	}
+	if n := strings.Count(digest, "Mid-turn owner guidance"); n != 1 {
+		t.Errorf("guidance headings = %d; want 1", n)
+	}
+	// Six steers kept, each clipped, plus a line saying how many were left out.
+	if !strings.Contains(digest, "14 earlier ones are left out") {
+		t.Errorf("digest does not say how many steers were left out:\n%s", digest)
+	}
+	if len(digest) > 4000 {
+		t.Errorf("digest is %d characters; want the guidance capped well below the clip budget", len(digest))
+	}
+	if !strings.Contains(digest, "note 19") {
+		t.Errorf("digest should keep the most recent steer:\n%s", digest)
+	}
+}
+
+// An older conversation (such as an open PR started days ago) must stay in the
+// chat list even after more than 100 newer turns have been created in other
+// conversations, and even when its root turn is older than recent replies.
+func TestListSessionsKeepsOlderConversationAfterManyTurns(t *testing.T) {
+	e := newEnv(t)
+	e.setup()
+	st := e.srv.store
+	mk := func(id, parent string) {
+		if err := st.CreateSession(store.Session{
+			ID: id, ParentID: parent, Task: "chat " + id,
+			Agent: "claude", Mode: "hands-off", Prompt: "p",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.MarkFinished(id, store.StatusDone, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("old-pr", "")
+	if err := st.AddPullRequest(store.PullRequest{
+		RootID:   "old-pr",
+		ServerID: "srv",
+		Repo:     "greg/unire",
+		Number:   34,
+		Branch:   "agent/claude/old-pr",
+		Title:    "PR 34",
+		URL:      "http://pr/34",
+		State:    "open",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 120; i++ {
+		mk(fmt.Sprintf("other-%03d", i), "")
+	}
+	mk("old-pr-reply", "old-pr")
+
+	code, body := e.do("GET", "/api/sessions", nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/sessions = %d %s", code, body)
+	}
+	var list []struct {
+		ID     string      `json:"id"`
+		Latest string      `json:"latest"`
+		Pulls  []SessionPR `json:"pulls"`
+	}
+	if err := json.Unmarshal([]byte(body), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 121 {
+		t.Fatalf("expected 121 conversations, got %d", len(list))
+	}
+	var found bool
+	for _, s := range list {
+		if s.ID == "old-pr" {
+			found = true
+			if s.Latest != "old-pr-reply" {
+				t.Errorf("old-pr latest = %q, want old-pr-reply", s.Latest)
+			}
+			if len(s.Pulls) != 1 || s.Pulls[0].Number != 34 {
+				t.Errorf("old-pr pulls = %+v, want PR #34", s.Pulls)
+			}
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("old-pr disappeared from /api/sessions")
 	}
 }

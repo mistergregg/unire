@@ -26,7 +26,7 @@ type Tool struct {
 // the branch was named when the session started.
 var Name = Tool{
 	Name:  "name",
-	Usage: `unire name "<title>" - give this conversation a short title (under 60 characters) that says what the task is. Run it once, early.`,
+	Usage: `unire name "<title>" - give this conversation a short title (under 60 characters) that says what the task is. Run it once, early, so the chat shows a clean title instead of what was typed.`,
 }
 
 // ForNewConversation is the tool set for the first message of a conversation.
@@ -41,6 +41,7 @@ func Prompt(set []Tool) string {
 		return ""
 	}
 	var b strings.Builder
+	b.WriteString(talkingWithOwner + "\n")
 	b.WriteString("# Unire tools\n\nYou can run these shell commands to tell Unire (the program running this session) something. ")
 	b.WriteString("They only work during this session, and you do not need to mention them to the owner.\n\n")
 	for _, t := range set {
@@ -50,6 +51,19 @@ func Prompt(set []Tool) string {
 	b.WriteString("\n" + keepWhatWorks)
 	return b.String()
 }
+
+// talkingWithOwner is how the agent talks to the owner. Everything else Unire adds
+// is about tools, branches and pull requests, so without it agents treated every
+// message as a work ticket: a question or a passing thought got code changes and
+// a status report instead of an answer, and the owner felt they were not being
+// listened to.
+const talkingWithOwner = "# Talking with the owner\n\n" +
+	"The owner's message is one turn in a conversation with you, not a ticket. Read it for what they mean, the way a colleague would.\n\n" +
+	"- Work out what kind of message it is first. A question gets an answer (look things up if you need to, but do not change code unless they asked). A thought, a feeling or a half-formed idea gets a real reply: say how you understood it, what you think, and what you would suggest, and check before building anything large. A clear request gets done.\n" +
+	"- If the message could mean more than one thing, say which reading you went with and why, in your first lines, so they can correct you. If the readings lead to very different work, ask instead of guessing.\n" +
+	"- Do what they asked, not more. If you notice other things worth doing, mention them at the end instead of doing them.\n" +
+	"- When they write to you while you work, or answer a question, follow what they said, even if it changes your plan, and say that you did.\n" +
+	"- Your reply is what they read. Write it to them, in plain words that match their tone: start with the answer or what you did, then what they need to know or decide. Skip internal steps, tool names and long file lists unless they help. Never claim more than you did or checked.\n"
 
 // keepWhatWorks is the rule every agent works by. An agent asked why chat messages
 // showed above a pinned header "fixed" it by removing the pinning, a feature the
@@ -95,6 +109,84 @@ func CleanName(s string) string {
 		s = strings.TrimSpace(string(r[:79])) + "…"
 	}
 	return s
+}
+
+// CleanFallbackTitle derives a short, readable title from the prompt when
+// no tool, PR title or commit message gave one.
+func CleanFallbackTitle(prompt string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(prompt), "\n")
+	line = strings.TrimSpace(line)
+	line = strings.Trim(line, "\"`'")
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return ""
+	}
+	lower := strings.ToLower(line)
+	prefixes := []string{
+		"i'm thinking of a new feature, i would love it whether it's a ",
+		"i'm thinking of a new feature, i would love it whether its a ",
+		"im thinking of a new feature, i would love it whether it's a ",
+		"im thinking of a new feature, i would love it whether its a ",
+		"another issue, when i opened a 2nd pr and the ",
+		"i had an issue where idk looks like it ",
+		"had an issue where idk looks like it ",
+		"i'm thinking of a new feature, ",
+		"i'm thinking of a new feature ",
+		"im thinking of a new feature, ",
+		"im thinking of a new feature ",
+		"i had an issue where idk ",
+		"had an issue where idk ",
+		"another issue, when i ",
+		"i would like to ",
+		"i had an issue where ",
+		"had an issue where ",
+		"can you please ",
+		"could you please ",
+		"i'm thinking of ",
+		"im thinking of ",
+		"i am thinking of ",
+		"another issue, ",
+		"another issue: ",
+		"i'd like to ",
+		"i want to ",
+		"i need to ",
+		"could you ",
+		"can you ",
+		"help me ",
+		"how do i ",
+		"how to ",
+		"please ",
+	}
+	stripped := false
+	for _, p := range prefixes {
+		if strings.HasPrefix(lower, p) {
+			line = strings.TrimSpace(line[len(p):])
+			stripped = true
+			break
+		}
+	}
+	if !stripped || line == "" {
+		return ""
+	}
+	r := []rune(line)
+	r[0] = unicode.ToUpper(r[0])
+	line = string(r)
+	words := strings.Fields(line)
+	name := ""
+	for _, w := range words {
+		next := w
+		if name != "" {
+			next = name + " " + w
+		}
+		if len([]rune(next)) > 60 {
+			if name == "" {
+				name = string([]rune(w)[:57])
+			}
+			return CleanName(name + "…")
+		}
+		name = next
+	}
+	return CleanName(name)
 }
 
 // Ask lets the agent put a question to the owner and wait for the answer.
@@ -157,7 +249,7 @@ var (
 
 // CallTools are the tools whose answer comes from Unire while the agent runs.
 func CallTools() []Tool {
-	return []Tool{PRStatus, PRLogs, PRComments, PRReply, PRClose, PRReopen, Memory, Repo, Parent}
+	return []Tool{Name, PRStatus, PRLogs, PRComments, PRReply, PRClose, PRReopen, Memory, Repo, Parent, PRList, PRUpdateBranch, PRMerge, AutomationNew}
 }
 
 // PRTools are the call tools for a conversation with an open pull request.
@@ -231,13 +323,49 @@ var (
 )
 
 // Branches is guidance, not a command: how the agent puts the same change on more
-// than one branch. Unire pushes the branches it makes (the agent cannot push) and
+// than one branch, or starts separate work that gets its own pull request. Unire pushes the branches it makes (the agent cannot push) and
 // offers a pull request for each into the branch it started from.
 var Branches = Tool{
 	Name: "branches",
 	Usage: "To put the same change on other branches (for example a release branch), make a branch named after the one you are on with a suffix, starting from the target: " +
 		"`git checkout -b \"$(git rev-parse --abbrev-ref HEAD)-<suffix>\" origin/<target>`, apply the change there (`git cherry-pick <commit>`), commit, and go back. " +
-		"Unire pushes every branch named like that when you finish and offers the owner a pull request into the branch it started from. Do not push anything yourself.",
+		"Unire pushes every branch named like that when you finish and offers the owner a pull request into the branch it started from. Do not push anything yourself. " +
+		"The same works for separate work in this conversation (a different task that should not share a pull request with the code on your branch): start a branch the same way from the target, with a suffix that names the task, and do only that work there.",
+}
+
+// PRList, PRUpdateBranch and PRMerge are for automations (tasks that run by themselves on a schedule):
+// the agent can see the open pull requests on the chat's repos, such as dependency
+// updates, and, when the owner allows it for the automation, update behind branches and
+// merge passing pull requests. Unire merges only a pull request whose checks all passed,
+// on the commit they ran on.
+var (
+	PRList = Tool{
+		Name: "pr-list",
+		Usage: `unire pr-list ["owner/repo"] - list the open pull requests on this chat's repos (or one of them): number, title, author, branch and the state of its checks. ` +
+			`Add the number to see one in detail: unire pr-list "owner/repo#12". To read its changes, fetch it with git (git fetch origin pull/12/head on GitHub).`,
+	}
+	PRUpdateBranch = Tool{
+		Name: "pr-update",
+		Usage: `unire pr-update "owner/repo#12" - update a pull request's branch from its base (like the Update branch button) when it has fallen behind, so checks run again on the new commit. ` +
+			`After updating, wait a moment and poll unire pr-list "owner/repo#12" until the re-triggered checks appear and pass before merging.`,
+	}
+	PRMerge = Tool{
+		Name: "pr-merge",
+		Usage: `unire pr-merge "owner/repo#12" - merge an open pull request on one of this chat's repos. ` +
+			`Unire merges it only if it is not a draft, it has checks and every one of them passed, and nothing was pushed to it since; otherwise it says why not. ` +
+			`Merge only what the task asks you to, after looking at the change, and say in your reply what you merged and what you left and why.`,
+	}
+)
+
+// AutomationNew lets the agent propose a scheduled task when the owner asks for
+// something to happen regularly. Nothing is created until the owner presses Save on
+// the card it shows in the chat, because an automation keeps using the agent by itself.
+var AutomationNew = Tool{
+	Name: "automation",
+	Usage: `unire automation <<'EOF' {"name": "...", "prompt": "...", "repos": ["owner/repo"], "daily_at": "09:00"} EOF - propose an automation (a task that runs by itself on a schedule, in a chat of its own) when the owner asks for something to be done regularly. ` +
+		`Fields: name; prompt (what to do on each run, written as instructions to an agent that starts with no memory of this chat); repos (full names); either daily_at ("HH:MM", the owner's own time) or every_minutes (5 or more); ` +
+		`optional max_per_day (0: no limit) and max_usage (skip runs while the agent's usage is at this percent; default 80). ` +
+		`Unire checks it and prints any problem; the owner then sees a card with Save and Edit, and nothing runs until they save it. Merging pull requests is always left off for the owner to turn on. Only propose one when asked.`,
 }
 
 // Repo lets the agent bring another of the owner's repos into the session while it

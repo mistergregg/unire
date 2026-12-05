@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -40,6 +41,7 @@ type fakeSandbox struct {
 	fixHook      func(f *fakeSandbox) // runs when the agent is asked to fix something (it may change the fake)
 	rebaseErr    string               // if set, a rebase fails (a conflict)
 	mergeErr     string               // if set, a merge fails (a conflict)
+	emptyRepo    bool                 // the repo has no commits yet: HEAD does not exist
 
 	files     map[string]string // files the workflow wrote
 	outFiles  map[string]string // files the follow-up agent "writes"
@@ -129,6 +131,9 @@ func (f *fakeSandbox) Exec(ctx context.Context, o runner.ExecOpts) error {
 			return errors.New("exit status 2")
 		}
 	case "git":
+		if f.emptyRepo && contains(o.Argv, "rev-parse") && contains(o.Argv, "HEAD") && !contains(o.Argv, "--abbrev-ref") {
+			return errors.New("exit status 128: fatal: ambiguous argument 'HEAD': unknown revision or path not in the working tree.")
+		}
 		switch {
 		case f.noIdentity && len(o.Argv) == 4 && o.Argv[1] == "config" && strings.HasPrefix(o.Argv[3], "user."):
 			return errors.New("exit status 1") // asked for a value that is not set
@@ -167,6 +172,10 @@ func (f *fakeSandbox) Exec(ctx context.Context, o runner.ExecOpts) error {
 			return errors.New(f.mergeErr)
 		case contains(o.Argv, "push") && f.pushErr != "":
 			return errors.New(f.pushErr)
+		}
+		if contains(o.Argv, "rev-parse") && contains(o.Argv, "--git-dir") {
+			io.WriteString(o.Stdout, ".git\n")
+			return nil
 		}
 		if contains(o.Argv, "rev-parse") {
 			f.heads++
@@ -323,6 +332,20 @@ func TestNoPushSkipsPush(t *testing.T) {
 	for _, c := range sb.calls {
 		if contains(c.Argv, "push") {
 			t.Error("--no-push must not push")
+		}
+	}
+}
+
+// A repo that was just created on the git server has no commits. That must not fail
+// the chat: there is simply nothing to push yet.
+func TestEmptyRepoDoesNotFailTheTurn(t *testing.T) {
+	sb := &fakeSandbox{emptyRepo: true}
+	if _, err := run(t, sb, baseSpec(), opts(nil)); err != nil {
+		t.Fatalf("a repo with no commits failed the turn: %v", err)
+	}
+	for _, c := range sb.calls {
+		if contains(c.Argv, "push") {
+			t.Error("nothing was committed, so nothing should be pushed")
 		}
 	}
 }
@@ -612,6 +635,82 @@ func TestAgentCanNameTheConversationOnlyWhenGivenTheTool(t *testing.T) {
 	}
 	if name, _ := withTool(tools.ForNewConversation(), ""); name != "" {
 		t.Errorf("an empty request names nothing: %q", name)
+	}
+}
+
+func TestAddonGuideIsAddedToThePrompt(t *testing.T) {
+	prompt := func(guide string) string {
+		sb := &fakeSandbox{}
+		o := opts(nil)
+		o.Tools = tools.ForNewConversation()
+		o.Guide = guide
+		if _, err := run(t, sb, baseSpec(), o); err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range sb.calls {
+			if len(c.Argv) > 0 && c.Argv[0] == "claude" {
+				return c.Argv[len(c.Argv)-1]
+			}
+		}
+		return ""
+	}
+	if p := prompt("# 3D add-on\n\nuse unire-3d"); !strings.Contains(p, "# 3D add-on") || !strings.Contains(p, "# Unire tools") {
+		t.Errorf("guide missing: %q", p)
+	}
+	if p := prompt(""); strings.Contains(p, "add-on") {
+		t.Errorf("no guide, but the prompt mentions one: %q", p)
+	}
+}
+
+func TestLiveNameToolCall(t *testing.T) {
+	askPath := tools.Dir + "/ask/99"
+	sb := &fakeSandbox{outFiles: map[string]string{askPath + ".q": "@call name\nReal-time Chat Title\n"}}
+	sb.agentHook = func(ctx context.Context) {
+		for i := 0; i < 500; i++ {
+			sb.mu.Lock()
+			ans, done := sb.files[askPath+".a"]
+			sb.mu.Unlock()
+			if done {
+				if !strings.Contains(string(ans), "Real-time Chat Title") {
+					t.Errorf("unexpected answer: %s", string(ans))
+				}
+				return
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		t.Fatal("tool call was not answered in time")
+	}
+	var calledTool, calledArgs string
+	o := opts(nil)
+	o.Tools = tools.ForNewConversation()
+	o.AskPoll = 2 * time.Millisecond
+	o.Call = func(ctx context.Context, tool, args string) string {
+		calledTool, calledArgs = tool, args
+		return "ok: conversation named " + args
+	}
+	res, err := run(t, sb, baseSpec(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calledTool != "name" || calledArgs != "Real-time Chat Title" {
+		t.Errorf("live Call got tool=%q args=%q, want name/Real-time Chat Title", calledTool, calledArgs)
+	}
+	if res.Name != "Real-time Chat Title" {
+		t.Errorf("res.Name = %q, want Real-time Chat Title", res.Name)
+	}
+}
+
+func TestFallbackTitleFromPR(t *testing.T) {
+	prFile := tools.Dir + "/" + tools.PR.Name
+	sb := &fakeSandbox{outFiles: map[string]string{prFile: "Add preview recipes and detection\n"}}
+	o := opts(nil)
+	o.Tools = tools.ForNewConversation()
+	res, err := run(t, sb, baseSpec(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Name != "Add preview recipes and detection" {
+		t.Errorf("res.Name = %q, want fallback from PR title", res.Name)
 	}
 }
 
@@ -1404,5 +1503,80 @@ func TestAgentIsNotAskedAboutTokensOrNetwork(t *testing.T) {
 		if resumeCalls(sb) != 0 {
 			t.Fatalf("the agent cannot fix %q", msg)
 		}
+	}
+}
+
+func TestRefreshBriefsAndLiveFollowUp(t *testing.T) {
+	sb := &fakeSandbox{outFiles: agentWrites("## Asked\nx\n## Done\ny", "## Gotchas\nLatest brief.")}
+	o := memOpts(nil)
+	o.Mem.RefreshBriefs = func() []memory.RepoBrief {
+		return []memory.RepoBrief{{Dir: "api", FullName: "me/api", Brief: "Refreshed brief from concurrent run."}}
+	}
+	if _, err := run(t, sb, baseSpec(), o); err != nil {
+		t.Fatal(err)
+	}
+	var memPrompt string
+	for _, c := range sb.calls {
+		if len(c.Argv) > 0 && c.Argv[0] == "claude" && contains(c.Argv, "--resume") {
+			memPrompt = strings.Join(c.Argv, " ")
+		}
+	}
+	if !strings.Contains(memPrompt, "Refreshed brief from concurrent run.") {
+		t.Errorf("expected memory follow-up prompt to include refreshed brief, got %q", memPrompt)
+	}
+
+	// Verify execFollowUp resumes a live driver conversation for an agent without FollowUp (antigravity).
+	var resumedArgv []string
+	var stdinSeen string
+	sb2 := &fakeSandbox{
+		live: func(_ context.Context, inner []string, o runner.ExecOpts) error {
+			resumedArgv = append([]string(nil), inner...)
+			line, _ := bufio.NewReader(o.Stdin).ReadString('\n')
+			stdinSeen = line
+			io.WriteString(o.Stdout, "{\"event\":\"init\",\"conversation_id\":\"conv-live\"}\n{\"event\":\"result\",\"result\":{\"status\":\"success\",\"conversation_id\":\"conv-live\",\"response\":\"done\"}}\n")
+			_, _ = io.Copy(io.Discard, o.Stdin)
+			return nil
+		},
+	}
+	ad, err := agent.Get("antigravity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := baseSpec()
+	spec.Agent = "antigravity"
+	w := &worker{sb: sb2, spec: spec, conv: "conv-live", opt: opts(nil)}
+	if err := w.execFollowUp(context.Background(), ad, spec, "", "please fix push", "please fix push"); err != nil {
+		t.Fatalf("execFollowUp: %v", err)
+	}
+	if !strings.Contains(strings.Join(resumedArgv, " "), "--conversation conv-live") {
+		t.Errorf("expected --conversation conv-live in live follow-up argv, got %v", resumedArgv)
+	}
+	if !strings.Contains(stdinSeen, "please fix push") {
+		t.Errorf("expected follow-up prompt written to live driver stdin, got %q", stdinSeen)
+	}
+}
+
+func TestTruncateKeepsTextAroundInvalidBytes(t *testing.T) {
+	// git can put raw bytes in its error output; the reason a push failed must
+	// survive truncation either way.
+	raw := "remote: rejected \xff\xfe because the branch moved on; fetch and merge first"
+	got := truncate(raw, 40)
+	if want := raw[:40] + "…"; got != want {
+		t.Errorf("truncate(invalid bytes) = %q; want %q", got, want)
+	}
+	// A cut in the middle of a multi-byte rune steps back to its start.
+	s := strings.Repeat("a", 39) + "é" + "tail"
+	if got := truncate(s, 40); got != strings.Repeat("a", 39)+"…" {
+		t.Errorf("truncate(split rune) = %q; want the split rune dropped", got)
+	}
+	if got := truncate("short", 40); got != "short" {
+		t.Errorf("truncate(short) = %q; want it unchanged", got)
+	}
+}
+
+func TestWorkspaceNoteWithoutRepos(t *testing.T) {
+	got := workspaceNote(session.Spec{ID: "x"})
+	if !strings.Contains(got, "no repo yet") || !strings.Contains(got, "repo tool") {
+		t.Errorf("note = %q", got)
 	}
 }

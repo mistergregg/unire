@@ -5,11 +5,50 @@
 // the branch the one before pushed; the server chains them. Uses helpers from
 // app.js and sessions.js.
 
+// Claude Code reports rate-limit reset times in the sandbox's timezone (UTC),
+// e.g. "resets 3:10am (UTC)" or "resets Nov 21, 6:50am (UTC)". Convert them to
+// the viewer's local timezone using the event's timestamp as the reference date.
+const UTC_RESET_RE = /\bresets\s+(?:([A-Za-z]{3})\s+(\d{1,2}),?\s+)?(\d{1,2})(?::(\d{2}))?(am|pm)\s*\(UTC\)/g;
+const RESET_MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+
+function formatLocalResets(text, eventTs) {
+  if (!text || !text.includes("(UTC)")) return text;
+  const refMs = typeof eventTs === "number" && eventTs > 0 ? eventTs * 1000 : Date.now();
+  const ref = new Date(refMs);
+  return text.replace(UTC_RESET_RE, (match, monStr, dayStr, hStr, mStr, ampm) => {
+    const hour = parseInt(hStr, 10);
+    const minute = mStr ? parseInt(mStr, 10) : 0;
+    if (hour < 1 || hour > 12 || minute > 59) return match;
+    const hour24 = (hour % 12) + (ampm.toLowerCase() === "pm" ? 12 : 0);
+    let d;
+    if (monStr) {
+      const mon = RESET_MONTHS[monStr.toLowerCase()];
+      const day = parseInt(dayStr, 10);
+      if (mon === undefined || day < 1 || day > 31) return match;
+      d = new Date(Date.UTC(ref.getUTCFullYear(), mon, day, hour24, minute, 0, 0));
+      if (d.getUTCMonth() !== mon) return match;
+      if (d.getTime() < refMs - 48 * 3600 * 1000) {
+        d = new Date(Date.UTC(ref.getUTCFullYear() + 1, mon, day, hour24, minute, 0, 0));
+      }
+    } else {
+      d = new Date(Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth(), ref.getUTCDate(), hour24, minute, 0, 0));
+      if (d.getTime() < refMs - 5 * 60 * 1000) {
+        d = new Date(Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth(), ref.getUTCDate() + 1, hour24, minute, 0, 0));
+      }
+    }
+    const sameLocalDay = d.getFullYear() === ref.getFullYear() && d.getMonth() === ref.getMonth() && d.getDate() === ref.getDate();
+    if (!monStr && sameLocalDay) {
+      return "resets " + d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+    }
+    return "resets " + d.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+  });
+}
+
 // ---- the agent's text, shown as formatted text ----
 // Built from DOM nodes and textContent only, so nothing the agent prints is
 // ever parsed as HTML. Links open only when they are http(s); anything else
 // (such as file:// links into the sandbox) is shown as plain code.
-const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\[[^\]\n]+\]\([^)\s]+\))/g;
+const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\s][^*\n]*?\*)|(\[[^\]\n]+\]\([^)\s]+\))|(https?:\/\/[^\s<>()]+)/g;
 
 function inlineNodes(text) {
   const out = [];
@@ -19,7 +58,15 @@ function inlineNodes(text) {
     const t = m[0];
     if (m[1]) out.push(el("code", {}, t.slice(1, -1)));
     else if (m[2]) out.push(el("strong", {}, ...inlineNodes(t.slice(2, -2))));
-    else {
+    else if (m[3]) out.push(el("em", {}, ...inlineNodes(t.slice(1, -1))));
+    else if (m[5]) {
+      let url = t;
+      let trail = "";
+      const punct = /[.,;:!?]+$/.exec(url);
+      if (punct) { url = url.slice(0, -punct[0].length); trail = punct[0]; }
+      out.push(el("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, url));
+      if (trail) out.push(trail);
+    } else {
       const [, label, url] = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(t);
       if (/^https?:\/\//i.test(url)) {
         out.push(el("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, label));
@@ -112,8 +159,21 @@ function renderMarkdown(text) {
       continue;
     }
     list = null;
-    const heading = /^#{1,4}\s+(.*)$/.exec(line);
-    if (heading) { flush(); root.append(el("h4", {}, ...inlineNodes(heading[1]))); continue; }
+    if (/^>\s?/.test(line)) {
+      flush();
+      const quoteLines = [];
+      for (; i < lines.length && /^>\s?/.test(lines[i]); i++) quoteLines.push(lines[i].replace(/^>\s?/, ""));
+      i--;
+      root.append(el("blockquote", {}, renderMarkdown(quoteLines.join("\n"))));
+      continue;
+    }
+    const heading = /^(#{1,4})\s+(.*)$/.exec(line);
+    if (heading) {
+      flush();
+      const tag = heading[1].length === 1 ? "h2" : heading[1].length === 2 ? "h3" : "h4";
+      root.append(el(tag, {}, ...inlineNodes(heading[2])));
+      continue;
+    }
     if (/^-{3,}\s*$/.test(line)) { flush(); root.append(el("hr", {})); continue; }
     if (!line.trim()) { flush(); continue; }
     para.push(line);
@@ -149,7 +209,8 @@ function logLine(e) {
     }
     return line;
   }
-  return el("div", { class: "l-" + e.kind }, e.kind === "log" ? "· " + e.text : e.text);
+  const text = formatLocalResets(e.text, e.ts);
+  return el("div", { class: "l-" + e.kind }, e.kind === "log" ? "· " + text : text);
 }
 
 // ---- the conversation ----
@@ -366,39 +427,56 @@ function renderAnswer(t) {
   t.answer.replaceChildren(el("div", { class: "md" }, renderMarkdown(t.text)));
 }
 
-function addEvents(t, events) {
+function addEvents(t, events, skipRender) {
   let textChanged = false;
+  let stepsFrag = null;
+  const flushSteps = () => {
+    if (stepsFrag) {
+      t.steps.append(stepsFrag);
+      stepsFrag = null;
+    }
+  };
   for (const e of events) {
-    if (e.kind === "out") { t.text += (t.text ? "\n" : "") + e.text; textChanged = true; continue; }
+    if (e.kind === "out") { t.text += (t.text ? "\n" : "") + formatLocalResets(e.text, e.ts); textChanged = true; continue; }
     if (e.kind === "ask") { askCard(t, e); continue; }
     if (e.kind === "answer") { answerCard(t, e); continue; }
     if (e.kind === "share") { shareCard(t, e); continue; }
+    if (e.kind === "automation") { automationProposalCard(t, e); continue; }
     if (e.kind === "attach") { attachedCard(t, e); continue; }
-    if (e.kind === "steer") { steerCard(t, e); continue; }
+    if (e.kind === "steer") {
+      flushSteps();
+      if (textChanged) { renderAnswer(t); textChanged = false; }
+      steerCard(t, e);
+      continue;
+    }
     if (e.kind === "steerstate") { steerState(t, e); continue; }
     if (e.kind === "prtitle" || e.kind === "prbody") continue; // what the agent suggests for a pull request, used when you are asked
-    t.steps.append(logLine(e));
+    if (!stepsFrag) stepsFrag = document.createDocumentFragment();
+    stepsFrag.append(logLine(e));
     t.count++;
-    if (e.kind === "log") t.lastStep = e.text;
+    if (e.kind === "log") t.lastStep = formatLocalResets(e.text, e.ts);
     if (e.kind === "blocked") { t.activity.open = true; t.needsLook = true; } // something needs the owner's attention
   }
+  flushSteps();
   if (events.length) t.steps.scrollTop = t.steps.scrollHeight;
   renderSummary(t);
-  if (textChanged) renderAnswer(t);
+  if (textChanged && !skipRender) renderAnswer(t);
 }
 
 // After a turn ends: what it pushed, why it failed, and what it saved to memory.
-async function finishTurn(t) {
+async function finishTurn(t, fromInitial) {
   if (t.shownDone) return;
   t.shownDone = true;
   closeOpenAsks(t);
   if (!t.needsLook) t.activity.open = false;
-  try { t.s = await api("GET", "/api/sessions/" + encodeURIComponent(t.s.id)); } catch (_) { /* keep what we have */ }
+  if (!fromInitial) {
+    try { t.s = await api("GET", "/api/sessions/" + encodeURIComponent(t.s.id)); } catch (_) { /* keep what we have */ }
+  }
   renderSummary(t);
   renderAnswer(t);
   const bits = [];
   if (t.s.status === "failed" || t.s.status === "interrupted" || t.s.status === "stopped") {
-    bits.push(el("span", { class: t.s.status === "failed" ? "err" : "" }, t.s.status + (t.s.error ? ": " + t.s.error : "")));
+    bits.push(el("span", { class: t.s.status === "failed" ? "err" : "" }, t.s.status + (t.s.error ? ": " + formatLocalResets(t.s.error, t.s.updatedAt || t.s.createdAt) : "")));
   }
   if (t.s.pushed && t.s.pushed.length) {
     bits.push(el("span", {}, "Pushed ", el("code", {}, t.s.branch), " to " + t.s.pushed.join(", ")));
@@ -412,11 +490,14 @@ async function finishTurn(t) {
     bits.push(el("span", { class: "actions" }, copy));
   }
   t.foot.replaceChildren(...bits);
-  t.memoryNote = el("span", {});
+  t.memoryNote = el("span", { class: "memory-note" });
   t.foot.append(t.memoryNote);
-  refreshPulls(); // the turn may have pushed a branch: offer a pull request
-  refreshLinks();
-  if (t === thread[thread.length - 1]) usageChanged(); // the turn may have reported usage
+  if (!fromInitial) {
+    refreshPulls(); // the turn may have pushed a branch: offer a pull request
+    refreshLinks();
+    if (typeof refreshPreviews === "function") refreshPreviews();
+    if (t === thread[thread.length - 1]) usageChanged(); // the turn may have reported usage
+  }
   if (typeof nearBottom === "function" && nearBottom()) scrollToBottom();
 }
 
@@ -426,6 +507,7 @@ async function showMemory(t, saving) {
   if (saving) { t.memoryNote.textContent = "Saving to memory…"; return; }
   t.memoryShown = true;
   t.memoryNote.textContent = "";
+  if (!t.s.memory) return;
   const stick = typeof nearBottom === "function" && nearBottom();
   try {
     const m = await api("GET", "/api/memory/summaries/" + encodeURIComponent(t.s.id));
@@ -470,13 +552,37 @@ function setComposer() {
 }
 
 // The message box grows with what you type, up to a limit.
+const REPLY_MAX = 20000;
+function updateReplyCount() {
+  const c = $("reply-count");
+  if (!c) return;
+  const len = $("reply-text").value.length;
+  c.hidden = len < 15000;
+  if (!c.hidden) {
+    c.textContent = len.toLocaleString() + " / " + REPLY_MAX.toLocaleString() + " characters";
+    c.className = "char-count small " + (len >= REPLY_MAX ? "limit" : "warn");
+  }
+}
+function saveReplyDraft() {
+  if (!selectedRoot) return;
+  try {
+    const v = $("reply-text").value;
+    if (v) localStorage.setItem("unire_draft_reply_" + selectedRoot, v);
+    else localStorage.removeItem("unire_draft_reply_" + selectedRoot);
+  } catch (_) {}
+}
+function clearReplyDraft() {
+  if (!selectedRoot) return;
+  try { localStorage.removeItem("unire_draft_reply_" + selectedRoot); } catch (_) {}
+}
 function autoGrow() {
   const box = $("reply-text");
   box.style.height = "auto";
   box.style.height = Math.min(Math.max(box.scrollHeight, 44), 320) + "px";
+  updateReplyCount();
   if (typeof nearBottom === "function" && nearBottom()) scrollToBottom();
 }
-$("reply-text").addEventListener("input", autoGrow);
+$("reply-text").addEventListener("input", () => { autoGrow(); saveReplyDraft(); });
 
 if ("scrollRestoration" in history) {
   try { history.scrollRestoration = "manual"; } catch (_) { /* not supported */ }
@@ -487,34 +593,110 @@ const getScrollHeight = () => Math.max(
   document.documentElement ? document.documentElement.scrollHeight : 0
 );
 const nearBottom = () => window.innerHeight + window.scrollY >= getScrollHeight() - 150;
+function updateJumpBottom() {
+  const btn = $("jump-bottom");
+  if (!btn) return;
+  btn.hidden = currentView !== "session" || nearBottom() || getScrollHeight() <= window.innerHeight + 200;
+}
 function scrollToBottom() {
   window.scrollTo(0, getScrollHeight());
+  updateJumpBottom();
+}
+window.addEventListener("scroll", updateJumpBottom, { passive: true });
+window.addEventListener("resize", updateJumpBottom, { passive: true });
+if ($("jump-bottom")) {
+  $("jump-bottom").addEventListener("click", () => {
+    window.scrollTo({ top: getScrollHeight(), behavior: "smooth" });
+  });
+}
+
+function fillAgentDropdown(agents, selectedId) {
+  $("reply-agent").replaceChildren(...agents.map((a) => el("option", { value: a.id },
+    a.label + (a.loggedIn === false ? " (not signed in)" : ""))));
+  if (selectedId) $("reply-agent").value = selectedId;
 }
 
 async function openSession(id) {
   stopPolling();
+  const token = (pollToken = {});
+  selectedRoot = id;
+  thread = [];
+  if (typeof renderSidebar === "function" && sideList.length) renderSidebar(sideList);
   show("session");
-  $("chat").replaceChildren();
+  const known = typeof sideList !== "undefined" ? sideList.find((s) => s.id === id) : null;
+  const knownStatus = known ? (known.latestStatus || known.status) : "";
+  $("s-title").textContent = known ? known.task : "";
+  $("s-status").className = "badge" + (knownStatus ? " st-" + knownStatus : "");
+  $("s-status").textContent = knownStatus;
+  $("s-meta").replaceChildren();
+  $("s-error").hidden = true;
+  $("chat").replaceChildren(el("p", { class: "muted" }, "Loading chat…"));
   resetPulls();
   linksData = null;
   $("s-links").replaceChildren();
   resetSidePanel();
   $("reply-text").value = "";
+  $("reply-text").disabled = true;
+  $("reply-attach").disabled = true;
+  $("reply-send").hidden = true;
+  $("steer-now").hidden = true;
+  $("s-stop").hidden = true;
+  $("s-delete").hidden = true;
+  $("s-fork").disabled = true;
   replyAttach.clear();
   autoGrow();
-  const token = (pollToken = {});
-  const [turns, agents] = await Promise.all([api("GET", "/api/sessions/" + encodeURIComponent(id) + "/thread"), api("GET", "/api/agents")]);
+
+  const agentsPromise = api("GET", "/api/agents").then((agents) => {
+    if (pollToken !== token || currentView !== "session") return;
+    agentChoices = agents;
+    const tail = thread[thread.length - 1];
+    if (!tail) return;
+    const prevAgent = $("reply-agent").value;
+    const prevModel = replyModel.value();
+    const chosen = (prevAgent && agents.some((a) => a.id === prevAgent)) ? prevAgent : tail.s.agent;
+    fillAgentDropdown(agents, chosen);
+    replyModel.fill(agents.find((a) => a.id === chosen), prevModel || (tail.s.agent === chosen ? tail.s.model : ""));
+    for (const t of thread) {
+      t.avatar.textContent = initialOf(t.s.agent);
+      const nameEl = t.root.querySelector(".msg.agent .msg-head .name");
+      if (nameEl) nameEl.textContent = agentLabel(t.s.agent);
+    }
+    setComposer();
+  }).catch(() => { /* cached or fallback labels remain usable */ });
+
+  let turns;
+  try {
+    turns = await api("GET", "/api/sessions/" + encodeURIComponent(id) + "/thread");
+  } catch (err) {
+    if (pollToken === token && currentView === "session") $("chat").replaceChildren();
+    throw err;
+  }
   if (pollToken !== token) return;
-  agentChoices = agents;
+  if (!turns || !turns.length) {
+    $("chat").replaceChildren();
+    throw new Error("Chat not found.");
+  }
   thread = turns.map(makeTurn);
-  selectedRoot = thread[0].s.id;
+  const rootId = thread[0].s.id;
+  if (selectedRoot !== rootId) {
+    selectedRoot = rootId;
+    if (typeof renderSidebar === "function" && sideList.length) renderSidebar(sideList);
+  }
   setHash(selectedRoot);
+  try {
+    const draft = localStorage.getItem("unire_draft_reply_" + selectedRoot);
+    if (draft) { $("reply-text").value = draft; autoGrow(); }
+  } catch (_) {}
   refreshSidebar();
-  thread.forEach((t) => $("chat").append(t.root));
+  $("chat").replaceChildren(...thread.map((t) => t.root));
   const tail = thread[thread.length - 1];
-  $("reply-agent").replaceChildren(...agents.map((a) => el("option", { value: a.id },
-    a.label + (a.loggedIn === false ? " (not signed in)" : ""))));
-  $("reply-agent").value = tail.s.agent;
+  $("s-fork").disabled = false;
+  if (agentChoices.length) {
+    fillAgentDropdown(agentChoices, tail.s.agent);
+  } else {
+    $("reply-agent").replaceChildren(el("option", { value: tail.s.agent }, agentLabel(tail.s.agent)));
+    $("reply-agent").value = tail.s.agent;
+  }
   fillReplyModel();
   setComposer();
   scrollToBottom();
@@ -522,11 +704,13 @@ async function openSession(id) {
   // Keep reading the log in the background. Waiting for it here would leave the
   // button that opened this chat disabled until the agent has finished.
   (async () => {
-    for (const t of thread) await watch(t, token);
+    for (const t of thread) await watch(t, token, isFinished(t.s.status));
     if (nearBottom()) scrollToBottom();
   })().catch((e) => banner(e.message, true));
   watchPulls(token);
+  if (typeof watchPreviews === "function") watchPreviews(token);
   syncThread(token);
+  void agentsPromise;
 }
 
 // A turn can be added to the chat you have open from somewhere else: a reply sent from
@@ -552,7 +736,11 @@ async function syncThread(token) {
         watch(t, token);
         changed = true;
       }
-      if (turns[0].task !== thread[0].s.task) { thread[0].s.task = turns[0].task; changed = true; } // the agent named the chat
+      if (turns[0].task !== thread[0].s.task) {
+        thread[0].s.task = turns[0].task;
+        $("s-title").textContent = turns[0].task;
+        changed = true;
+      } // the agent named the chat
       if (changed) {
         setComposer();
         renderPulls();
@@ -564,7 +752,7 @@ async function syncThread(token) {
 
 // Reads a turn's log until it ends. Finished turns are read once; the running
 // one is polled.
-async function watch(t, token) {
+async function watch(t, token, initialFinished) {
   for (;;) {
     if (pollToken !== token || currentView !== "session") return;
     let more = false;
@@ -572,7 +760,8 @@ async function watch(t, token) {
       const r = await api("GET", "/api/sessions/" + encodeURIComponent(t.s.id) + "/logs?after=" + t.after);
       if (pollToken !== token) return;
       const stick = nearBottom();
-      addEvents(t, r.events);
+      more = r.events.length === 500;
+      addEvents(t, r.events, more);
       if (!t.seen) { // the first look at a turn: open a chat at its newest message
         t.seen = true;
         if (stick || t === thread[thread.length - 1]) scrollToBottom();
@@ -580,11 +769,11 @@ async function watch(t, token) {
         scrollToBottom();
       }
       if (r.events.length) t.after = r.events[r.events.length - 1].id;
-      more = r.events.length === 500;
+      const statusChanged = r.status !== t.s.status;
       t.s.status = r.status; t.s.error = r.error;
       if (t === thread[thread.length - 1]) setComposer();
       if (r.finished && !more) {
-        await finishTurn(t);
+        await finishTurn(t, Boolean(initialFinished && !statusChanged));
         if (t === thread[thread.length - 1]) setComposer(); // the owner can reply now
         await showMemory(t, r.saving);
         if (stick) scrollToBottom();
@@ -646,6 +835,7 @@ async function sendReply(text) {
   thread.push(t);
   $("chat").append(t.root);
   $("reply-text").value = "";
+  clearReplyDraft();
   replyAttach.clear();
   autoGrow();
   setComposer();
@@ -686,6 +876,7 @@ function steer(text, now) {
   const images = replyAttach.list();
   steerCard(tail, { text: tempId + "\n" + (now ? "now" : "next") + "\n" + text, images: images.map((a) => ({ name: a.name, src: a.data, image: a.image })) });
   $("reply-text").value = "";
+  clearReplyDraft();
   replyAttach.clear();
   autoGrow();
   scrollToBottom();
@@ -749,6 +940,42 @@ $("s-delete").addEventListener("click", () => {
     await openSessions();
   });
 });
+
+// ---- an automation the agent proposed ----
+// An "automation" event is the proposal as JSON (the fields of POST /api/automations,
+// merging off). Nothing exists until the owner presses Save; Edit opens the
+// Automations page with it filled in.
+function automationProposalCard(t, e) {
+  let p;
+  try { p = JSON.parse(e.text); } catch (_) { return; }
+  const when = p.everyMinutes
+    ? (p.everyMinutes % 60 === 0 ? "every " + (p.everyMinutes === 60 ? "hour" : p.everyMinutes / 60 + " hours") : "every " + p.everyMinutes + " minutes")
+    : "every day at " + p.dailyAt + " (your time)";
+  const limits = [p.maxPerDay ? "at most " + p.maxPerDay + (p.maxPerDay === 1 ? " run" : " runs") + " a day" : "no daily limit",
+    p.maxUsage ? "skips at " + p.maxUsage + "% usage" : "no usage limit", "does not merge pull requests"];
+  const status = el("span", { class: "muted small" });
+  const save = el("button", { type: "button", class: "primary tiny" }, "Save automation");
+  const editBtn = el("button", { type: "button", class: "tiny" }, "Edit first");
+  const saved = () => { save.disabled = true; save.textContent = "Saved"; status.textContent = "It runs on its schedule; see Automations."; };
+  save.addEventListener("click", () => guarded(save, async () => {
+    await api("POST", "/api/automations", { ...p, mayMerge: false, enabled: true, timeZone: typeof BROWSER_TZ === "string" ? BROWSER_TZ : "" });
+    saved();
+    if (typeof refreshSidebar === "function") refreshSidebar();
+  }));
+  editBtn.addEventListener("click", () => guarded(editBtn, () => editProposal(p)));
+  // Already saved (the page was reloaded): the same name and task exist.
+  api("GET", "/api/automations").then((d) => {
+    if ((d.automations || []).some((a) => a.name === p.name && a.prompt === p.prompt)) saved();
+  }).catch(() => {});
+  const card = el("div", { class: "proposal-card" },
+    el("div", { class: "proposal-head" }, iconTile("clock", true),
+      el("div", {}, el("div", { class: "name" }, "Automation proposed: " + p.name),
+        el("div", { class: "muted small" }, when + " · " + (p.repos.length ? p.repos.map((r) => r.fullName).join(", ") : "no repos")))),
+    el("div", { class: "proposal-prompt" }, p.prompt),
+    el("div", { class: "muted small" }, limits.join(" · ")),
+    el("div", { class: "item-actions" }, save, editBtn, status));
+  t.shareBox.append(card);
+}
 
 // ---- files the agent shared with you ----
 // A "share" event is "<name>\n<text|image>\n<content>" (an image is base64). It
@@ -978,7 +1205,6 @@ function initRightResizer() {
 
 function initSidePanel() {
   const toggleBtn = $("s-toggle-side");
-  const minBtn = $("side-panel-minimize");
   const closeBtn = $("side-panel-close");
   const tabFiles = $("side-tab-files");
   const tabPrs = $("side-tab-prs");
@@ -988,11 +1214,6 @@ function initSidePanel() {
   if (toggleBtn) {
     toggleBtn.addEventListener("click", () => {
       setSidePanelOpen(!sidePanelOpen);
-    });
-  }
-  if (minBtn) {
-    minBtn.addEventListener("click", () => {
-      setSidePanelOpen(false);
     });
   }
   if (closeBtn) {
@@ -1022,8 +1243,10 @@ function initSidePanel() {
     if (!sidePanelOpen || window.innerWidth > 1100) return;
     const panel = $("chat-side-panel");
     const toggleBtn = $("s-toggle-side");
+    const previewBtn = $("s-open-preview");
     if (!panel || panel.contains(e.target)) return;
     if (toggleBtn && toggleBtn.contains(e.target)) return;
+    if (previewBtn && previewBtn.contains(e.target)) return;
     if (e.target.closest && e.target.closest(".share-card")) return;
     setSidePanelOpen(false);
   });
@@ -1055,12 +1278,15 @@ function selectSideTab(tab) {
   sideActiveTab = tab;
   const isFiles = tab === "files";
   const isPrs = tab === "prs";
+  const isPreview = tab === "preview";
   const isInfo = tab === "info";
   const tabF = $("side-tab-files");
   const tabP = $("side-tab-prs");
+  const tabPrev = $("side-tab-preview");
   const tabI = $("side-tab-info");
   const paneF = $("side-pane-files");
   const paneP = $("side-pane-prs");
+  const panePrev = $("side-pane-preview");
   const paneI = $("side-pane-info");
   if (tabF) {
     tabF.classList.toggle("active", isFiles);
@@ -1070,13 +1296,19 @@ function selectSideTab(tab) {
     tabP.classList.toggle("active", isPrs);
     tabP.setAttribute("aria-selected", String(isPrs));
   }
+  if (tabPrev) {
+    tabPrev.classList.toggle("active", isPreview);
+    tabPrev.setAttribute("aria-selected", String(isPreview));
+  }
   if (tabI) {
     tabI.classList.toggle("active", isInfo);
     tabI.setAttribute("aria-selected", String(isInfo));
   }
   if (paneF) paneF.hidden = !isFiles;
   if (paneP) paneP.hidden = !isPrs;
+  if (panePrev) panePrev.hidden = !isPreview;
   if (paneI) paneI.hidden = !isInfo;
+  if (isPreview && typeof onPreviewTabOpen === "function") onPreviewTabOpen();
 }
 
 function updateSideBadge() {
@@ -1115,6 +1347,7 @@ function resetSidePanel() {
     prsList.hidden = true;
     prsList.replaceChildren();
   }
+  if (typeof resetPreviews === "function") resetPreviews();
   selectSideTab("files");
   let shouldOpen = window.innerWidth >= 1100;
   try {
@@ -1152,16 +1385,19 @@ function renderSidePRs(data) {
   list.hidden = false;
 
   const items = [];
-  for (const p of prs) {
+  const ordered = [...prs].sort((a, b) => Number((b.state || "open") === "open") - Number((a.state || "open") === "open"));
+  for (const p of ordered) {
     const state = p.state || "open";
     const failedChecks = (p.checks || []).filter((c) => c.state === "failure").length;
     let checksLabel = p.summary === "success" ? "checks passed" :
-                      p.summary === "failure" ? (failedChecks + " checks failing") :
+                      p.summary === "failure" ? (failedChecks + (failedChecks === 1 ? " check failing" : " checks failing")) :
                       p.summary === "pending" ? "checks running" : "no checks";
     const commentsCount = (p.comments || []).length;
     const commentsLabel = commentsCount ? (commentsCount + (commentsCount === 1 ? " comment" : " comments")) : "";
     const metaLine = [p.repo, "#" + p.number, p.branch + (p.base ? " → " + p.base : "")].join(" · ");
 
+    const extIcon = el("span", { class: "btn-icon", "aria-hidden": "true" });
+    extIcon.innerHTML = iconSvg("external");
     const card = el("div", { class: "side-pr-card " + state },
       el("div", { class: "side-pr-head" },
         el("span", { class: "pr-state " + state }, state),
@@ -1174,7 +1410,7 @@ function renderSidePRs(data) {
         commentsLabel ? el("span", { class: "muted" }, " · " + commentsLabel) : ""
       ),
       el("div", { class: "side-pr-actions" },
-        el("a", { class: "button ghost tiny", href: p.url, target: "_blank", rel: "noopener noreferrer" }, "Open on git server ↗")
+        el("a", { class: "button ghost tiny", href: p.url, target: "_blank", rel: "noopener noreferrer" }, "Open on git server", extIcon)
       )
     );
     items.push(card);

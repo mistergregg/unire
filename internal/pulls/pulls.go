@@ -88,7 +88,7 @@ func (s *Service) pushes(thread []store.Session) ([]pushed, map[pushed]store.Ses
 		last[p] = t
 	}
 	for _, t := range thread {
-		events, err := s.Store.Events(t.ID, 0, 5000)
+		events, err := s.Store.PushEvents(t.ID)
 		if err != nil {
 			continue
 		}
@@ -98,9 +98,6 @@ func (s *Service) pushes(thread []store.Session) ([]pushed, map[pushed]store.Ses
 		}
 		dirs := sessions.RepoDirNames(names)
 		for _, e := range events {
-			if e.Kind != "log" {
-				continue
-			}
 			for i, d := range dirs {
 				ref := t.Repos[i]
 				switch {
@@ -150,15 +147,25 @@ func (s *Service) Proposals(thread []store.Session) ([]Proposal, error) {
 	return out, nil
 }
 
+// mergedOrOpened is when a merged pull request stopped taking new pushes: the
+// moment it was seen merged, or (for records from before that was kept) when it
+// was opened. Pushes made while it was open, such as auto-fix commits, are in it.
+func mergedOrOpened(r store.PullRequest) time.Time {
+	if !r.MergedAt.IsZero() {
+		return r.MergedAt
+	}
+	return r.CreatedAt
+}
+
 // covered reports whether a pull request already exists for a pushed branch into
-// base. One that was merged only covers the pushes made before it was opened: a
+// base. One that was merged only covers the pushes made before it merged: a
 // later turn pushes the same branch again, and that new work needs a new pull request.
 func covered(have []store.PullRequest, p pushed, base string, turn store.Session) bool {
 	for _, r := range have {
 		if r.ServerID != p.serverID || r.Repo != p.repo || r.Branch != p.branch || r.Base != base {
 			continue
 		}
-		if r.State == gitprovider.PRMerged && turn.CreatedAt.After(r.CreatedAt) {
+		if r.State == gitprovider.PRMerged && turn.CreatedAt.After(mergedOrOpened(r)) {
 			continue
 		}
 		return true
@@ -219,7 +226,7 @@ func bodyOf(st *store.Store, thread []store.Session, t store.Session, task strin
 	if wrote != "" {
 		return wrote + footer
 	}
-	events, err := st.Events(t.ID, 0, 5000)
+	events, err := st.EventsByKind(t.ID, "out")
 	if err != nil {
 		return strings.TrimSpace(footer[5:])
 	}
@@ -729,7 +736,7 @@ func (s *Service) Updates(thread []store.Session) ([]Update, error) {
 
 // written is the title and description the agent wrote in a turn (pr and pr-body), if any.
 func written(st *store.Store, id string) (title, body string) {
-	events, err := st.Events(id, 0, 5000)
+	events, err := st.EventsByKind(id, "prtitle", "prbody")
 	if err != nil {
 		return "", ""
 	}

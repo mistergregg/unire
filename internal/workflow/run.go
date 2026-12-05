@@ -7,13 +7,17 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
+	"os"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mistergregg/unire/internal/agent"
 	"github.com/mistergregg/unire/internal/memory"
@@ -43,6 +47,9 @@ type Options struct {
 	MemoryTimeout time.Duration
 	// Tools are what the agent may ask Unire to do (see package tools). Empty means none.
 	Tools []tools.Tool
+	// Guide describes extra tools in the sandbox image (add-ons). It is added
+	// after the tool list; empty adds nothing.
+	Guide string
 	// Ask shows the agent's questions to the owner (the ask tool). AskPoll is how
 	// often the sandbox is checked for new ones; zero means two seconds.
 	Ask     AskFunc
@@ -54,11 +61,20 @@ type Options struct {
 	// session may use, asking the owner when that is needed. It returns the repo, or nil
 	// and what to tell the agent.
 	AddRepo func(ctx context.Context, query string) (*AddedRepo, string)
+	// Resume is the agent's own conversation to carry on (a reply by the same agent), so it
+	// remembers everything said and done before; Fallback is the prompt to use instead if
+	// that conversation is gone (it tells a fresh agent what happened in the chat).
+	Resume   string
+	Fallback string
 	// Control carries what the owner says to the agent while it works. nil means
 	// the agent is run once and cannot be steered. OnMessage reports what became of
 	// each message (delivered, failed).
 	Control   <-chan agent.Steer
 	OnMessage func(id, state string)
+	OnUsage   func(agent.AgentUsage)
+	// Files are copied into the sandbox before the agent starts: images the owner
+	// attached to the prompt, which names where they are.
+	Files []agent.File
 	// OnWorkDone is called once the agent has finished and its work is pushed,
 	// before the memory step. It is not called when the session fails earlier.
 	OnWorkDone func(res Result, err error)
@@ -66,8 +82,9 @@ type Options struct {
 
 // MemoryPlan is the project memory for this session.
 type MemoryPlan struct {
-	Context string             // markdown the agent starts with; empty if there is none yet
-	Repos   []memory.RepoBrief // previous briefs, Dir matching the repo directory names
+	Context       string                    // markdown the agent starts with; empty if there is none yet
+	Repos         []memory.RepoBrief        // previous briefs, Dir matching the repo directory names
+	RefreshBriefs func() []memory.RepoBrief // optional: reloads the latest briefs right before updating memory
 }
 
 // Result is what a session produced besides its git branches.
@@ -78,9 +95,17 @@ type Result struct {
 	Name          string            // a title the agent asked for with the name tool; empty if none
 	PRTitle       string            // a pull request title the agent suggested with the pr tool; empty if none
 	PRBody        string            // a pull request description the agent wrote with the pr-body tool; empty if none
+	Shared        []Shared          // files the agent put in the chat with the share tool
+	Conversation  string            // the agent's own conversation id, so the next reply can carry it on
 }
 
 const workspace = "/workspace"
+
+// The identity commits in the sandbox are made with, when the owner set none.
+const (
+	commitName  = "unire-agent"
+	commitEmail = "agent@unire.local"
+)
 
 // credentialHelper returns git config that feeds the token from the
 // environment to git, for one host only. The token is never written into the
@@ -118,6 +143,32 @@ func (t *tail) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// textCapture collects up to max bytes written to it.
+type textCapture struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+	max int
+}
+
+func (c *textCapture) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.max <= 0 || c.buf.Len() < c.max {
+		toWrite := p
+		if c.max > 0 && c.buf.Len()+len(p) > c.max {
+			toWrite = p[:c.max-c.buf.Len()]
+		}
+		c.buf.Write(toWrite)
+	}
+	return len(p), nil
+}
+
+func (c *textCapture) String() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.buf.String()
+}
+
 // Run executes the session. Work the agent produced is pushed even when the
 // agent exits with an error, and the error is returned afterwards.
 func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (Result, error) {
@@ -125,6 +176,9 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 	adapter, err := agent.Get(spec.Agent)
 	if err != nil {
 		return res, err
+	}
+	if spec.Model != "" {
+		adapter = adapter.WithModel(spec.Model) // used by the one-shot commands and the live start
 	}
 	ref := newRef()
 	if _, err := adapter.Command(spec.Prompt, spec.Mode, ref); err != nil {
@@ -155,15 +209,30 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 
 	// Mounted local repos are owned by a different user than the sandbox
 	// user. A global setting is needed because git ignores per-command
-	// settings for the process that reads the source repo.
-	if _, err := w.git(ctx, "", nil, "config", "--global", "--add", "safe.directory", "*"); err != nil {
+	// settings for the process that reads the source repo. The home folder is
+	// kept between sessions, so the setting replaces itself rather than being
+	// added again each time.
+	if _, err := w.git(ctx, "", nil, "config", "--global", "--replace-all", "safe.directory", "*"); err != nil {
 		return res, fmt.Errorf("git setup: %w", err)
+	}
+	// Agents commit their own work, and git refuses to commit without a name and
+	// an address (an agent was seen failing its first commit, then inventing one).
+	// They get the identity Unire commits leftovers with, unless the owner set one.
+	for _, kv := range [][2]string{{"user.name", commitName}, {"user.email", commitEmail}} {
+		if _, err := w.git(ctx, "", nil, "config", "--global", kv[0]); err != nil {
+			if _, err := w.git(ctx, "", nil, "config", "--global", kv[0], kv[1]); err != nil {
+				return res, fmt.Errorf("git setup: %w", err)
+			}
+		}
 	}
 
 	// A conversation keeps its workspace between turns, so a reply finds the
 	// repos where the last turn left them. Requests the agent left in files
 	// last time must not be read again.
 	_ = w.sb.Exec(ctx, runner.ExecOpts{Argv: []string{"rm", "-rf", tools.Dir, memory.OutDir}})
+	if err := w.copyFiles(ctx, opt.Files); err != nil {
+		return res, err
+	}
 
 	startHeads := map[string]string{}
 	for _, repo := range spec.Repos {
@@ -194,11 +263,11 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 				}
 			}
 		}
-		head, err := w.git(ctx, dir, &repo, "rev-parse", "HEAD")
+		head, err := w.headOf(ctx, dir, &repo)
 		if err != nil {
 			return res, err
 		}
-		startHeads[repo.Name] = strings.TrimSpace(head)
+		startHeads[repo.Name] = head
 	}
 
 	// Give the agent its memory. Either as a file in /workspace, above every
@@ -216,8 +285,26 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 			fmt.Fprintf(opt.Err, "memory: gave the agent project memory (%d characters in %s)\n", len(opt.Mem.Context), adapter.MemoryFile())
 		}
 	}
+	// What Unire adds for a session: its tools, and where the code is.
 	if tp := tools.Prompt(opt.Tools); tp != "" && prompt != "" {
-		prompt += "\n\n---\n\n" + tp
+		prompt += "\n\n---\n\n" + tp + "\n" + workspaceNote(spec)
+	}
+	if opt.Guide != "" && prompt != "" {
+		prompt += "\n\n---\n\n" + opt.Guide
+	}
+	// The prompt for a fresh conversation, if the saved one cannot be carried on, gets the
+	// same memory, tools and note on where the code is.
+	if fb := opt.Fallback; fb != "" {
+		if opt.Mem != nil && opt.Mem.Context != "" && adapter.MemoryMode() == agent.MemoryPrompt {
+			fb = opt.Mem.Context + "\n\n---\n\n# Your task\n\n" + fb
+		}
+		if tp := tools.Prompt(opt.Tools); tp != "" {
+			fb += "\n\n---\n\n" + tp + "\n" + workspaceNote(spec)
+		}
+		if opt.Guide != "" {
+			fb += "\n\n---\n\n" + opt.Guide
+		}
+		w.opt.Fallback = fb
 	}
 	argv, err := adapter.Command(prompt, spec.Mode, ref)
 	if err != nil {
@@ -226,9 +313,10 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 
 	fmt.Fprintf(opt.Err, "running %s\n", adapter.Name())
 	out := &tail{}
+	capture := &textCapture{max: 1024 * 1024}
 	agentOpts := runner.ExecOpts{
 		Argv: argv, Dir: workspace, TTY: opt.Interactive,
-		Stdout: io.MultiWriter(opt.Out, out), Stderr: opt.Err,
+		Stdout: io.MultiWriter(opt.Out, out, capture), Stderr: opt.Err,
 	}
 	// An agent that can be steered runs as a process that stays open, so the owner
 	// can talk to it while it works (see runLive). The others run once.
@@ -240,7 +328,21 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 	if s, ok := adapter.(agent.Streamer); ok && !useLive && !opt.Interactive && spec.Mode == agent.HandsOff && prompt != "" {
 		if sargv, err := s.StreamCommand(prompt, spec.Mode, ref); err == nil {
 			agentOpts.Argv = sargv
-			stream = &streamWriter{s: s, out: io.MultiWriter(opt.Out, out), log: opt.Err}
+			stream = &streamWriter{
+				s: s, out: io.MultiWriter(opt.Out, out, capture), log: opt.Err,
+				onUsage: func(u *agent.AgentUsage) {
+					if opt.OnUsage != nil && u != nil {
+						opt.OnUsage(*u)
+					}
+				},
+				onConv: func(id string) {
+					w.mu.Lock()
+					if w.conv == "" {
+						w.conv = id
+					}
+					w.mu.Unlock()
+				},
+			}
 			agentOpts.Stdout = stream
 		}
 	}
@@ -259,18 +361,35 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 	}()
 	var agentErr error
 	if useLive {
-		agentErr = w.runLive(ctx, live, spec, prompt, ref, out)
+		agentErr = w.runLive(ctx, live, spec, prompt, ref, io.MultiWriter(out, capture))
+		res.Conversation = w.conv
+		if w.conv != "" {
+			ref = w.conv // the memory step carries on the conversation the agent actually worked in
+		}
 	} else {
 		agentErr = sb.Exec(ctx, agentOpts)
 		if stream != nil {
 			stream.Close()
 		}
+		w.mu.Lock()
+		conv := w.conv
+		w.mu.Unlock()
+		if conv != "" {
+			res.Conversation = conv
+			ref = conv
+		}
 	}
 	stopAsks()
 	<-asksDone
 	requestedName := tools.CleanName(w.requestedTool(ctx, tools.Name.Name))
+	if requestedName == "" {
+		w.mu.Lock()
+		requestedName = w.liveName
+		w.mu.Unlock()
+	}
 	prTitle := tools.CleanName(w.requestedTool(ctx, tools.PR.Name))
 	prBody := w.requestedBody(ctx)
+	shared := w.requestedShares(ctx, capture.String())
 
 	w.mu.Lock()
 	spec.Repos = append(spec.Repos, w.added...)
@@ -278,6 +397,7 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 		startHeads[dir] = head
 	}
 	w.mu.Unlock()
+	w.ad, w.ref = adapter, ref
 	outcomes, err := w.finish(ctx, spec, startHeads)
 	if err != nil {
 		return res, err
@@ -290,6 +410,16 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 		fmt.Fprintln(opt.Err, "no changes to push")
 	}
 
+	if requestedName == "" && w.hasTool(tools.Name.Name) {
+		if prTitle != "" {
+			requestedName = prTitle
+		} else if ct := w.lastCommitTitle(ctx, spec, startHeads); ct != "" {
+			requestedName = ct
+		} else if fb := tools.CleanFallbackTitle(spec.Prompt); fb != "" && fb != spec.Task {
+			requestedName = fb
+		}
+	}
+
 	if agentErr != nil && ctx.Err() == nil {
 		fmt.Fprintf(opt.Err, "hint: if this looks like a sign-in problem, open the Agents page and sign %s in again\n", adapter.Info().Label)
 	}
@@ -300,23 +430,32 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 	// The work is done and pushed. Tell the caller now, so the owner can carry on
 	// while the memory step below (which can take a while) finishes in the background.
 	if opt.OnWorkDone != nil {
-		opt.OnWorkDone(Result{Name: requestedName, PRTitle: prTitle, PRBody: prBody}, workErr)
+		opt.OnWorkDone(Result{Name: requestedName, PRTitle: prTitle, PRBody: prBody, Shared: shared, Conversation: w.conv}, workErr)
 	}
 	if opt.Mem != nil && ctx.Err() == nil {
 		res = w.rememberSession(ctx, adapter, spec, ref, startHeads, outcomes, agentErr, out.buf)
 	}
+	if requestedName == "" && res.Name != "" {
+		requestedName = res.Name
+	}
 	res.Name = requestedName
 	res.PRTitle = prTitle
 	res.PRBody = prBody
+	res.Shared = shared
+	res.Conversation = w.conv
 	return res, workErr
 }
 
 type worker struct {
 	spec        session.Spec
+	conv        string            // the agent's conversation this run worked in (to carry it on next time)
 	mu          sync.Mutex        // guards what the repo tool adds while the agent runs
+	liveName    string            // title requested live via unire name
 	added       []session.Repo    // repos brought in while the agent ran
 	addedTokens map[string]string // their tokens, by directory
 	addedHeads  map[string]string // where each started
+	ad          agent.Adapter     // the agent that worked this turn, asked to fix a push that fails
+	ref         string            // its conversation
 	sb          runner.Sandbox
 	opt         Options
 }
@@ -343,6 +482,27 @@ func (w *worker) git(ctx context.Context, dir string, repo *session.Repo, args .
 	return out.String(), nil
 }
 
+// workspaceNote tells the agent where its repos are. It starts in /workspace, which
+// is not a repo itself; without this, agents were seen running git there, or
+// reading files at the wrong path, before they found the code.
+func workspaceNote(spec session.Spec) string {
+	if len(spec.Repos) == 0 {
+		return "# Where the code is\n\nThis chat has no repo yet. You start in " + workspace + "; work there. If the work needs one of the owner's repos (for example they ask for a pull request), bring it in with the repo tool if you have it, then commit inside its folder.\n"
+	}
+	var b strings.Builder
+	b.WriteString("# Where the code is\n\n")
+	b.WriteString("You start in " + workspace + ", which is not a git repo. The repos for this chat are cloned inside it, each on the branch " + spec.Branch() + ":\n\n")
+	for _, r := range spec.Repos {
+		b.WriteString("- " + workspace + "/" + r.Name)
+		if r.Base != "" && r.Base != spec.Branch() {
+			b.WriteString(" (started from " + r.Base + ")")
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("\nRun git, build and test commands inside a repo's folder, and commit your work there: Unire pushes it when you finish.\n")
+	return b.String()
+}
+
 // writeFile writes content to a path in the sandbox. The path is passed as an
 // argument and the content on stdin, so neither is ever parsed by a shell.
 func (w *worker) writeFile(ctx context.Context, path, content string) error {
@@ -350,6 +510,35 @@ func (w *worker) writeFile(ctx context.Context, path, content string) error {
 	err := w.sb.Exec(ctx, runner.ExecOpts{
 		Argv:  []string{"sh", "-c", `cat > "$1"`, "sh", path},
 		Stdin: strings.NewReader(content), Stderr: &errb,
+	})
+	if err != nil {
+		return fmt.Errorf("%v: %s", err, strings.TrimSpace(errb.String()))
+	}
+	return nil
+}
+
+// copyFiles copies files from the host into the sandbox (attachments: see
+// sessions/attach.go). Each is fed on stdin and its path passed as an argument, so
+// nothing is parsed by a shell.
+func (w *worker) copyFiles(ctx context.Context, files []agent.File) error {
+	for _, f := range files {
+		if err := w.copyFile(ctx, f); err != nil {
+			return fmt.Errorf("could not give the agent %s: %w", path.Base(f.To), err)
+		}
+	}
+	return nil
+}
+
+func (w *worker) copyFile(ctx context.Context, f agent.File) error {
+	in, err := os.Open(f.From)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	var errb bytes.Buffer
+	err = w.sb.Exec(ctx, runner.ExecOpts{
+		Argv:  []string{"sh", "-c", `mkdir -p "$(dirname "$1")" && cat > "$1"`, "sh", f.To},
+		Stdin: in, Stderr: &errb,
 	})
 	if err != nil {
 		return fmt.Errorf("%v: %s", err, strings.TrimSpace(errb.String()))
@@ -388,7 +577,7 @@ func (w *worker) finish(ctx context.Context, spec session.Spec, startHeads map[s
 				return outcomes, err
 			}
 			msg := "unire: " + spec.Task
-			if _, err := w.git(ctx, dir, &repo, "-c", "user.name=unire-agent", "-c", "user.email=agent@unire.local", "commit", "-m", msg); err != nil {
+			if _, err := w.git(ctx, dir, &repo, "-c", "user.name="+commitName, "-c", "user.email="+commitEmail, "commit", "-m", msg); err != nil {
 				return outcomes, err
 			}
 		}
@@ -396,13 +585,13 @@ func (w *worker) finish(ctx context.Context, spec session.Spec, startHeads map[s
 		// for each release branch). They are named after the session branch with a
 		// suffix, and each started from the branch it is meant for.
 		extras := w.pushExtraBranches(ctx, dir, &repo, spec)
-		head, err := w.git(ctx, dir, &repo, "rev-parse", "HEAD")
+		head, err := w.headOf(ctx, dir, &repo)
 		if err != nil {
 			return outcomes, err
 		}
 		// Nothing new this turn. But an earlier push may have failed (a token that cannot
 		// write, a network error) and left commits that were never pushed: push those.
-		if strings.TrimSpace(head) == startHeads[repo.Name] && !w.hasUnpushedWork(ctx, dir, &repo, spec) {
+		if head == startHeads[repo.Name] && !w.hasUnpushedWork(ctx, dir, &repo, spec) {
 			if extras > 0 {
 				outcomes[repo.Name] = outcome{changed: true, pushed: true}
 			}
@@ -414,11 +603,17 @@ func (w *worker) finish(ctx context.Context, spec session.Spec, startHeads map[s
 			outcomes[repo.Name] = o
 			continue
 		}
-		if _, err := w.git(ctx, dir, &repo, "push", "-u", "origin", spec.Branch()); err != nil {
+		if err := w.pushBranch(ctx, dir, &repo, spec.Branch()); err != nil {
 			return outcomes, fmt.Errorf("push %s: %w%s", repo.Name, err, pushHint(err))
 		}
 		o.pushed = true
 		outcomes[repo.Name] = o
+		if !w.differsFromBase(ctx, dir, &repo) {
+			// The branch holds nothing the base lacks (its work was merged already), so
+			// there is nothing to open a pull request for: do not offer one.
+			fmt.Fprintf(w.opt.Err, "%s: branch %s has no changes beyond its base\n", repo.Name, spec.Branch())
+			continue
+		}
 		fmt.Fprintf(w.opt.Err, "%s: pushed %s\n", repo.Name, spec.Branch())
 	}
 	return outcomes, nil
@@ -463,6 +658,11 @@ func (w *worker) rememberSession(ctx context.Context, ad agent.Adapter, spec ses
 			if hid {
 				fmt.Fprintln(w.opt.Err, "memory: removed something that looked like a secret from the summary")
 			}
+			if w.hasTool(tools.Name.Name) {
+				if asked := askedFromSummary(res.Summary); asked != "" {
+					res.Name = asked
+				}
+			}
 		}
 		for dir, b := range briefs {
 			b = memory.Clean(b)
@@ -499,24 +699,53 @@ func (w *worker) rememberSession(ctx context.Context, ad agent.Adapter, spec ses
 	return res
 }
 
+func (w *worker) execFollowUp(ctx context.Context, ad agent.Adapter, spec session.Spec, ref, prompt, fresh string) error {
+	if argv, resumed := ad.FollowUp(prompt, spec.Mode, ref); resumed {
+		var errb bytes.Buffer
+		return w.sb.Exec(ctx, runner.ExecOpts{Argv: argv, Dir: workspace, Stdout: io.Discard, Stderr: &errb})
+	}
+	w.mu.Lock()
+	conv := w.conv
+	w.mu.Unlock()
+	if conv != "" {
+		if live, ok := ad.(agent.Live); ok {
+			argv, drv, err := live.StartLive(agent.LiveOptions{Prompt: prompt, Mode: spec.Mode, Resume: conv, Fallback: fresh, Dir: workspace})
+			if err == nil {
+				_, lost, rerr := w.runLiveProcess(ctx, argv, drv, prompt, io.Discard, nil, true, nil)
+				if c := drv.Resume(); c != "" {
+					w.mu.Lock()
+					w.conv = c
+					w.mu.Unlock()
+				}
+				if !lost {
+					return rerr
+				}
+			}
+		}
+	}
+	argv, err := ad.Command(fresh, spec.Mode, "")
+	if err != nil {
+		return err
+	}
+	var errb bytes.Buffer
+	return w.sb.Exec(ctx, runner.ExecOpts{Argv: argv, Dir: workspace, Stdout: io.Discard, Stderr: &errb})
+}
+
 func (w *worker) askAgentToRemember(ctx context.Context, ad agent.Adapter, spec session.Spec, ref string) (string, map[string]string, error) {
 	if err := w.sb.Exec(ctx, runner.ExecOpts{Argv: []string{"mkdir", "-p", memory.OutDir}}); err != nil {
 		return "", nil, fmt.Errorf("cannot create %s: %v", memory.OutDir, err)
 	}
-	prompt := memory.UpdatePrompt(w.withDocs(ctx, w.opt.Mem.Repos), spec.Branch())
-	argv, resumed := ad.FollowUp(prompt, spec.Mode, ref)
-	if !resumed {
-		// This agent cannot resume its conversation, so a fresh one is told what happened.
-		fresh := prompt + "\n\nThe task you were given was:\n<task>\n" + spec.Prompt + "\n</task>\n" +
-			"You are in a new conversation: use git log and git diff in each repo (branch " + spec.Branch() + ") to see what was done."
-		var err error
-		if argv, err = ad.Command(fresh, spec.Mode, ""); err != nil {
-			return "", nil, err
+	repos := w.opt.Mem.Repos
+	if w.opt.Mem.RefreshBriefs != nil {
+		if latest := w.opt.Mem.RefreshBriefs(); len(latest) > 0 {
+			repos = latest
 		}
 	}
+	prompt := memory.UpdatePrompt(w.withDocs(ctx, repos), spec.Branch())
+	fresh := prompt + "\n\nThe task you were given was:\n<task>\n" + spec.Prompt + "\n</task>\n" +
+		"You are in a new conversation: use git log and git diff in each repo (branch " + spec.Branch() + ") to see what was done."
 	fmt.Fprintln(w.opt.Err, "memory: asking the agent to update project memory")
-	var errb bytes.Buffer
-	if err := w.sb.Exec(ctx, runner.ExecOpts{Argv: argv, Dir: workspace, Stdout: io.Discard, Stderr: &errb}); err != nil {
+	if err := w.execFollowUp(ctx, ad, spec, ref, prompt, fresh); err != nil {
 		return "", nil, fmt.Errorf("%v", err)
 	}
 	summary, err := w.readFile(ctx, memory.OutDir+"/"+memory.SummaryFile, 4*memory.SummaryCap)
@@ -577,6 +806,54 @@ func (w *worker) requestedBody(ctx context.Context) string {
 	return strings.TrimSpace(content)
 }
 
+// lastCommitTitle finds the newest commit message subject written by the agent
+// during this turn, if any.
+func (w *worker) lastCommitTitle(ctx context.Context, spec session.Spec, startHeads map[string]string) string {
+	for _, repo := range spec.Repos {
+		dir := workspace + "/" + repo.Name
+		startHead := startHeads[repo.Name]
+		if startHead == "" {
+			continue
+		}
+		repo := repo
+		subj, err := w.git(ctx, dir, &repo, "log", "-1", "--format=%s", startHead+"..HEAD")
+		if err == nil {
+			subj = strings.TrimSpace(subj)
+			if subj != "" && !strings.HasPrefix(subj, "unire: ") {
+				if clean := tools.CleanName(subj); clean != "" {
+					return clean
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// askedFromSummary extracts the task description under ## Asked in summary.md.
+func askedFromSummary(summary string) string {
+	lines := strings.Split(summary, "\n")
+	inAsked := false
+	for _, l := range lines {
+		trimmed := strings.TrimSpace(l)
+		if strings.HasPrefix(trimmed, "## ") {
+			if strings.EqualFold(trimmed, "## Asked") {
+				inAsked = true
+				continue
+			} else if inAsked {
+				break
+			}
+		}
+		if inAsked && trimmed != "" && !strings.EqualFold(trimmed, "none") {
+			trimmed = strings.TrimPrefix(trimmed, "- ")
+			trimmed = strings.TrimPrefix(trimmed, "* ")
+			if clean := tools.CleanFallbackTitle(trimmed); clean != "" {
+				return clean
+			}
+		}
+	}
+	return ""
+}
+
 // withDocs says, for each repo, which of its own documentation files exist, so the
 // agent leaves out of memory what they already say.
 func (w *worker) withDocs(ctx context.Context, repos []memory.RepoBrief) []memory.RepoBrief {
@@ -620,7 +897,7 @@ func (w *worker) pushExtraBranches(ctx context.Context, dir string, repo *sessio
 		} else if b, err := w.git(ctx, dir, repo, "config", "--get", "branch."+name+".unire-base"); err == nil {
 			base = strings.TrimSpace(b)
 		}
-		if _, err := w.git(ctx, dir, repo, "push", "-u", "origin", name); err != nil {
+		if err := w.pushBranch(ctx, dir, repo, name); err != nil {
 			fmt.Fprintf(w.opt.Err, "%s: could not push %s: %v\n", repo.Name, name, err)
 			continue
 		}
@@ -690,15 +967,30 @@ func (w *worker) addRepo(ctx context.Context, query string) string {
 			}
 		}
 	}
-	head, err := w.git(ctx, dir, &repo, "rev-parse", "HEAD")
+	head, err := w.headOf(ctx, dir, &repo)
 	if err != nil {
 		return "Could not read " + r.Dir + ": " + err.Error()
 	}
 	w.mu.Lock()
 	w.added = append(w.added, repo)
-	w.addedHeads[r.Dir] = strings.TrimSpace(head)
+	w.addedHeads[r.Dir] = head
 	w.mu.Unlock()
 	return fmt.Sprintf("Cloned into %s on branch %s. It is pushed with your other changes when you finish.", dir, spec.Branch())
+}
+
+// headOf returns the commit a repo is on, or "" when it has no commits yet (a freshly
+// created, empty repo). That is not an error: the agent may make the first commit.
+func (w *worker) headOf(ctx context.Context, dir string, repo *session.Repo) (string, error) {
+	out, err := w.git(ctx, dir, repo, "rev-parse", "HEAD")
+	if err == nil {
+		return strings.TrimSpace(out), nil
+	}
+	if _, verr := w.git(ctx, dir, repo, "rev-parse", "-q", "--verify", "HEAD"); verr != nil {
+		if _, berr := w.git(ctx, dir, repo, "rev-parse", "--git-dir"); berr == nil {
+			return "", nil
+		}
+	}
+	return "", err
 }
 
 // hasUnpushedWork reports whether the session branch holds commits that are not on the
@@ -730,6 +1022,262 @@ func (w *worker) hasUnpushedWork(ctx context.Context, dir string, repo *session.
 	}
 	ahead, err := strconv.Atoi(strings.TrimSpace(n))
 	return err == nil && ahead > 0
+}
+
+// differsFromBase reports whether HEAD changes any file compared with the branch it
+// is meant for. When that cannot be told, it says yes (the old behaviour).
+func (w *worker) differsFromBase(ctx context.Context, dir string, repo *session.Repo) bool {
+	base := "origin/HEAD"
+	if repo.Base != "" {
+		base = "origin/" + repo.Base
+	}
+	_, err := w.git(ctx, dir, repo, "diff", "--quiet", base+"...HEAD")
+	return err != nil // exit 1 means differences; any other failure means unknown
+}
+
+// maxPushFixes is how many times the agent is asked to repair a branch that cannot
+// be pushed before Unire gives up and reports the problem.
+const maxPushFixes = 2
+
+// pushBranch pushes a branch, keeping it up to date first so the push is not
+// refused and the pull request is not left behind (see syncAndPush). When that
+// still fails in a way the agent can repair (a conflict with newer commits, or the
+// server refusing what was pushed), the agent is asked to fix it, in the same
+// conversation, and the push is tried again, up to maxPushFixes times. Problems
+// the agent cannot fix (a token that cannot write, no network) are reported at once.
+func (w *worker) pushBranch(ctx context.Context, dir string, repo *session.Repo, name string) error {
+	var err error
+	for fixes := 0; ; fixes++ {
+		if err = w.syncAndPush(ctx, dir, repo, name); err == nil {
+			return nil
+		}
+		if fixes >= maxPushFixes || w.ad == nil || ctx.Err() != nil || !agentCanFix(err) {
+			w.abortMerge(ctx, dir, repo)
+			return err
+		}
+		if !w.askAgentToFixPush(ctx, dir, repo, name, err) {
+			w.abortMerge(ctx, dir, repo)
+			return err
+		}
+	}
+}
+
+// syncAndPush is one try at pushing:
+//  1. Commits that appeared on the server's copy of the branch (the owner pressed
+//     "Update branch", or something pushed from elsewhere) are brought in.
+//  2. When the branch has fallen behind the branch it is meant for (usually main),
+//     that is merged in, as "Update branch" would, if it merges cleanly.
+//  3. A push that is refused anyway (something moved in between) brings the newer
+//     commits in again and retries.
+//
+// A conflict that automatic merging cannot resolve is returned as a *conflictError
+// with the merge left open in the working tree, for the agent to finish.
+func (w *worker) syncAndPush(ctx context.Context, dir string, repo *session.Repo, name string) error {
+	_, _ = w.git(ctx, dir, repo, "fetch", "origin") // best effort: the branch may not exist on the server yet
+	if err := w.integrate(ctx, dir, repo, "origin/"+name, false); err != nil {
+		return err
+	}
+	if err := w.updateFromBase(ctx, dir, repo, name); err != nil {
+		// A conflict with the base: the agent gets a go at it, but if it cannot
+		// resolve it the branch is still pushed as it is.
+		var c *conflictError
+		if !errors.As(err, &c) || w.ad == nil || !w.askAgentToFixPush(ctx, dir, repo, name, err) {
+			w.abortMerge(ctx, dir, repo)
+			fmt.Fprintf(w.opt.Err, "%s: %v; the branch is left as it is\n", repo.Name, err)
+		}
+	}
+	_, err := w.git(ctx, dir, repo, "push", "-u", "origin", name)
+	for try := 0; err != nil && rejectedPush(err) && try < 3; try++ {
+		fmt.Fprintf(w.opt.Err, "%s: the server has newer commits on %s; bringing them in and pushing again\n", repo.Name, name)
+		if _, ferr := w.git(ctx, dir, repo, "fetch", "origin", name); ferr != nil {
+			return fmt.Errorf("%w (and fetching the newer commits failed: %v)", err, ferr)
+		}
+		if ierr := w.integrate(ctx, dir, repo, "origin/"+name, true); ierr != nil {
+			return ierr
+		}
+		_, err = w.git(ctx, dir, repo, "push", "-u", "origin", name)
+	}
+	return err
+}
+
+// conflictError is a merge that stopped on conflicts. The merge is still open in
+// the working tree.
+type conflictError struct {
+	ref   string
+	files []string
+	err   error
+}
+
+func (c *conflictError) Error() string {
+	return fmt.Sprintf("the newer commits on %s conflict with this branch (in %s), so they could not be brought in automatically: %v", c.ref, strings.Join(c.files, ", "), c.err)
+}
+func (c *conflictError) Unwrap() error { return c.err }
+
+// integrate brings the commits of ref that the current branch lacks into it: a
+// rebase (keeps the history straight), or a merge when the rebase conflicts. With
+// force false it does nothing when there is nothing to bring in. A conflict that
+// neither can resolve is returned as a *conflictError, the merge left open.
+func (w *worker) integrate(ctx context.Context, dir string, repo *session.Repo, ref string, force bool) error {
+	if !force && w.behindBy(ctx, dir, repo, ref) == 0 {
+		return nil
+	}
+	if _, err := w.git(ctx, dir, repo, append(gitIdentity(), "rebase", ref)...); err == nil {
+		return nil
+	}
+	_, _ = w.git(ctx, dir, repo, "rebase", "--abort")
+	return w.mergeIn(ctx, dir, repo, ref, "the rebase conflicted, so %s was merged in instead")
+}
+
+// mergeIn merges ref into the current branch. When it stops on conflicts they are
+// left in the working tree and returned as a *conflictError; any other failure
+// aborts the merge.
+func (w *worker) mergeIn(ctx context.Context, dir string, repo *session.Repo, ref, note string) error {
+	_, err := w.git(ctx, dir, repo, append(gitIdentity(), "merge", "--no-edit", ref)...)
+	if err == nil {
+		fmt.Fprintf(w.opt.Err, "%s: "+note+"\n", repo.Name, ref)
+		return nil
+	}
+	if files := w.unmerged(ctx, dir, repo); len(files) > 0 {
+		return &conflictError{ref: ref, files: files, err: err}
+	}
+	w.abortMerge(ctx, dir, repo)
+	return fmt.Errorf("could not bring in %s: %w", ref, err)
+}
+
+func gitIdentity() []string {
+	return []string{"-c", "user.name=" + commitName, "-c", "user.email=" + commitEmail}
+}
+
+// unmerged lists the files with unresolved conflicts.
+func (w *worker) unmerged(ctx context.Context, dir string, repo *session.Repo) []string {
+	out, err := w.git(ctx, dir, repo, "diff", "--name-only", "--diff-filter=U")
+	if err != nil {
+		return nil
+	}
+	return strings.Fields(out)
+}
+
+// abortMerge puts the working tree back as it was before a merge that is still
+// open (a no-op when none is).
+func (w *worker) abortMerge(ctx context.Context, dir string, repo *session.Repo) {
+	_, _ = w.git(ctx, dir, repo, "merge", "--abort")
+}
+
+// behindBy is how many commits ref has that the current branch lacks (0 when ref
+// does not exist or cannot be compared).
+func (w *worker) behindBy(ctx context.Context, dir string, repo *session.Repo, ref string) int {
+	out, err := w.git(ctx, dir, repo, "rev-list", "--count", "HEAD.."+ref)
+	if err != nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(strings.TrimSpace(out))
+	return n
+}
+
+// updateFromBase merges the branch this one is meant for (the repo's base, else
+// its default branch) into it when it has moved on, so the pull request is not
+// out of date. A conflict is returned as a *conflictError, the merge left open.
+func (w *worker) updateFromBase(ctx context.Context, dir string, repo *session.Repo, name string) error {
+	base := "origin/HEAD"
+	if repo.Base != "" {
+		base = "origin/" + repo.Base
+	}
+	if base == "origin/"+name || w.behindBy(ctx, dir, repo, base) == 0 {
+		return nil
+	}
+	return w.mergeIn(ctx, dir, repo, base, "brought %s in so the pull request is not out of date")
+}
+
+// agentCanFix says whether asking the agent could help with a failed push: a
+// conflict it can resolve, or the server refusing the push for a reason in the
+// code (a hook, a file that is too large). Not a token that cannot write, or a
+// network that is down: those are the owner's to fix.
+func agentCanFix(err error) bool {
+	var c *conflictError
+	if errors.As(err, &c) {
+		return true
+	}
+	m := err.Error()
+	if pushHint(err) != "" || strings.Contains(m, "unable to access") || strings.Contains(m, "Could not resolve host") ||
+		strings.Contains(m, "timed out") || strings.Contains(m, "Connection") || strings.Contains(m, "Authentication failed") {
+		return false
+	}
+	return strings.Contains(m, "rejected") || strings.Contains(m, "remote:")
+}
+
+// askAgentToFixPush asks the agent, in the conversation it just worked in, to
+// repair what stopped the push, and reports whether the branch is ready to push
+// again. For a conflict the merge is left open in the working tree for it to
+// finish; Unire commits the merge if the agent only resolved the files. The agent
+// is told not to push: only Unire holds the token.
+func (w *worker) askAgentToFixPush(ctx context.Context, dir string, repo *session.Repo, name string, cause error) bool {
+	var c *conflictError
+	isConflict := errors.As(cause, &c)
+	var prompt string
+	if isConflict {
+		prompt = fmt.Sprintf("Unire tried to bring %s into your branch %s (repo %s, in %s) so the pull request stays up to date, and git stopped on conflicts in: %s.\n\n"+
+			"The merge is open in the working tree. Resolve every conflict so that both sides' intent is kept and nothing that works breaks (read both versions, do not just pick one side), run the tests if there are any, `git add` the resolved files and finish with `git commit --no-edit`. "+
+			"Do NOT run `git merge --abort`, and do not push: Unire pushes for you afterwards.",
+			c.ref, name, repo.Name, dir, strings.Join(c.files, ", "))
+	} else {
+		prompt = fmt.Sprintf("Unire tried to push your branch %s (repo %s, in %s) and the server refused:\n\n%s\n\n"+
+			"Fix the repository so the push can succeed (for example: remove or shrink what the server objects to, and amend or add a commit). Do not push: Unire pushes for you afterwards, and it already fetches and merges newer commits itself.",
+			name, repo.Name, dir, truncate(cause.Error(), 1500))
+	}
+	fresh := prompt + "\n\nThe task you were given was:\n<task>\n" + w.spec.Prompt + "\n</task>\nYou are in a new conversation: use git log and git diff to see what was done."
+	timeout := w.opt.MemoryTimeout
+	if timeout == 0 {
+		timeout = 10 * time.Minute
+	}
+	fctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	fmt.Fprintf(w.opt.Err, "%s: the push did not work (%s); asking the agent to fix it\n", repo.Name, truncate(strings.Join(strings.Fields(cause.Error()), " "), 200))
+	if err := w.execFollowUp(fctx, w.ad, w.spec, w.ref, prompt, fresh); err != nil {
+		fmt.Fprintf(w.opt.Err, "%s: the agent could not fix it: %v\n", repo.Name, err)
+		return false
+	}
+	if !isConflict {
+		return true // syncAndPush runs again and shows whether it worked
+	}
+	// The conflict must be gone, and the merge finished.
+	if left := w.unmerged(ctx, dir, repo); len(left) > 0 {
+		fmt.Fprintf(w.opt.Err, "%s: the agent left conflicts in %s\n", repo.Name, strings.Join(left, ", "))
+		return false
+	}
+	if w.behindBy(ctx, dir, repo, c.ref) > 0 { // resolved but not committed
+		if _, err := w.git(ctx, dir, repo, append(gitIdentity(), "commit", "--no-edit")...); err != nil {
+			fmt.Fprintf(w.opt.Err, "%s: could not finish the merge: %v\n", repo.Name, err)
+			return false
+		}
+	}
+	fmt.Fprintf(w.opt.Err, "%s: the agent resolved the conflicts\n", repo.Name)
+	return true
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	cut := s[:n]
+	// The byte cut can split a multi-byte rune. Step back over at most one rune
+	// so the result stays printable; invalid bytes further back are left alone
+	// (git can emit them, and dropping the rest of the message would hide the
+	// reason a push failed).
+	for i := 0; i < utf8.UTFMax && len(cut) > 0; i++ {
+		if r, size := utf8.DecodeLastRuneInString(cut); r != utf8.RuneError || size > 1 {
+			break
+		}
+		cut = cut[:len(cut)-1]
+	}
+	return cut + "…"
+}
+
+// rejectedPush reports whether git refused a push because the remote branch has
+// commits this clone lacks (as opposed to a permission or network problem).
+func rejectedPush(err error) bool {
+	m := err.Error()
+	return strings.Contains(m, "fetch first") || strings.Contains(m, "non-fast-forward") ||
+		(strings.Contains(m, "[rejected]") && strings.Contains(m, "remote contains work"))
 }
 
 // pushHint says what is probably wrong when a push is refused for lack of permission.

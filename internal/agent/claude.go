@@ -5,13 +5,20 @@ import (
 	"strings"
 )
 
-type claude struct{}
+type claude struct {
+	Model string
+}
 
 func init() { Register(claude{}) }
 
 func (claude) Name() string           { return "claude" }
 func (claude) MemoryFile() string     { return "CLAUDE.md" }
 func (claude) MemoryMode() MemoryMode { return MemoryFile }
+
+func (c claude) WithModel(model string) Adapter {
+	c.Model = model
+	return c
+}
 
 func (claude) Info() Info {
 	return Info{
@@ -28,6 +35,11 @@ func (claude) Info() Info {
 		InspectArgv: []string{"claude", "auth", "status"},
 		ResetArgv:   []string{"claude", "auth", "logout"},
 		ResetHelp:   "Signs Claude Code out of the saved login.",
+		UsageArgv:   claudeUsageArgv,
+		ParseUsage:  ParseClaudeUsageOutput,
+		Models:      []string{"opus", "sonnet", "fable", "haiku"},
+		ModelsArgv:  []string{"sh", "-c", claudeModelsScript},
+		ParseModels: ParseClaudeModelsOutput,
 		Verified:    Verified{Unattended: true, Status: true, Hosts: true},
 	}
 }
@@ -41,7 +53,7 @@ func (claude) Hosts() []string {
 	return []string{"api.anthropic.com", "mcp-proxy.anthropic.com", "console.anthropic.com", "claude.ai"}
 }
 
-func (claude) Command(prompt, mode, ref string) ([]string, error) {
+func (c claude) Command(prompt, mode, ref string) ([]string, error) {
 	// --session-id stores the conversation under ref so FollowUp can resume
 	// it. Conversations share one home folder across sessions, so resuming by
 	// id, never "the latest", keeps sessions from mixing.
@@ -49,17 +61,21 @@ func (claude) Command(prompt, mode, ref string) ([]string, error) {
 	if ref != "" {
 		id = []string{"--session-id", ref}
 	}
+	var model []string
+	if c.Model != "" {
+		model = []string{"--model", c.Model}
+	}
 	switch mode {
 	case HandsOff:
 		if prompt == "" {
-			return append([]string{"claude", "--dangerously-skip-permissions"}, id...), nil
+			return append(append([]string{"claude", "--dangerously-skip-permissions"}, id...), model...), nil
 		}
 		// -p runs once and exits, which is what an unattended session needs.
 		// "--" keeps a prompt that starts with a dash from being read as a flag.
-		argv := append([]string{"claude", "-p", "--dangerously-skip-permissions"}, id...)
+		argv := append(append([]string{"claude", "-p", "--dangerously-skip-permissions"}, id...), model...)
 		return append(argv, "--", prompt), nil
 	case AskFirst:
-		argv := append([]string{"claude"}, id...)
+		argv := append(append([]string{"claude"}, id...), model...)
 		if prompt == "" {
 			return argv, nil
 		}
@@ -68,11 +84,16 @@ func (claude) Command(prompt, mode, ref string) ([]string, error) {
 	return nil, fmt.Errorf("unknown mode %q", mode)
 }
 
-func (claude) FollowUp(prompt, mode, ref string) ([]string, bool) {
+func (c claude) FollowUp(prompt, mode, ref string) ([]string, bool) {
 	if ref == "" || prompt == "" || mode != HandsOff {
 		return nil, false
 	}
-	return []string{"claude", "-p", "--dangerously-skip-permissions", "--resume", ref, "--", prompt}, true
+	argv := []string{"claude", "-p", "--dangerously-skip-permissions"}
+	if c.Model != "" {
+		argv = append(argv, "--model", c.Model)
+	}
+	argv = append(argv, "--resume", ref, "--", prompt)
+	return argv, true
 }
 
 // StreamCommand asks Claude Code for its event stream (one JSON object per
@@ -94,10 +115,30 @@ func (claude) ParseEvent(line string) Event {
 	if !ok {
 		return Event{}
 	}
+	sessID, _ := m["session_id"].(string)
 	switch m["type"] {
 	case "result":
 		ans, _ := m["result"].(string)
-		return Event{Known: true, Answer: ans}
+		ev := Event{Known: true, Answer: ans, Conversation: sessID}
+		// A failed turn is reported with is_error, while subtype stays "success"
+		// and the message is in result. The answer is kept (it is what the agent
+		// has to say) and the failure is noted in the log.
+		if isErr, _ := m["is_error"].(bool); isErr {
+			detail := firstString(m, "error", "api_error_type", "api_error_status")
+			if detail == "" {
+				if reason := firstString(m, "terminal_reason"); reason != "" && reason != "completed" {
+					detail = reason
+				}
+			}
+			if detail == "" {
+				detail = firstString(m, "result", "subtype")
+			}
+			ev.Progress = "agent error"
+			if detail != "" {
+				ev.Progress += ": " + clip(detail, 300)
+			}
+		}
+		return ev
 	case "assistant":
 		msg, _ := m["message"].(map[string]any)
 		blocks, _ := msg["content"].([]any)
@@ -128,9 +169,16 @@ func (claude) ParseEvent(line string) Event {
 		}
 		return ev
 	case "system", "user":
-		return Event{Known: true} // setup and tool results: nothing to show
+		// Setup and tool results: nothing to show, but the init event is the
+		// first place the session id appears, so a resume works even if the
+		// turn never reaches its result event.
+		return Event{Known: true, Conversation: sessID}
 	case "rate_limit_event":
-		return Event{Known: true, Progress: claudeUsage(m)}
+		ev := Event{Known: true, Progress: claudeUsage(m)}
+		if u := ParseClaudeUsage(m); u != nil {
+			ev.Usage = u
+		}
+		return ev
 	}
 	// Any other event type (the stream has several kinds Unire does not use) is
 	// part of the stream, so it must never be printed as if it were the answer.

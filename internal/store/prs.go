@@ -13,21 +13,28 @@ type PullRequest struct {
 	Base        string // the branch it was asked to go into; empty means the repo's default
 	Title       string
 	URL         string
+	State       string // "open", "merged", "closed" (empty means open)
 	CreatedAt   time.Time
-	FixAttempts int    // times a fix was started by itself for failing checks
-	FixSHA      string // the commit that was last tried (a new commit may be tried again)
+	FixAttempts int       // times a fix was started by itself for failing checks
+	FixSHA      string    // the commit that was last tried (a new commit may be tried again)
+	MergedAt    time.Time // when it was first seen merged (zero if unknown, such as for older records)
+	DescribedAt time.Time // when its title and description were last set (the time it was opened, until updated)
 }
 
 // AddPullRequest records a pull request a conversation opened.
 func (s *Store) AddPullRequest(p PullRequest) error {
-	_, err := s.db.Exec(`INSERT OR REPLACE INTO pull_requests (root_id, server_id, repo, number, branch, base, title, url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		p.RootID, p.ServerID, p.Repo, p.Number, p.Branch, p.Base, p.Title, p.URL, s.now().Unix())
+	state := p.State
+	if state == "" {
+		state = "open"
+	}
+	_, err := s.db.Exec(`INSERT OR REPLACE INTO pull_requests (root_id, server_id, repo, number, branch, base, title, url, created_at, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		p.RootID, p.ServerID, p.Repo, p.Number, p.Branch, p.Base, p.Title, p.URL, s.now().Unix(), state)
 	return err
 }
 
 // PullRequests lists a conversation's pull requests, oldest first.
 func (s *Store) PullRequests(rootID string) ([]PullRequest, error) {
-	rows, err := s.db.Query(`SELECT root_id, server_id, repo, number, branch, base, title, url, created_at, fix_attempts, fix_sha FROM pull_requests WHERE root_id = ? ORDER BY created_at, number`, rootID)
+	rows, err := s.db.Query(`SELECT root_id, server_id, repo, number, branch, base, title, url, created_at, state, fix_attempts, fix_sha, described_at, merged_at FROM pull_requests WHERE root_id = ? ORDER BY created_at, number`, rootID)
 	if err != nil {
 		return nil, err
 	}
@@ -35,11 +42,51 @@ func (s *Store) PullRequests(rootID string) ([]PullRequest, error) {
 	var out []PullRequest
 	for rows.Next() {
 		var p PullRequest
-		var at int64
-		if err := rows.Scan(&p.RootID, &p.ServerID, &p.Repo, &p.Number, &p.Branch, &p.Base, &p.Title, &p.URL, &at, &p.FixAttempts, &p.FixSHA); err != nil {
+		var at, described, merged int64
+		if err := rows.Scan(&p.RootID, &p.ServerID, &p.Repo, &p.Number, &p.Branch, &p.Base, &p.Title, &p.URL, &at, &p.State, &p.FixAttempts, &p.FixSHA, &described, &merged); err != nil {
 			return nil, err
 		}
+		if p.State == "" {
+			p.State = "open"
+		}
 		p.CreatedAt = time.Unix(at, 0)
+		if merged > 0 {
+			p.MergedAt = time.Unix(merged, 0)
+		}
+		p.DescribedAt = p.CreatedAt
+		if described > 0 {
+			p.DescribedAt = time.Unix(described, 0)
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// AllPullRequests lists all pull requests across all conversations, oldest first.
+func (s *Store) AllPullRequests() ([]PullRequest, error) {
+	rows, err := s.db.Query(`SELECT root_id, server_id, repo, number, branch, base, title, url, created_at, state, fix_attempts, fix_sha, described_at, merged_at FROM pull_requests ORDER BY created_at, number`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []PullRequest
+	for rows.Next() {
+		var p PullRequest
+		var at, described, merged int64
+		if err := rows.Scan(&p.RootID, &p.ServerID, &p.Repo, &p.Number, &p.Branch, &p.Base, &p.Title, &p.URL, &at, &p.State, &p.FixAttempts, &p.FixSHA, &described, &merged); err != nil {
+			return nil, err
+		}
+		if p.State == "" {
+			p.State = "open"
+		}
+		p.CreatedAt = time.Unix(at, 0)
+		if merged > 0 {
+			p.MergedAt = time.Unix(merged, 0)
+		}
+		p.DescribedAt = p.CreatedAt
+		if described > 0 {
+			p.DescribedAt = time.Unix(described, 0)
+		}
 		out = append(out, p)
 	}
 	return out, rows.Err()
@@ -50,12 +97,31 @@ func (s *Store) PullRequests(rootID string) ([]PullRequest, error) {
 // the git servers.
 func (s *Store) SetPullRequestState(serverID, repo string, number int, state string) error {
 	_, err := s.db.Exec(`UPDATE pull_requests SET state = ? WHERE server_id = ? AND repo = ? AND number = ?`, state, serverID, repo, number)
+	if err == nil && state == "merged" {
+		_, err = s.db.Exec(`UPDATE pull_requests SET merged_at = ? WHERE server_id = ? AND repo = ? AND number = ? AND merged_at = 0`, s.now().Unix(), serverID, repo, number)
+	}
 	return err
 }
 
 // RecordFixAttempt notes that a fix was started by itself for a pull request's commit.
 func (s *Store) RecordFixAttempt(serverID, repo string, number int, sha string) error {
 	_, err := s.db.Exec(`UPDATE pull_requests SET fix_attempts = fix_attempts + 1, fix_sha = ? WHERE server_id = ? AND repo = ? AND number = ?`, sha, serverID, repo, number)
+	return err
+}
+
+// ResetFixAttempts gives every pull request of a conversation its automatic fix tries
+// back, for when the owner takes the work on again themselves. The last commit tried is
+// kept, so that same commit is still not tried twice.
+func (s *Store) ResetFixAttempts(rootID string) error {
+	_, err := s.db.Exec(`UPDATE pull_requests SET fix_attempts = 0 WHERE root_id = ?`, rootID)
+	return err
+}
+
+// RetryFixes gives every pull request of a conversation its automatic fix tries back
+// and forgets the commit last tried, so the current commit may be tried again: the
+// owner asked for it with the "reset and try again" button.
+func (s *Store) RetryFixes(rootID string) error {
+	_, err := s.db.Exec(`UPDATE pull_requests SET fix_attempts = 0, fix_sha = '' WHERE root_id = ?`, rootID)
 	return err
 }
 
@@ -76,4 +142,10 @@ func (s *Store) ConversationsWithOpenPullRequests() ([]string, error) {
 		out = append(out, id)
 	}
 	return out, rows.Err()
+}
+
+// SetPullRequestDescribed records a new title for a pull request and that its description was just set.
+func (s *Store) SetPullRequestDescribed(serverID, repo string, number int, title string) error {
+	_, err := s.db.Exec(`UPDATE pull_requests SET title = ?, described_at = ? WHERE server_id = ? AND repo = ? AND number = ?`, title, s.now().Unix(), serverID, repo, number)
+	return err
 }

@@ -27,10 +27,18 @@ const ICONS = {
   shield: '<path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
   layers: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>',
   monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   key: '<circle cx="8" cy="15" r="3.5"/><path d="M10.5 12.5L20 3M16 7l3 3"/>',
   bell: '<path d="M6 16v-5a6 6 0 0112 0v5l2 2H4z"/><path d="M10 21h4"/>',
   download: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>',
+  zoomIn: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
+  zoomOut: '<path d="M4 14h6v6M20 10h-6V4M14 10l-7 7M10 14l-7 7"/>',
+  close: '<path d="M18 6L6 18M6 6l12 12"/>',
+  share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>',
+  external: '<path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>',
+  palette: '<circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16c3.3 0 6-2.7 6-6 0-4.9-4.5-8.6-10-8.6z"/>',
 };
 const iconSvg = (name) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + (ICONS[name] || "") + "</svg>";
 function iconTile(name, small) {
@@ -39,6 +47,39 @@ function iconTile(name, small) {
   return t;
 }
 document.querySelectorAll("[data-icon]").forEach((n) => { n.innerHTML = iconSvg(n.dataset.icon); });
+
+// ---- model picker: "Default", the agent's known models, or a name typed in ----
+// The picker follows an agent: fill(agent, model) offers that agent's models (from
+// GET /api/agents) and selects model; an empty model means the model saved for the
+// agent on the Agents page, and the CLI's own default when none is saved. Pass
+// defaultLabel to name that first option something else.
+const OTHER_MODEL = "\u0000other";
+function modelPicker(select, input, defaultLabel) {
+  // The picker is narrow, so long names are cut off: the full one shows on hover.
+  const sync = () => {
+    input.hidden = select.value !== OTHER_MODEL;
+    select.title = select.selectedOptions[0] ? select.selectedOptions[0].textContent : "";
+  };
+  select.addEventListener("change", () => { sync(); if (!input.hidden) input.focus(); });
+  return {
+    fill(agent, model) {
+      const known = (agent && agent.models) || [];
+      const saved = (agent && agent.defaultModel) || "";
+      const first = defaultLabel ? defaultLabel(agent) : saved ? "Default model (" + saved + ")" : "Default model";
+      select.replaceChildren(el("option", { value: "" }, first),
+        ...known.map((m) => el("option", { value: m }, m)),
+        el("option", { value: OTHER_MODEL }, "Other…"));
+      model = model || "";
+      const typed = model !== "" && !known.includes(model);
+      select.value = typed ? OTHER_MODEL : model;
+      input.value = typed ? model : "";
+      sync();
+    },
+    // The model to send: "" for the model saved for the agent.
+    value() { return select.value === OTHER_MODEL ? input.value.trim() : select.value; },
+    set disabled(v) { select.disabled = v; input.disabled = v; },
+  };
+}
 
 async function api(method, path, body) {
   const res = await fetch(path, {
@@ -82,29 +123,40 @@ function ago(unix) {
 }
 
 // ---- views ----
-const VIEWS = ["auth", "sessions", "new", "session", "agents", "memory", "repomem", "servers", "settings", "health"];
-const TAB_OF = { sessions: "sessions", new: "sessions", session: "sessions", agents: "agents", memory: "memory", repomem: "memory", servers: "servers", settings: "settings", health: "health" };
+const VIEWS = ["auth", "sessions", "new", "session", "prs", "automations", "agents", "memory", "repomem", "servers", "settings", "health"];
+const TAB_OF = { sessions: "sessions", new: "sessions", session: "sessions", prs: "prs", automations: "automations", agents: "agents", memory: "memory", repomem: "memory", servers: "servers", settings: "settings", health: "health" };
 let currentView = "";
+function setViewHash(hash) {
+  const target = hash ? "#" + hash : location.pathname + location.search;
+  if ((hash ? "#" + hash : "") === location.hash) return;
+  try { history.replaceState(null, "", target); } catch (_) {}
+}
 function show(name) {
   currentView = name;
   if (name !== "auth" && typeof startAttention === "function") startAttention();
+  if (TAB_OF[name] !== "sessions" && typeof clearSelectedSession === "function") clearSelectedSession();
   for (const v of VIEWS) $("view-" + v).hidden = v !== name;
-  const chats = name === "sessions" || name === "new" || name === "session";
-  $("workspace").hidden = !chats;
-  $("workspace").classList.toggle("chat-open", name === "new" || name === "session"); // on a phone: the chat, not the list
-  document.querySelector("main").classList.toggle("wide", chats);
+  $("workspace").hidden = name === "auth";
+  $("workspace").classList.toggle("chat-open", name !== "sessions"); // on a phone: the active view in pane, not the sidebar
+  $("workspace").classList.toggle("in-session", name === "session");
+  document.querySelector("main").classList.toggle("wide", true);
   $("new-session").classList.toggle("selected", name === "new"); // lit while the new-chat screen is open
   $("nav").hidden = $("logout").hidden = name === "auth";
   document.querySelectorAll(".tab").forEach((t) => t.setAttribute("aria-current", String(TAB_OF[name] === t.dataset.view)));
-  if (!chats || name === "sessions") window.scrollTo(0, 0);
+  if (name === "sessions") setViewHash("");
+  else if (name !== "auth" && name !== "session" && name !== "repomem" && name !== "settings") setViewHash(name);
+  if (name === "sessions" || name === "auth") window.scrollTo(0, 0);
+  if ((name === "new" || name === "session") && typeof refreshUsage === "function") refreshUsage();
 }
 
-// The chat list sticks just under the header, whatever height the header has
-// (it grows when the tabs wrap on a narrow screen).
+// Top header height measurement (if a top bar is present; 0px in sidebar layout).
 const topBar = document.querySelector(".top");
-function measureTop() { document.documentElement.style.setProperty("--top-h", topBar.offsetHeight + "px"); }
+function measureTop() {
+  const h = topBar ? topBar.offsetHeight : 0;
+  document.documentElement.style.setProperty("--top-h", h + "px");
+}
 measureTop();
-if (window.ResizeObserver) new ResizeObserver(measureTop).observe(topBar);
+if (topBar && window.ResizeObserver) new ResizeObserver(measureTop).observe(topBar);
 
 let setupMode = false;
 function showAuth(needsLogin) {
@@ -125,17 +177,48 @@ async function init() {
   await enter();
 }
 
+async function navigateHash() {
+  const h = location.hash;
+  const cm = /^#c=(.+)$/.exec(h);
+  if (cm) {
+    try { return await openSession(decodeURIComponent(cm[1])); } catch (_) { /* deleted: fall through */ }
+  }
+  const rm = /^#repomem=(.+)$/.exec(h);
+  if (rm) {
+    try { return await openRepoMemory(decodeURIComponent(rm[1])); } catch (_) {}
+  }
+  const sm = /^#settings(?:\/(general|sandboxes|account))?$/.exec(h);
+  if (sm) return await openSettings(sm[1] || "general");
+  const byHash = {
+    "#new": openNew, "#prs": openPullsOverview, "#automations": openAutomations, "#agents": openAgents,
+    "#memory": openMemory, "#servers": openServers, "#health": openHealth,
+  };
+  if (byHash[h]) return await byHash[h]();
+  await openSessions();
+}
+
 let typeInfos = [];
+async function loadAppearance() {
+  try {
+    const a = await api("GET", "/api/appearance");
+    if (a && a.customized) {
+      if (typeof setUnireTheme === "function") setUnireTheme(a.theme);
+      if (typeof setUnireScheme === "function") setUnireScheme(a.scheme);
+      syncThemePicker();
+      syncSchemePicker();
+    }
+  } catch (_) {}
+}
 async function enter() {
   typeInfos = await api("GET", "/api/types");
   $("f-type").replaceChildren(...typeInfos.map((t) => el("option", { value: t.type }, t.label)));
   updateUrlHint();
-  const m = /^#c=(.+)$/.exec(location.hash);
-  if (m) {
-    try { return await openSession(decodeURIComponent(m[1])); } catch (_) { /* it was deleted: show the list */ }
-  }
-  await openSessions();
+  loadAppearance();
+  await navigateHash();
 }
+window.addEventListener("hashchange", () => {
+  if (currentView && currentView !== "auth") guarded(null, navigateHash);
+});
 
 // ---- auth ----
 $("auth-form").addEventListener("submit", (e) => {
@@ -152,9 +235,28 @@ $("logout").addEventListener("click", () => guarded($("logout"), async () => {
 }));
 document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => {
   banner("");
-  const open = { sessions: openSessions, agents: openAgents, memory: openMemory, servers: openServers, settings: openSettings, health: openHealth }[t.dataset.view];
+  const open = { sessions: openSessions, prs: openPullsOverview, automations: openAutomations, agents: openAgents, memory: openMemory, servers: openServers, settings: openSettings, health: openHealth }[t.dataset.view];
   guarded(null, open);
 }));
+
+// Keyboard shortcut: "/" (when not in a field) or Cmd/Ctrl+K focuses chat search.
+document.addEventListener("keydown", (e) => {
+  if (currentView === "auth") return;
+  const search = $("side-search");
+  if (!search) return;
+  const isK = (e.key === "k" || e.key === "K") && (e.metaKey || e.ctrlKey);
+  const tag = document.activeElement && document.activeElement.tagName;
+  const inField = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (document.activeElement && document.activeElement.isContentEditable);
+  if (isK || (e.key === "/" && !inField && !e.metaKey && !e.ctrlKey && !e.altKey)) {
+    e.preventDefault();
+    if (typeof setLeftSidebarCollapsed === "function") setLeftSidebarCollapsed(false);
+    search.focus();
+    search.select();
+  } else if (e.key === "Escape" && document.activeElement === search) {
+    if (search.value) { search.value = ""; search.dispatchEvent(new Event("input")); }
+    search.blur();
+  }
+});
 
 // ---- git servers ----
 // The form is built from each provider's own description (label, URL hint,
@@ -280,13 +382,111 @@ $("net-form").addEventListener("submit", (e) => {
   });
 });
 
-async function openSettings() {
+function syncThemePicker() {
+  const picker = $("theme-picker");
+  if (!picker || typeof getUnireTheme !== "function") return;
+  const cur = getUnireTheme();
+  picker.querySelectorAll("[data-theme-choice]").forEach((btn) => {
+    const active = btn.dataset.themeChoice === cur;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-checked", String(active));
+  });
+}
+function syncSchemePicker() {
+  const picker = $("scheme-picker");
+  if (!picker || typeof getUnireScheme !== "function") return;
+  const cur = getUnireScheme();
+  picker.querySelectorAll("[data-scheme-choice]").forEach((btn) => {
+    const active = btn.dataset.schemeChoice === cur;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-checked", String(active));
+  });
+}
+async function saveAppearance() {
+  if (typeof getUnireTheme !== "function" || typeof getUnireScheme !== "function") return;
+  try {
+    await api("PUT", "/api/appearance", { theme: getUnireTheme(), scheme: getUnireScheme() });
+  } catch (err) {
+    banner(err && err.message ? err.message : "Could not save appearance setting.", true);
+  }
+}
+if ($("theme-picker")) {
+  $("theme-picker").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-theme-choice]");
+    if (!btn || typeof setUnireTheme !== "function") return;
+    setUnireTheme(btn.dataset.themeChoice);
+    syncThemePicker();
+    saveAppearance();
+  });
+}
+if ($("scheme-picker")) {
+  $("scheme-picker").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-scheme-choice]");
+    if (!btn || typeof setUnireScheme !== "function") return;
+    setUnireScheme(btn.dataset.schemeChoice);
+    syncSchemePicker();
+    saveAppearance();
+  });
+}
+
+const SETTINGS_TABS = ["general", "sandboxes", "account"];
+let activeSettingsTab = "general";
+
+function selectSettingsTab(tab, updateHash) {
+  const next = SETTINGS_TABS.includes(tab) ? tab : "general";
+  activeSettingsTab = next;
+  document.querySelectorAll("#view-settings .settings-tab").forEach((btn) => {
+    const active = btn.dataset.settingsTab === next;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", String(active));
+  });
+  for (const id of SETTINGS_TABS) {
+    const pane = $("settings-pane-" + id);
+    if (pane) pane.hidden = id !== next;
+  }
+  if (updateHash && currentView === "settings") {
+    setViewHash(next === "general" ? "settings" : "settings/" + next);
+  }
+}
+
+const settingsTabBar = document.querySelector("#view-settings .settings-tabs");
+if (settingsTabBar) {
+  settingsTabBar.addEventListener("click", (e) => {
+    const btn = e.target.closest(".settings-tab");
+    if (!btn) return;
+    selectSettingsTab(btn.dataset.settingsTab, true);
+  });
+  settingsTabBar.addEventListener("keydown", (e) => {
+    const tabs = [...settingsTabBar.querySelectorAll(".settings-tab")];
+    const idx = tabs.indexOf(document.activeElement);
+    if (idx < 0) return;
+    let nextIdx = -1;
+    if (e.key === "ArrowRight") nextIdx = (idx + 1) % tabs.length;
+    else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tabs.length) % tabs.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = tabs.length - 1;
+    if (nextIdx < 0) return;
+    e.preventDefault();
+    tabs[nextIdx].focus();
+    selectSettingsTab(tabs[nextIdx].dataset.settingsTab, true);
+  });
+}
+
+async function openSettings(tab) {
   show("settings");
-  fillSandbox(await api("GET", "/api/sandbox"));
-  fillLimits(await api("GET", "/api/limits"));
-  fillNetwork(await api("GET", "/api/network"));
-  await renderWorkspaces();
-  await renderLogins();
+  selectSettingsTab(tab || activeSettingsTab, true);
+  syncThemePicker();
+  syncSchemePicker();
+  await Promise.all([
+    loadAppearance(),
+    api("GET", "/api/sandbox").then(fillSandbox),
+    api("GET", "/api/addons").then(fillAddons),
+    api("GET", "/api/limits").then(fillLimits),
+    api("GET", "/api/pulls/settings").then((r) => { $("pr-auto").checked = r.autoOpen; }),
+    api("GET", "/api/network").then(fillNetwork),
+    renderWorkspaces(),
+    renderLogins(),
+  ]);
 }
 
 $("sb-form").addEventListener("submit", (e) => {
@@ -297,6 +497,46 @@ $("sb-form").addEventListener("submit", (e) => {
       memory: $("sb-memory").value, cpus: $("sb-cpus").value,
     }));
     banner("Sandbox settings saved. They apply to new sessions.");
+  });
+});
+
+// Add-ons: optional tool sets (see addons/). Tick any mix: Unire builds one
+// sandbox image with all of them on this host and tells the agent about them.
+let addonPoll = null;
+function fillAddons(r) {
+  $("addon-list").replaceChildren(...r.addons.map((a) => {
+    const box = el("input", { type: "checkbox", id: "addon-on-" + a.id, "data-addon": a.id, "aria-label": a.name });
+    box.checked = a.enabled;
+    return el("div", { class: "setting-row setting-row-inline" },
+      el("div", { class: "setting-row-info" },
+        el("div", { class: "grow" },
+          el("label", { class: "setting-row-title setting-row-label", for: "addon-on-" + a.id }, a.name),
+          el("p", { class: "setting-row-desc muted" }, a.summary + " (" + a.size + ")"))),
+      el("div", { class: "setting-row-control" }, box));
+  }));
+  const on = r.addons.filter((a) => a.enabled).map((a) => a.name);
+  const b = r.build;
+  let text = "No add-ons: chats run in " + r.base + ".";
+  if (on.length && !b) text = "Chats get " + on.join(" + ") + ". The image is built on this server when you save or at the next chat (the first build takes several minutes).";
+  else if (b && b.state === "building") text = "Building the image with " + on.join(" + ") + " on this server, started " + new Date(b.started).toLocaleTimeString() + ". Chats started now wait for it.";
+  else if (b && b.state === "ready") text = "Ready: chats run with " + on.join(" + ") + ".";
+  else if (b && b.state === "failed") text = "The image build failed: " + b.error + ". Save again to retry.";
+  $("addon-image").textContent = text;
+  const log = $("addon-log");
+  log.hidden = !(b && b.log && b.state !== "ready");
+  log.textContent = b && b.log ? b.log.split("\n").slice(-12).join("\n") : "";
+  clearTimeout(addonPoll);
+  if (b && b.state === "building" && activeSettingsTab === "sandboxes") {
+    addonPoll = setTimeout(() => api("GET", "/api/addons").then(fillAddons).catch(() => {}), 5000);
+  }
+}
+
+$("addon-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  guarded($("addon-submit"), async () => {
+    const enabled = [...document.querySelectorAll("[data-addon]")].filter((b) => b.checked).map((b) => b.dataset.addon);
+    fillAddons(await api("PUT", "/api/addons", { enabled }));
+    banner(enabled.length ? "Add-ons saved. The image is being prepared; it applies to the next run." : "Add-ons turned off. The next run uses the plain sandbox image.");
   });
 });
 
@@ -361,14 +601,446 @@ function fillLimits(l) {
   $("lim-ws").value = l.keepWorkspaceDays;
 }
 
-$("lim-form").addEventListener("submit", (e) => {
-  e.preventDefault();
-  guarded($("lim-submit"), async () => {
-    fillLimits(await api("PUT", "/api/limits", {
-      maxRunMinutes: Number($("lim-run").value) || 0,
-      keepLogsDays: Number($("lim-logs").value) || 0,
-      keepWorkspaceDays: Number($("lim-ws").value) || 0,
-    }));
-    banner("Limits saved. The run limit applies to runs that start from now on.");
+const limForm = $("lim-form");
+if (limForm) {
+  limForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    guarded($("lim-submit"), async () => {
+      fillLimits(await api("PUT", "/api/limits", {
+        maxRunMinutes: Number($("lim-run").value) || 0,
+        keepLogsDays: Number($("lim-logs").value) || 0,
+        keepWorkspaceDays: Number($("lim-ws").value) || 0,
+      }));
+      banner("Limits saved. The run limit applies to runs that start from now on.");
+    });
   });
-});
+}
+
+// ---- pull requests: ask first, or open them when the agent is done ----
+const prAuto = $("pr-auto");
+if (prAuto) {
+  prAuto.addEventListener("change", () => guarded(null, async () => {
+    try {
+      prAuto.checked = (await api("PUT", "/api/pulls/settings", { autoOpen: prAuto.checked })).autoOpen;
+      banner(prAuto.checked ? "Pull requests are opened when the agent is done." : "Unire asks you before it opens a pull request.");
+    } catch (e) { prAuto.checked = !prAuto.checked; throw e; }
+  }));
+}
+
+// ---- file download helpers ----
+function downloadUrl(name, url) {
+  const a = el("a", { href: url, download: name || "file" });
+  document.body.append(a);
+  a.click();
+  a.remove();
+}
+
+function downloadBlob(name, blob) {
+  const url = URL.createObjectURL(blob);
+  downloadUrl(name, url);
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+// ---- image share helper (Web Share API) ----
+async function shareImage({ src, name, blob, href, onShare }) {
+  if (typeof onShare === "function") {
+    try {
+      await onShare();
+      return;
+    } catch (_) {}
+  }
+  if (!navigator.share) {
+    banner("Sharing is not supported on this browser.", true);
+    return;
+  }
+  const displayName = name || "image.png";
+  try {
+    let fileBlob = blob;
+    if (!fileBlob && src) {
+      if (src.startsWith("data:")) {
+        const parts = src.split(",");
+        const mimeMatch = parts[0].match(/:(.*?);/);
+        const mime = mimeMatch ? mimeMatch[1] : "image/png";
+        const bstr = atob(parts[1]);
+        const n = bstr.length;
+        const u8arr = new Uint8Array(n);
+        for (let i = 0; i < n; i++) u8arr[i] = bstr.charCodeAt(i);
+        fileBlob = new Blob([u8arr], { type: mime });
+      } else {
+        const res = await fetch(src);
+        fileBlob = await res.blob();
+      }
+    }
+    const ext = displayName.split(".").pop().toLowerCase();
+    const type = (fileBlob && fileBlob.type) ? fileBlob.type : (ext === "jpg" || ext === "jpeg" ? "image/jpeg" : "image/png");
+    if (fileBlob) {
+      const file = new File([fileBlob], displayName, { type });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          title: displayName,
+          files: [file],
+        });
+        return;
+      }
+    }
+    const shareUrl = href || (src && !src.startsWith("data:") ? src : window.location.href);
+    await navigator.share({
+      title: displayName,
+      url: shareUrl,
+    });
+  } catch (err) {
+    if (err && err.name !== "AbortError") {
+      banner("Could not share image: " + err.message, true);
+    }
+  }
+}
+
+// ---- full-screen image viewer modal ----
+let lastActiveElement = null;
+let imageModalZoomed = false;
+let activeImageDownload = null;
+let activeImageShare = null;
+
+function updateImageModalZoomBtn() {
+  const btn = $("image-modal-zoom");
+  if (!btn) return;
+  btn.title = imageModalZoomed ? "Fit to screen (Z)" : "Actual size (Z)";
+  btn.setAttribute("aria-label", imageModalZoomed ? "Fit to screen" : "Actual size");
+  btn.innerHTML = iconSvg(imageModalZoomed ? "zoomOut" : "zoomIn");
+}
+
+function toggleImageModalZoom() {
+  const viewport = $("image-modal-viewport");
+  if (!viewport) return;
+  imageModalZoomed = !imageModalZoomed;
+  viewport.classList.toggle("is-zoomed", imageModalZoomed);
+  updateImageModalZoomBtn();
+}
+
+function handleImageModalKey(e) {
+  if (e.key === "Escape") {
+    e.preventDefault();
+    closeImageModal();
+  } else if ((e.key === "z" || e.key === "Z") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    toggleImageModalZoom();
+  } else if ((e.key === "s" || e.key === "S") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (typeof activeImageShare === "function") {
+      e.preventDefault();
+      activeImageShare();
+    }
+  }
+}
+
+function openImageModal({ src, name, onDownload, href, onShare }) {
+  const modal = $("image-modal");
+  if (!modal) return;
+  const img = $("image-modal-img");
+  const title = $("image-modal-title");
+  const dlBtn = $("image-modal-download");
+  const shareBtn = $("image-modal-share");
+  const viewport = $("image-modal-viewport");
+
+  lastActiveElement = document.activeElement;
+  modal.hidden = false;
+  document.body.classList.add("modal-open");
+
+  const displayName = name || "Image";
+  if (title) {
+    title.textContent = displayName;
+    title.title = displayName;
+  }
+
+  imageModalZoomed = false;
+  if (viewport) {
+    viewport.classList.remove("is-zoomed");
+    viewport.scrollTop = 0;
+    viewport.scrollLeft = 0;
+  }
+  updateImageModalZoomBtn();
+
+  if (img) {
+    img.src = src;
+    img.alt = displayName;
+  }
+
+  activeImageDownload = onDownload || (() => downloadUrl(displayName, href || src));
+  if (dlBtn) {
+    dlBtn.onclick = () => {
+      if (typeof activeImageDownload === "function") activeImageDownload();
+    };
+  }
+
+  activeImageShare = onShare || (() => shareImage({ src, name: displayName, href }));
+  if (shareBtn) {
+    shareBtn.hidden = !navigator.share;
+    shareBtn.onclick = () => {
+      if (typeof activeImageShare === "function") activeImageShare();
+    };
+  }
+
+  const closeBtn = $("image-modal-close");
+  if (closeBtn) closeBtn.focus();
+
+  document.removeEventListener("keydown", handleImageModalKey);
+  document.addEventListener("keydown", handleImageModalKey);
+}
+
+function closeImageModal() {
+  const modal = $("image-modal");
+  if (!modal || modal.hidden) return;
+  modal.hidden = true;
+  document.body.classList.remove("modal-open");
+  const img = $("image-modal-img");
+  if (img) img.src = "";
+  activeImageDownload = null;
+  activeImageShare = null;
+  const shareBtn = $("image-modal-share");
+  if (shareBtn) shareBtn.onclick = null;
+  document.removeEventListener("keydown", handleImageModalKey);
+  if (lastActiveElement && typeof lastActiveElement.focus === "function") {
+    try { lastActiveElement.focus(); } catch (_) {}
+  }
+}
+
+function initImageModal() {
+  const modal = $("image-modal");
+  if (!modal) return;
+  modal.addEventListener("click", (e) => {
+    if (!e.target.closest("#image-modal-img") && !e.target.closest(".image-modal-bar")) {
+      closeImageModal();
+    }
+  });
+  const closeBtn = $("image-modal-close");
+  if (closeBtn) closeBtn.addEventListener("click", closeImageModal);
+  const zoomBtn = $("image-modal-zoom");
+  if (zoomBtn) zoomBtn.addEventListener("click", toggleImageModalZoom);
+  const img = $("image-modal-img");
+  if (img) img.addEventListener("click", toggleImageModalZoom);
+
+  // Delegated click handler: clicking any image in chat or files side panel opens full screen
+  document.addEventListener("click", (e) => {
+    const imgEl = e.target.closest("img");
+    if (!imgEl || imgEl.closest("#image-modal")) return;
+    if (imgEl.classList.contains("share-img") || imgEl.closest(".side-viewer-body, .share-body, .attach-thumbs, .attach-preview")) {
+      e.preventDefault();
+      const src = imgEl.src;
+      const rawName = imgEl.alt || imgEl.title || "Image";
+      const name = rawName.replace(/\s*[·—]\s*Click to view full screen$/, "");
+      if (src) {
+        openImageModal({ src, name });
+      }
+    }
+  });
+}
+
+initImageModal();
+
+// ---- Resizable and Collapsible Sides ----
+const DEFAULT_LEFT_WIDTH = 270;
+const MIN_LEFT_WIDTH = 180;
+const MAX_LEFT_WIDTH = 550;
+const SNAP_LEFT_ZONE = 16;
+const COLLAPSE_LEFT_THRESHOLD = 110;
+
+let resizeTooltipEl = null;
+function getResizeTooltip() {
+  if (!resizeTooltipEl) {
+    resizeTooltipEl = el("div", { id: "resize-tooltip", class: "resize-tooltip", hidden: "" });
+    document.body.appendChild(resizeTooltipEl);
+  }
+  return resizeTooltipEl;
+}
+
+window.showResizeTooltip = function(width, isLocked, defaultWidth, x, y, customText) {
+  const tip = getResizeTooltip();
+  tip.hidden = false;
+  tip.classList.toggle("snapped-lock", !!isLocked);
+  if (customText) {
+    tip.textContent = customText;
+  } else if (isLocked) {
+    tip.innerHTML = '<svg class="lock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg> <span>Default (' + defaultWidth + 'px)</span>';
+  } else {
+    tip.textContent = width + "px";
+  }
+  tip.style.left = Math.max(10, Math.min(window.innerWidth - 140, x)) + "px";
+  tip.style.top = Math.max(10, y - 36) + "px";
+};
+
+window.hideResizeTooltip = function() {
+  const tip = getResizeTooltip();
+  tip.hidden = true;
+};
+
+window.setLeftSidebarCollapsed = function(collapsed) {
+  const ws = $("workspace");
+  if (!ws) return;
+  ws.classList.toggle("side-collapsed", collapsed);
+  try { localStorage.setItem("unire_side_left_collapsed", String(collapsed)); } catch (_) {}
+  const collapseBtn = $("side-collapse-btn");
+  if (collapseBtn) collapseBtn.setAttribute("aria-expanded", String(!collapsed));
+  const expandBtn = $("s-expand-side");
+  if (expandBtn) expandBtn.setAttribute("aria-expanded", String(!collapsed));
+  const wsExpandBtn = $("workspace-expand-btn");
+  if (wsExpandBtn) wsExpandBtn.setAttribute("aria-expanded", String(!collapsed));
+};
+
+function initLeftSidebar() {
+  const ws = $("workspace");
+  const resizer = $("side-resizer");
+  const collapseBtn = $("side-collapse-btn");
+  const expandBtn = $("s-expand-side");
+  const wsExpandBtn = $("workspace-expand-btn");
+  if (!ws) return;
+
+  // Restore saved width
+  let savedWidth = DEFAULT_LEFT_WIDTH;
+  try {
+    const w = parseInt(localStorage.getItem("unire_side_left_w"), 10);
+    if (!isNaN(w) && w >= MIN_LEFT_WIDTH && w <= MAX_LEFT_WIDTH) {
+      savedWidth = w;
+    }
+  } catch (_) {}
+  ws.style.setProperty("--side-left-w", savedWidth + "px");
+
+  // Restore collapsed state
+  try {
+    if (localStorage.getItem("unire_side_left_collapsed") === "true") {
+      setLeftSidebarCollapsed(true);
+    }
+  } catch (_) {}
+
+  if (collapseBtn) {
+    collapseBtn.addEventListener("click", () => setLeftSidebarCollapsed(true));
+  }
+  if (expandBtn) {
+    expandBtn.addEventListener("click", () => setLeftSidebarCollapsed(false));
+  }
+  if (wsExpandBtn) {
+    wsExpandBtn.addEventListener("click", () => setLeftSidebarCollapsed(false));
+  }
+
+  if (resizer) {
+    let dragging = false;
+
+    resizer.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      dragging = true;
+      if (resizer.setPointerCapture && e.pointerId) {
+        try { resizer.setPointerCapture(e.pointerId); } catch (_) {}
+      }
+      ws.classList.add("resizing");
+      resizer.classList.add("dragging");
+
+      const onPointerMove = (ev) => {
+        if (!dragging) return;
+        const rawWidth = ev.clientX;
+
+        if (rawWidth < COLLAPSE_LEFT_THRESHOLD) {
+          showResizeTooltip(0, false, DEFAULT_LEFT_WIDTH, ev.clientX + 14, ev.clientY, "Minimize to side");
+          resizer.classList.remove("snapped-lock");
+          return;
+        }
+
+        let width = rawWidth;
+        let isLocked = false;
+        if (Math.abs(rawWidth - DEFAULT_LEFT_WIDTH) <= SNAP_LEFT_ZONE) {
+          width = DEFAULT_LEFT_WIDTH;
+          isLocked = true;
+        } else {
+          const maxW = Math.min(MAX_LEFT_WIDTH, window.innerWidth * 0.45);
+          width = Math.max(MIN_LEFT_WIDTH, Math.min(maxW, rawWidth));
+        }
+
+        resizer.classList.toggle("snapped-lock", isLocked);
+        showResizeTooltip(Math.round(width), isLocked, DEFAULT_LEFT_WIDTH, ev.clientX + 14, ev.clientY);
+        ws.style.setProperty("--side-left-w", Math.round(width) + "px");
+        if (ws.classList.contains("side-collapsed")) {
+          ws.classList.remove("side-collapsed");
+        }
+      };
+
+      const onPointerUp = (ev) => {
+        if (!dragging) return;
+        dragging = false;
+        if (resizer.releasePointerCapture && ev.pointerId) {
+          try { resizer.releasePointerCapture(ev.pointerId); } catch (_) {}
+        }
+        ws.classList.remove("resizing");
+        resizer.classList.remove("dragging", "snapped-lock");
+        hideResizeTooltip();
+        document.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointermove", onPointerMove);
+        document.removeEventListener("pointerup", onPointerUp);
+        window.removeEventListener("pointerup", onPointerUp);
+        window.removeEventListener("pointercancel", onPointerUp);
+
+        const rawWidth = ev.clientX;
+        if (rawWidth < COLLAPSE_LEFT_THRESHOLD) {
+          setLeftSidebarCollapsed(true);
+        } else {
+          let finalWidth = rawWidth;
+          if (Math.abs(rawWidth - DEFAULT_LEFT_WIDTH) <= SNAP_LEFT_ZONE) {
+            finalWidth = DEFAULT_LEFT_WIDTH;
+          } else {
+            const maxW = Math.min(MAX_LEFT_WIDTH, window.innerWidth * 0.45);
+            finalWidth = Math.max(MIN_LEFT_WIDTH, Math.min(maxW, rawWidth));
+          }
+          finalWidth = Math.round(finalWidth);
+          ws.style.setProperty("--side-left-w", finalWidth + "px");
+          setLeftSidebarCollapsed(false);
+          try { localStorage.setItem("unire_side_left_w", String(finalWidth)); } catch (_) {}
+        }
+      };
+
+      window.addEventListener("pointermove", onPointerMove);
+      window.addEventListener("pointerup", onPointerUp);
+      window.addEventListener("pointercancel", onPointerUp);
+    });
+
+    resizer.addEventListener("dblclick", () => {
+      ws.style.setProperty("--side-left-w", DEFAULT_LEFT_WIDTH + "px");
+      setLeftSidebarCollapsed(false);
+      try { localStorage.setItem("unire_side_left_w", String(DEFAULT_LEFT_WIDTH)); } catch (_) {}
+      resizer.classList.add("snapped-lock");
+      setTimeout(() => resizer.classList.remove("snapped-lock"), 450);
+    });
+
+    resizer.addEventListener("keydown", (e) => {
+      let currentW = DEFAULT_LEFT_WIDTH;
+      try {
+        const val = parseInt(ws.style.getPropertyValue("--side-left-w"), 10);
+        if (!isNaN(val)) currentW = val;
+      } catch (_) {}
+
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        const next = currentW - 15;
+        if (next < COLLAPSE_LEFT_THRESHOLD) {
+          setLeftSidebarCollapsed(true);
+        } else {
+          const w = Math.max(MIN_LEFT_WIDTH, next);
+          ws.style.setProperty("--side-left-w", w + "px");
+          try { localStorage.setItem("unire_side_left_w", String(w)); } catch (_) {}
+        }
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        setLeftSidebarCollapsed(false);
+        const maxW = Math.min(MAX_LEFT_WIDTH, window.innerWidth * 0.45);
+        const next = Math.min(maxW, currentW + 15);
+        ws.style.setProperty("--side-left-w", next + "px");
+        try { localStorage.setItem("unire_side_left_w", String(next)); } catch (_) {}
+      } else if (e.key === "Home" || e.key === "Enter") {
+        e.preventDefault();
+        ws.style.setProperty("--side-left-w", DEFAULT_LEFT_WIDTH + "px");
+        setLeftSidebarCollapsed(false);
+        try { localStorage.setItem("unire_side_left_w", String(DEFAULT_LEFT_WIDTH)); } catch (_) {}
+        resizer.classList.add("snapped-lock");
+        setTimeout(() => resizer.classList.remove("snapped-lock"), 450);
+      }
+    });
+  }
+}
+
+initLeftSidebar();

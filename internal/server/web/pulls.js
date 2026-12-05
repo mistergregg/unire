@@ -9,6 +9,7 @@ let pullsData = { proposals: [], pulls: [] };
 let pullsFor = ""; // the conversation pullsData belongs to
 const openPulls = new Set(); // pull requests whose details are open, by key
 const proposalEls = new Map(); // a proposal card is kept between refreshes, so what you typed in it stays
+const updateEls = new Map(); // the same for the form that updates a pull request's text
 
 // "Not now" is remembered in this browser, per conversation and branch.
 const DISMISSED = "unire.pr.dismissed";
@@ -27,7 +28,9 @@ function resetPulls() {
   pullsData = { proposals: [], pulls: [] };
   pullsFor = "";
   proposalEls.clear();
+  updateEls.clear();
   $("pulls").replaceChildren();
+  if (typeof renderSidePRs === "function") renderSidePRs({ proposals: [], pulls: [] });
 }
 
 async function refreshPulls() {
@@ -84,7 +87,7 @@ function pullCard(p) {
   const details = el("details", { class: "pr-details" });
   details.open = openPulls.has(key);
   details.addEventListener("toggle", () => { if (details.open) openPulls.add(key); else openPulls.delete(key); });
-  details.append(el("summary", {}, el("span", { class: "muted" }, p.repo + " · " + p.branch + (p.base ? " → " + p.base : "") + " · "), checks));
+  details.append(el("summary", {}, el("span", { class: "muted" }, p.repo + " · " + p.branch + (p.base ? " → " + p.base : "")), checks));
   if (p.error) details.append(el("p", { class: "err" }, "Could not read it from the server: " + p.error));
   if (p.checks.length) {
     details.append(el("ul", { class: "pr-list" }, ...p.checks.map((c) =>
@@ -105,13 +108,27 @@ function pullCard(p) {
   if (p.state === "open") {
     if (p.summary === "failure") actions.append(handButton("Ask the agent to fix the checks", async () => (await api("GET", "/api/sessions/" + encodeURIComponent(thread[thread.length - 1].s.id) + "/pulls/failure?serverId=" + encodeURIComponent(p.serverId) + "&repo=" + encodeURIComponent(p.repo) + "&number=" + p.number)).message, free));
     if (p.comments.length) actions.append(handButton("Ask the agent to address the comments", commentsMessage(p), free));
+    // Auto-fix used all its tries: start over, the current commit included.
+    if (pullsData.autoFix !== false && p.fixTries >= (pullsData.maxFix || 4)) actions.append(retryButton(free));
   }
   // Closing or reopening is done on the git server, not by the agent. Nothing is merged.
   actions.append(anotherButton(p, details));
   if (p.state === "open") actions.append(stateButton(p, false, "Close pull request"));
   else if (p.state === "closed") actions.append(stateButton(p, true, "Reopen pull request"));
   if (actions.children.length) details.append(actions);
-  return el("div", { class: "pr-card" }, head, details);
+  const up = (pullsData.updates || []).find((u) => u.serverId === p.serverId && u.repo === p.repo && u.number === p.number);
+  return el("div", { class: "pr-card" }, head, details, up ? updateForm(p, up) : "");
+}
+
+function retryButton(free) {
+  const b = el("button", { type: "button", class: "small", title: free ? "Give auto-fix its tries back and start a fix now if checks are failing" : "Available when the agent is not working" }, "Reset auto-fix and try again");
+  b.disabled = !free;
+  b.addEventListener("click", () => guarded(b, async () => {
+    const tail = thread[thread.length - 1];
+    await api("POST", "/api/sessions/" + encodeURIComponent(tail.s.id) + "/autofix/retry", {});
+    await refreshPulls();
+  }));
+  return b;
 }
 
 function handButton(label, message, free) {
@@ -145,10 +162,22 @@ function proposalCard(p) {
     await refreshLinks();
   }));
   later.addEventListener("click", () => { dismiss(proposalKey(p)); renderPulls(); });
-  return el("div", { class: "pr-card propose" },
+  const card = el("div", { class: "pr-card propose" },
     el("div", { class: "pr-ask" }, "Open a pull request for ", el("strong", {}, p.repo), "? ",
       el("span", { class: "muted" }, "Branch "), el("code", {}, p.branch), el("span", { class: "muted" }, " into " + (p.base || "its default branch") + ".")),
     title, el("label", { class: "pr-base muted" }, "Into branch", base), more, el("div", { class: "pr-actions" }, open, later));
+  // The card is kept between refreshes so what you typed is not lost, but a later turn
+  // can write a better title and description. Fields you have not touched follow the
+  // newest text; one you edited stays as you left it.
+  let offered = { title: p.title, body: p.body, base: p.base || "" };
+  card.sync = (q) => {
+    const next = { title: q.title, body: q.body, base: q.base || "" };
+    if (title.value === offered.title) title.value = next.title;
+    if (body.value === offered.body) body.value = next.body;
+    if (base.value === offered.base) base.value = next.base;
+    offered = next;
+  };
+  return card;
 }
 
 // A branch you said "not now" to stays one click away.
@@ -166,6 +195,7 @@ function laterButton(p) {
 function renderPulls() {
   const box = $("pulls");
   if (!box || pullsFor !== selectedRoot) return;
+  const stick = typeof nearBottom === "function" ? nearBottom() : false;
   const hide = dismissed();
   const tail = thread && thread[thread.length - 1];
   const idle = tail && isFinished(tail.s.status);
@@ -178,11 +208,14 @@ function renderPulls() {
     else {
       const key = proposalKey(p);
       if (!proposalEls.has(key)) proposalEls.set(key, proposalCard(p));
+      else proposalEls.get(key).sync(p);
       cards.push(proposalEls.get(key));
     }
   }
   if (later.length) cards.push(el("div", { class: "pr-later" }, ...later));
   box.replaceChildren(...cards);
+  if (typeof renderSidePRs === "function") renderSidePRs(pullsData);
+  if (stick && cards.length && typeof scrollToBottom === "function") scrollToBottom();
 }
 
 function stateButton(p, open, label) {
@@ -286,6 +319,7 @@ async function setParentChat(parent) {
 // pushed, and a note; the new chat is told what happened here.
 $("s-fork").addEventListener("click", () => guarded($("s-fork"), async () => {
   const tail = thread[thread.length - 1];
+  if (!tail) return;
   const f = await api("GET", "/api/sessions/" + encodeURIComponent(tail.s.id) + "/fork");
   await openNew({
     task: "", repos: f.repos.map((r) => ({ ...r })), forkFrom: f.id,
@@ -304,6 +338,106 @@ function autoFixRow() {
     pullsData.autoFix = r.autoFix;
   }));
   return el("label", { class: "pr-auto" }, box,
-    el("span", {}, " Fix failing checks automatically"),
-    el("span", { class: "muted" }, " · Unire reads why they failed and asks the agent to fix it, up to " + (pullsData.maxFix || 3) + " tries per pull request."));
+    el("span", { class: "pr-auto-text" },
+      el("span", { class: "pr-auto-title" }, "Fix failing checks and keep the branch up to date"),
+      el("span", { class: "muted pr-auto-sub" }, "Unire reads why they failed and asks the agent to fix it, up to " + (pullsData.maxFix || 4) + " tries per pull request, starting over each time you reply.")));
+}
+
+// A later turn pushed to this pull request's branch, so the pull request already has the
+// new commits; its title and description are what went stale. This offers the new text,
+// written from the turn that pushed, for you to look at and apply.
+function updateForm(p, up) {
+  const key = pullKey(p) + "/" + up.title + "/" + up.body.length;
+  if (updateEls.has(key)) return updateEls.get(key);
+  const title = el("input", { type: "text", value: up.title, maxlength: "250", "aria-label": "New pull request title" });
+  const body = el("textarea", { rows: "6", maxlength: "20000", "aria-label": "New pull request description" });
+  body.value = up.body;
+  const apply = el("button", { type: "button", class: "primary small" }, "Update the pull request's text");
+  apply.addEventListener("click", () => guarded(apply, async () => {
+    const tail = thread[thread.length - 1];
+    await api("POST", "/api/sessions/" + encodeURIComponent(tail.s.id) + "/pulls/update",
+      { serverId: p.serverId, repo: p.repo, number: p.number, title: title.value, body: body.value });
+    updateEls.delete(key);
+    await refreshPulls();
+  }));
+  const box = el("details", { class: "pr-update" },
+    el("summary", {}, "Later work was added to this branch. Update the title and description to match?"),
+    title, body, el("div", { class: "pr-actions" }, apply));
+  updateEls.set(key, box);
+  return box;
+}
+
+// ---- cross-repo pull requests overview ----
+let prOverviewState = "all"; // "all", "open", "merged", "closed"
+
+function initPullsOverview() {
+  const toolbar = document.querySelector("#view-prs .prs-toolbar");
+  if (!toolbar) return;
+  toolbar.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-pr-state]");
+    if (!btn) return;
+    prOverviewState = btn.dataset.prState;
+    toolbar.querySelectorAll("[data-pr-state]").forEach((b) => {
+      const active = b === btn;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-selected", String(active));
+    });
+    renderPullsOverview();
+  });
+  const search = $("prs-search");
+  if (search) search.addEventListener("input", renderPullsOverview);
+  const refresh = $("prs-refresh");
+  if (refresh) refresh.addEventListener("click", () => guarded(refresh, openPullsOverview));
+}
+initPullsOverview();
+
+async function openPullsOverview() {
+  stopPolling();
+  show("prs");
+  await refreshSidebar();
+  renderPullsOverview();
+}
+
+function renderPullsOverview() {
+  const listEl = $("prs-list");
+  if (!listEl) return;
+  const q = ($("prs-search") ? $("prs-search").value : "").trim().toLowerCase();
+  const rows = [];
+  for (const s of sideList || []) {
+    for (const p of s.pulls || []) {
+      const state = p.state || "open";
+      if (prOverviewState !== "all" && state !== prOverviewState) continue;
+      if (q && !(p.repo + " " + p.title + " " + p.branch + " " + (p.base || "") + " " + s.task + " #" + p.number).toLowerCase().includes(q)) continue;
+      rows.push({ s, p, state });
+    }
+  }
+  const rank = { open: 0, merged: 1, closed: 2 };
+  rows.sort((a, b) => (rank[a.state] ?? 3) - (rank[b.state] ?? 3) || lastTouched(b.s) - lastTouched(a.s));
+
+  if (!rows.length) {
+    listEl.replaceChildren(el("p", { class: "muted" },
+      q || prOverviewState !== "all" ? "No pull requests match this filter." : "No pull requests opened from your chats yet."));
+    return;
+  }
+
+  listEl.replaceChildren(...rows.map(({ s, p, state }) => {
+    const chatBtn = el("button", { type: "button", class: "ghost compact" }, "Open chat →");
+    chatBtn.addEventListener("click", () => guarded(chatBtn, async () => {
+      await openSession(s.id);
+      if (typeof setSidePanelOpen === "function") setSidePanelOpen(true);
+      if (typeof selectSideTab === "function") selectSideTab("prs");
+    }));
+    const extIcon = el("span", { class: "btn-icon", "aria-hidden": "true" });
+    extIcon.innerHTML = iconSvg("external");
+    const extLink = el("a", { class: "button ghost compact", href: p.url, target: "_blank", rel: "noopener noreferrer" }, "Git server", extIcon);
+
+    return el("div", { class: "pr-overview-card " + state },
+      el("div", { class: "pr-head" },
+        el("a", { class: "pr-title", href: p.url, target: "_blank", rel: "noopener noreferrer" }, "#" + p.number + " " + p.title),
+        el("span", { class: "pr-state " + state }, state)),
+      el("div", { class: "pr-overview-meta" },
+        el("span", {}, p.repo + " · ", el("code", {}, p.branch), p.base ? " → " + p.base : ""),
+        el("span", {}, s.task + " · " + ago(lastTouched(s)))),
+      el("div", { class: "pr-actions" }, chatBtn, extLink));
+  }));
 }

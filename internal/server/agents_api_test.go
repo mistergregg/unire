@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -208,6 +209,9 @@ func TestLastSignInOutputIsKeptCleanedAndOwnerOnly(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for started.count() == 0 && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
+	}
+	if started.count() == 0 {
+		t.Fatal("terminal process never started")
 	}
 	started.get(0).in <- []byte("\x1b[31mFailed to sign in. Message: needs GOOGLE_CLOUD_PROJECT\x1b[0m\r\nhttps://accounts.google.com/o/oauth2/v2/auth?state=SECRETSTATE\r\ncode 4/0AeanS0Zq2x9abcDEFghiJKL\r\n")
 	if _, _, err := c.Read(ctx); err != nil { // wait until the browser has received it
@@ -473,6 +477,104 @@ func TestClosingTheTerminalForgetsCachedSignInState(t *testing.T) {
 	for _, a := range list {
 		if a["id"] == "claude" && a["loggedIn"] != true {
 			t.Errorf("after the sign-in terminal closed, the page should show the new state: %v", a["loggedIn"])
+		}
+	}
+}
+
+type blockingStatusRunner struct {
+	fakeRunner
+	gate  chan struct{}
+	calls *int
+	mu    *sync.Mutex
+}
+
+func (r blockingStatusRunner) RunOnce(ctx context.Context, argv []string) (string, bool, error) {
+	if argv[0] == "claude" && r.gate != nil {
+		r.mu.Lock()
+		*r.calls++
+		r.mu.Unlock()
+		select {
+		case <-r.gate:
+		case <-ctx.Done():
+			return "", false, ctx.Err()
+		}
+	}
+	return r.fakeRunner.RunOnce(ctx, argv)
+}
+
+func TestExpiredStatusRefreshesInBackgroundAndCoalesces(t *testing.T) {
+	e := newEnv(t)
+	e.setup()
+	var nowUnix atomic.Int64
+	nowUnix.Store(1794870000)
+	e.srv.now = func() time.Time { return time.Unix(nowUnix.Load(), 0) }
+
+	e.box.setStatus(map[string]statusResult{
+		"claude": {`{"loggedIn": false}`, true},
+		"codex":  {"Not logged in", true},
+		"sh":     {"", false},
+	})
+	code, _ := e.do("GET", "/api/agents", nil)
+	if code != 200 {
+		t.Fatalf("initial agents = %d", code)
+	}
+
+	// Expire the cache and make the next claude check block on gate.
+	nowUnix.Add(int64((statusTTL + time.Minute) / time.Second))
+	e.box.setStatus(map[string]statusResult{
+		"claude": {`{"loggedIn": true}`, true},
+		"codex":  {"Not logged in", true},
+		"sh":     {"", false},
+	})
+	gate := make(chan struct{})
+	var mu sync.Mutex
+	calls := 0
+	e.srv.runnerFactory = func(Sandbox) runner.Runner {
+		return blockingStatusRunner{fakeRunner: fakeRunner{box: e.box}, gate: gate, calls: &calls, mu: &mu}
+	}
+
+	// Two concurrent GET /api/agents calls must return immediately with cached status
+	// and coalesce onto a single background refresh.
+	done := make(chan int, 2)
+	start := time.Now()
+	for range 2 {
+		go func() {
+			resp, err := e.c.Get(e.ts.URL + "/api/agents")
+			if err != nil {
+				done <- 0
+				return
+			}
+			io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+			done <- resp.StatusCode
+		}()
+	}
+	for range 2 {
+		if c := <-done; c != 200 {
+			t.Fatalf("stale GET /api/agents = %d", c)
+		}
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("stale GET /api/agents blocked for %v; want immediate return", elapsed)
+	}
+
+	// Release the background check and verify the updated status appears once done.
+	close(gate)
+	e.srv.signins.wg.Wait()
+
+	mu.Lock()
+	gotCalls := calls
+	mu.Unlock()
+	if gotCalls != 1 {
+		t.Errorf("concurrent background refresh ran %d times; want 1", gotCalls)
+	}
+
+	_, body := e.do("GET", "/api/agents", nil)
+	var list []map[string]any
+	json.Unmarshal([]byte(body), &list)
+	for _, a := range list {
+		if a["id"] == "claude" && a["loggedIn"] != true {
+			t.Errorf("after background refresh, claude loggedIn = %v, want true", a["loggedIn"])
 		}
 	}
 }

@@ -15,7 +15,9 @@ The controller needs `/var/run/docker.sock` to start sandboxes. Access to that s
 The GitHub Action in `.github/workflows/docker.yml` publishes two images when `main` changes:
 
 - `ghcr.io/mistergregg/unire` is the controller (the dashboard).
-- `ghcr.io/mistergregg/unire-sandbox` is the sandbox each session runs in (git, the Claude Code, Codex and Antigravity CLIs, and developer tools: Go, linters, language servers and a headless Chromium). It is large, roughly 4 GB on disk, because of the agents and tools; Unire pulls it on start-up and keeps it current (it checks at most every 30 minutes, before a session or a sign-in starts), so you only update the `unire` container.
+- `ghcr.io/mistergregg/unire-sandbox` is the sandbox each session runs in (git, the Claude Code, Codex, Grok and Antigravity CLIs, and developer tools: Go, linters, language servers and a headless Chromium). It is large, roughly 4 GB on disk, because of the agents and tools; Unire pulls it on start-up and keeps it current (it checks at most every 30 minutes, before a session or a sign-in starts), so you only update the `unire` container.
+
+Optional add-ons (3D modelling, electronics and CAD/CAM) are not published images: when you turn them on in Settings, Unire builds one image with them on top of the sandbox image, on your server. See [addons.md](addons.md).
 
 If pulling fails with "unauthorized", open the package on GitHub (Packages, then Package settings) and set its visibility to public.
 
@@ -24,7 +26,7 @@ If pulling fails with "unauthorized", open the package on GitHub (Packages, then
 1. Copy `deploy/unraid/unire.xml` to `/boot/config/plugins/dockerMan/templates-user/unire.xml` on the server.
 2. In the Docker tab press Add Container, pick the `unire` template, and press Apply. The defaults are fine: port 8080, data in `/mnt/user/appdata/unire`.
 3. Open the WebUI and set the owner password.
-4. Sign the agents in, from the dashboard. Open the **Agents** tab and press **Sign in** on Claude Code, Codex or Antigravity CLI. A terminal opens in the browser running that agent's own login. It shows a link (and for Codex a one-time code): open the link on any device, sign in with your subscription, and paste any code back with Ctrl+Shift+V. The login is saved in the `unire-creds-claude` volume and shared by every session, and the badge on the page turns to "signed in". Close the terminal when you are done. There is no need to use the Unraid terminal.
+4. Sign the agents in, from the dashboard. Open the **Agents** tab and press **Sign in** on Claude Code, Codex, Grok or Antigravity CLI. A terminal opens in the browser running that agent's own login. It shows a link (and for Codex a one-time code): open the link on any device, sign in with your subscription, and paste any code back with Ctrl+Shift+V. The login is saved in the `unire-creds-claude` volume and shared by every session, and the badge on the page turns to "signed in". Close the terminal when you are done. There is no need to use the Unraid terminal.
 5. Add a git server under Git servers. Use the server's IP address and port, for example `http://192.168.0.10:3000`, because sandboxes cannot look up Unraid container names. A git server on your LAN works in every network mode: the git server of each repo in a session is always allowed. For Gitea, create the token under Settings, Applications and give it repository Read and Write, user Read and organization Read. (A repository-only token also works, but Unire cannot show whose token it is.) If the test fails, the message includes the server's own reason, for example a missing permission, or a note that a proxy or firewall in front of the server is blocking Unire.
 6. Press New session.
 
@@ -36,7 +38,9 @@ docker compose -f deploy/docker-compose.yml up -d
 
 ## Backups
 
-Copy the data folder (`unire.db` and `master.key`), or use Settings, Download backup. The key decrypts your saved tokens, so treat the backup as secret. If you set `UNIRE_MASTER_KEY`, the key is not in the data folder and you must keep it yourself; losing it makes saved tokens unreadable (you would re-enter them).
+Copy the data folder (`unire.db`, `master.key` and `attachments/`), or use Settings, Download backup. The backup zip includes the database, any files attached to messages, and the key file. The key decrypts your saved tokens, so treat the backup as secret. If you set `UNIRE_MASTER_KEY`, the key is not in the data folder and you must keep it yourself; losing it makes saved tokens unreadable (you would re-enter them).
+
+To restore from a backup, stop Unire and unzip the archive into your data folder (`/data`). The database (`unire.db`) and `master.key` go in the root of the data folder, and attachments go back under `attachments/` (`attachments/<session id>/<file>`).
 
 ## Updating
 

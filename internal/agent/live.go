@@ -26,6 +26,15 @@ type Steer struct {
 	// Promote: the message with this ID was already sent and is waiting; make the
 	// agent take it now. Text is not used.
 	Promote bool
+	// Files are copied into the sandbox before the agent is given the message
+	// (images the owner attached, which Text names).
+	Files []File
+}
+
+// File is a file on the host to copy into the sandbox.
+type File struct {
+	From string // host path
+	To   string // sandbox path
 }
 
 // Message states, shown next to the message in the conversation.
@@ -61,8 +70,11 @@ type LiveOptions struct {
 	Prompt string
 	Mode   string
 	Ref    string // a conversation id Unire chose (for agents that accept one)
-	Resume string // the agent's own conversation id, to carry on after a restart
-	Dir    string // the working directory the agent works in
+	Resume string // the agent's own conversation id, to carry on (a reply, or a restart)
+	// Fallback is the prompt to use if that conversation cannot be carried on (it was
+	// lost): it tells a fresh agent what happened so far.
+	Fallback string
+	Dir      string // the working directory the agent works in
 }
 
 // Live is implemented by agents that can be steered.

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/mistergregg/unire/internal/session"
@@ -92,6 +93,7 @@ type Session struct {
 	ID           string
 	Task         string
 	Agent        string
+	Model        string // model chosen for this turn; empty means the agent's default
 	Mode         string
 	Prompt       string
 	Branch       string
@@ -105,20 +107,21 @@ type Session struct {
 	UpstreamSeen int    // how many finished turns of that conversation it has been told about
 	AutoFix      bool   // start a fix by itself when the conversation's pull request has failing checks (kept on the first session)
 	AutoFixSet   bool   // CreateSession: AutoFix was chosen on purpose (otherwise the default, on, applies)
+	AgentConv    string // the agent's own conversation id (its session or thread) for this turn, to carry it on
 	Repos        []RepoRef
 	CreatedAt    time.Time
 	StartedAt    time.Time // zero until it starts
 	FinishedAt   time.Time // zero until it ends
 }
 
-const sessionCols = `id, task, agent, mode, prompt, branch, status, error, repos, created_at, started_at, finished_at, network, memory, parent_id, forked_from, upstream_id, upstream_seen, auto_fix`
+const sessionCols = `id, task, agent, mode, prompt, branch, status, error, repos, created_at, started_at, finished_at, network, memory, parent_id, forked_from, upstream_id, upstream_seen, auto_fix, agent_conv, model`
 
 func scanSession(sc interface{ Scan(...any) error }) (Session, error) {
 	var x Session
 	var repos string
 	var created, started, finished int64
 	var mem, autoFix int
-	if err := sc.Scan(&x.ID, &x.Task, &x.Agent, &x.Mode, &x.Prompt, &x.Branch, &x.Status, &x.Error, &repos, &created, &started, &finished, &x.Network, &mem, &x.ParentID, &x.ForkedFrom, &x.UpstreamID, &x.UpstreamSeen, &autoFix); err != nil {
+	if err := sc.Scan(&x.ID, &x.Task, &x.Agent, &x.Mode, &x.Prompt, &x.Branch, &x.Status, &x.Error, &repos, &created, &started, &finished, &x.Network, &mem, &x.ParentID, &x.ForkedFrom, &x.UpstreamID, &x.UpstreamSeen, &autoFix, &x.AgentConv, &x.Model); err != nil {
 		return x, err
 	}
 	x.Memory = mem != 0
@@ -149,8 +152,8 @@ func (s *Store) CreateSession(x Session) error {
 	if x.Memory {
 		mem = 1
 	}
-	_, err = s.db.Exec(`INSERT INTO sessions (`+sessionCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?)`,
-		x.ID, x.Task, x.Agent, x.Mode, x.Prompt, x.Branch, StatusQueued, "", string(b), s.now().Unix(), x.Network, mem, x.ParentID, x.ForkedFrom, x.UpstreamID, x.UpstreamSeen, autoFixInt(x))
+	_, err = s.db.Exec(`INSERT INTO sessions (`+sessionCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		x.ID, x.Task, x.Agent, x.Mode, x.Prompt, x.Branch, StatusQueued, "", string(b), s.now().Unix(), x.Network, mem, x.ParentID, x.ForkedFrom, x.UpstreamID, x.UpstreamSeen, autoFixInt(x), x.AgentConv, x.Model)
 	return err
 }
 
@@ -237,6 +240,10 @@ func (s *Store) Events(sessionID string, after int64, limit int) ([]Event, error
 	if err != nil {
 		return nil, err
 	}
+	return scanEvents(rows)
+}
+
+func scanEvents(rows *sql.Rows) ([]Event, error) {
 	defer rows.Close()
 	var out []Event
 	for rows.Next() {
@@ -249,6 +256,70 @@ func (s *Store) Events(sessionID string, after int64, limit int) ([]Event, error
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// EventsByKind returns every event of sessionID whose kind is in kinds, oldest first.
+// Unlike Events, it is not truncated by unrelated log or network lines.
+func (s *Store) EventsByKind(sessionID string, kinds ...string) ([]Event, error) {
+	if len(kinds) == 0 {
+		return nil, nil
+	}
+	placeholders := make([]string, len(kinds))
+	args := make([]any, 0, 1+len(kinds))
+	args = append(args, sessionID)
+	for i, k := range kinds {
+		placeholders[i] = "?"
+		args = append(args, k)
+	}
+	q := `SELECT id, ts, kind, text FROM session_events WHERE session_id = ? AND kind IN (` + strings.Join(placeholders, ",") + `) ORDER BY id`
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	return scanEvents(rows)
+}
+
+// PushEvents returns the log events recording pushed branches for sessionID, oldest first.
+func (s *Store) PushEvents(sessionID string) ([]Event, error) {
+	rows, err := s.db.Query(`SELECT id, ts, kind, text FROM session_events
+		WHERE session_id = ? AND kind = 'log' AND (text LIKE '%: pushed %' OR text LIKE '%: also pushed %')
+		ORDER BY id`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return scanEvents(rows)
+}
+
+const maxThread = 100 // a guard against a loop, far more than anyone replies
+
+// Thread returns every session of the conversation that id belongs to, first to last.
+func (s *Store) Thread(id string) ([]Session, error) {
+	x, ok, err := s.Session(id)
+	if err != nil || !ok {
+		return nil, err
+	}
+	for i := 0; i < maxThread && x.ParentID != ""; i++ {
+		p, ok, err := s.Session(x.ParentID)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			break // the earlier turns were deleted
+		}
+		x = p
+	}
+	out := []Session{x}
+	for len(out) < maxThread {
+		c, ok, err := s.ChildOf(x.ID)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			break
+		}
+		out, x = append(out, c), c
+	}
+	return out, nil
 }
 
 // BranchTaken reports whether any session already uses this branch name.
@@ -392,4 +463,63 @@ func (s *Store) SetAutoFix(rootID string, on bool) error {
 	}
 	_, err := s.db.Exec(`UPDATE sessions SET auto_fix = ? WHERE id = ?`, v, rootID)
 	return err
+}
+
+// SetAgentConv records the agent's own conversation id for a turn.
+func (s *Store) SetAgentConv(id, conv string) error {
+	_, err := s.db.Exec(`UPDATE sessions SET agent_conv = ? WHERE id = ?`, conv, id)
+	return err
+}
+
+// LastOwnerEvent is when the owner last said something to a session while it ran (a
+// message to the agent, or an answer to its question), or the zero time if never.
+func (s *Store) LastOwnerEvent(id string) (time.Time, error) {
+	var ts int64
+	err := s.db.QueryRow(`SELECT COALESCE(MAX(ts), 0) FROM session_events WHERE session_id = ? AND kind IN ('steer', 'answer')`, id).Scan(&ts)
+	if err != nil || ts == 0 {
+		return time.Time{}, err
+	}
+	return time.Unix(ts, 0), nil
+}
+
+// LastOwnerEvents returns the latest steer/answer timestamp for each of ids,
+// in as few queries as possible. Sessions without one are left out of the map.
+// ids keeps the scan on the (session_id, id) index instead of the whole table.
+func (s *Store) LastOwnerEvents(ids []string) (map[string]time.Time, error) {
+	out := map[string]time.Time{}
+	const chunk = 400 // well under SQLite's bound-parameter limit
+	for len(ids) > 0 {
+		n := min(chunk, len(ids))
+		batch, rest := ids[:n], ids[n:]
+		ids = rest
+		placeholders := make([]string, len(batch))
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			placeholders[i], args[i] = "?", id
+		}
+		q := `SELECT session_id, MAX(ts) FROM session_events
+			WHERE session_id IN (` + strings.Join(placeholders, ",") + `) AND kind IN ('steer', 'answer')
+			GROUP BY session_id`
+		if err := func() error {
+			rows, err := s.db.Query(q, args...)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var id string
+				var ts int64
+				if err := rows.Scan(&id, &ts); err != nil {
+					return err
+				}
+				if ts > 0 {
+					out[id] = time.Unix(ts, 0)
+				}
+			}
+			return rows.Err()
+		}(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }

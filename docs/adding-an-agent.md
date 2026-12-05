@@ -20,7 +20,9 @@ Run the real CLI's `--help` in the image and write down:
 ## 3. Write `internal/agent/<name>.go`
 
 ```go
-type myagent struct{}
+type myagent struct {
+	Model string // the model the owner chose; empty means the CLI's own default
+}
 
 func init() { Register(myagent{}) }
 
@@ -35,21 +37,26 @@ func (myagent) Info() Info {
 		LoginArgv:  []string{"myagent", "login"},
 		StatusArgv: []string{"myagent", "whoami"},
 		LoggedIn:   func(out string, ok bool) bool { return ok && !strings.Contains(out, "not logged in") },
+		Models:     []string{"model-a", "model-b"}, // names the CLI accepts, offered in the model picker
 		Verified:   Verified{}, // fill in only what you have actually checked with a real account
 	}
 }
 
 func (myagent) Hosts() []string { return []string{"api.example.com"} }
 
-func (myagent) Command(prompt, mode, ref string) ([]string, error) { /* argv for hands-off and ask-first */ }
+func (a myagent) WithModel(model string) Adapter { a.Model = model; return a }
+
+func (a myagent) Command(prompt, mode, ref string) ([]string, error) { /* argv for hands-off and ask-first; add --model a.Model only when it is set */ }
 func (myagent) FollowUp(prompt, mode, ref string) ([]string, bool)  { return nil, false }
 ```
+
+**Models.** The owner can pick a model per message (a new chat or a reply). Unire hands it to the adapter through `WithModel` before it builds any command, so `Command`, `FollowUp`, `StreamCommand` and `StartLive` all read it from the adapter. Leave the argv exactly as it was when `Model` is empty: that is everyone who never picks one. List in `Models` a fallback set of names the CLI accepts; when the CLI can report its current models without running a turn (`ModelsArgv` and `ParseModels`, set `ModelsRequireLogin: true` if it needs sign-in first), Unire refreshes and caches that list in the background so new models appear automatically. The owner can still type another name, which Unire checks (`ValidateModel`: letters, digits, `.` `-` `:` `/`, 64 characters at most) before it reaches a command line.
 
 `Verified` is shown to the owner. Leave a field `false` until you have run the real thing: `Unattended` after a real unattended session worked, `Status` after you saw the status command report both states, `Hosts` after you measured the hosts a real session contacts (the session log lists them as "connected to ..."). An agent whose sign-in check is not verified never blocks a launch.
 
 ## 4. Test
 
-Add argv tests next to the others in `internal/agent/agents_test.go`: every mode, a dash-leading prompt, and `FollowUp`. `TestAgentsAreCompleteAndSorted` checks the metadata and `TestUnverifiedAgentsSaySo` keeps you honest about `Verified`.
+Add argv tests next to the others in `internal/agent/agents_test.go`: every mode, a dash-leading prompt, `FollowUp`, and each of them with and without a model. `TestAgentsAreCompleteAndSorted` checks the metadata and `TestUnverifiedAgentsSaySo` keeps you honest about `Verified`.
 
 ## What you get
 
@@ -58,7 +65,7 @@ The agent appears on the **Agents** page with its sign-in state and a **Sign in*
 ## Not agents
 
 - **Ollama** runs models; it is not an agent. It would be a model backend for an agent that can use one (Claude Code and Codex can), configured per agent. Not built yet.
-- **Antigravity** is an agent now (`internal/agent/antigravity.go`). Its sign-in works in the terminal (Google link, then paste the code). Not yet checked with a signed-in account: where it keeps its login, and whether that survives into unattended sessions.
+- **Antigravity** is an agent now (`internal/agent/antigravity.go`). Its sign-in works in the terminal (Google link, then paste the code), and the login survives into unattended sessions: signed-in runs have read files and images, used every unire tool, been steered (Send and Send now), carried on their conversation in a reply, and committed and pushed. Still unconfirmed: which saved file the sign-in check should look for (Agents, Inspect lists them, without the run logs), and the hosts it needs in agent-only mode.
 
 ## Showing what the agent is doing (optional)
 
@@ -71,6 +78,12 @@ event, the final answer. A line that is not part of the stream is passed
 through unchanged, and if the stream has no final answer the last thing the
 agent wrote is used, so a parser that misses something never hides the answer.
 Claude Code and Antigravity do this today.
+
+## Usage limits (optional)
+
+If the CLI reports how much of its usage limits is used, parse it into an
+`agent.AgentUsage` and set `Event.Usage`; the chat pages then show what is left.
+See [usage-limits.md](usage-limits.md).
 
 ## Updating an agent's version
 

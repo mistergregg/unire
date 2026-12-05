@@ -19,7 +19,7 @@ import (
 // after a few tries per pull request, so a failure the agent cannot fix cannot loop.
 
 const (
-	maxAutoFix   = 3
+	maxAutoFix   = 4
 	autoFixEvery = time.Minute
 )
 
@@ -87,6 +87,14 @@ func (s *Server) autoFixConversation(ctx context.Context, rootID string) bool {
 	}
 	for i, v := range views {
 		rec := recs[i]
+		if v.State == "open" {
+			switch s.keepPullCurrent(ctx, last, v) {
+			case keepStarted:
+				return true // one turn per conversation at a time
+			case keepUpdated:
+				continue // its checks run again: look at them next time
+			}
+		}
 		switch {
 		case v.State != "open", v.Summary != "failure", v.Pending, v.HeadSHA == "":
 			continue // not failing, or not finished (the logs would be incomplete)
@@ -102,7 +110,7 @@ func (s *Server) autoFixConversation(ctx context.Context, rootID string) bool {
 			v.Number, try, maxAutoFix, s.pulls.FailureMessage(ctx, v))
 		// Recorded first, so a start that is slow or fails is never repeated for this commit.
 		_ = s.store.RecordFixAttempt(rec.ServerID, rec.Repo, rec.Number, v.HeadSHA)
-		if _, err := s.startReply(ctx, last, prompt, ""); err != nil {
+		if _, err := s.startReply(ctx, last, prompt, "", nil, nil); err != nil { // nil model: the same agent keeps its model
 			log.Printf("automatic fix of %s#%d could not start: %v", rec.Repo, rec.Number, err)
 			return false
 		}
@@ -133,6 +141,28 @@ func (s *Server) setAutoFix(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"autoFix": req.On, "maxFix": maxAutoFix})
+}
+
+// retryAutoFix is the "reset and try again" button: the conversation's pull requests get
+// their automatic fix tries back, the current commit included, and a fix starts now if
+// one is failing and the agent is free (otherwise the next look starts it).
+func (s *Server) retryAutoFix(w http.ResponseWriter, r *http.Request) {
+	x, ok := s.lookupSession(w, r)
+	if !ok {
+		return
+	}
+	thread, err := s.threadOf(x.ID)
+	if err != nil || len(thread) == 0 {
+		serverError(w)
+		return
+	}
+	root := thread[0].ID
+	if err := s.store.RetryFixes(root); err != nil {
+		serverError(w)
+		return
+	}
+	started := s.autoFixConversation(r.Context(), root)
+	writeJSON(w, http.StatusOK, map[string]any{"started": started})
 }
 
 // getPullFailure gives the message for the owner's "fix the checks" button: why the

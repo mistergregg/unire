@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 
@@ -17,43 +18,32 @@ import (
 // A conversation is a chain of sessions: the first one, then one per reply.
 // Each reply is a new run that starts from the branch the one before pushed.
 
-const maxThread = 100 // a guard against a loop, far more than anyone replies
-
 // threadOf returns every session of the conversation that id belongs to, first to last.
-func (s *Server) threadOf(id string) ([]store.Session, error) {
-	x, ok, err := s.store.Session(id)
-	if err != nil || !ok {
-		return nil, err
-	}
-	for i := 0; i < maxThread && x.ParentID != ""; i++ {
-		p, ok, err := s.store.Session(x.ParentID)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			break // the earlier turns were deleted
-		}
-		x = p
-	}
-	out := []store.Session{x}
-	for len(out) < maxThread {
-		c, ok, err := s.store.ChildOf(x.ID)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			break
-		}
-		out, x = append(out, c), c
-	}
-	return out, nil
-}
+func (s *Server) threadOf(id string) ([]store.Session, error) { return s.store.Thread(id) }
 
 // viewWithPushed is toView plus the repos the session pushed a branch to.
 func (s *Server) viewWithPushed(x store.Session) sessionView {
 	v := toView(x)
-	if events, err := s.store.Events(x.ID, 0, 5000); err == nil {
+	if events, err := s.store.PushEvents(x.ID); err == nil {
 		v.Pushed = pushedFrom(events, x.Repos)
+	}
+	if prs, err := s.store.PullRequests(x.ID); err == nil && len(prs) > 0 {
+		for _, pr := range prs {
+			state := pr.State
+			if state == "" {
+				state = "open"
+			}
+			v.Pulls = append(v.Pulls, SessionPR{
+				ServerID: pr.ServerID,
+				Repo:     pr.Repo,
+				Number:   pr.Number,
+				Title:    pr.Title,
+				URL:      pr.URL,
+				State:    state,
+				Branch:   pr.Branch,
+				Base:     pr.Base,
+			})
+		}
 	}
 	return v
 }
@@ -98,8 +88,32 @@ func replyFail(code int, msg string) error { return replyError{code, msg} }
 
 // startReply starts the next turn of the conversation that x ends. It is the one path
 // for a reply the owner types and for one Unire starts itself (see autofix.go).
-func (s *Server) startReply(ctx context.Context, x store.Session, prompt, agentID string) (store.Session, error) {
+// A nil model means none was given: the same agent keeps the model of the turn before,
+// and another agent starts from the model saved for it on the Agents page. An empty
+// one asks for that saved model, or the CLI's own default when none is saved.
+func (s *Server) startReply(ctx context.Context, x store.Session, prompt, agentID string, model *string, images []sessions.Attachment) (store.Session, error) {
+	return s.startReplyWith(ctx, x, prompt, agentID, model, images, replyExtra{})
+}
+
+// replyExtra is what a turn Unire starts itself can add to a reply: text the agent is
+// told before the message (not shown as what the owner wrote), lines for the activity
+// log, and the scheduled task it runs for.
+type replyExtra struct {
+	Preamble   string
+	Notes      []string
+	Automation string
+}
+
+// startReplyWith is startReply with extra.
+func (s *Server) startReplyWith(ctx context.Context, x store.Session, prompt, agentID string, model *string, images []sessions.Attachment, extra replyExtra) (store.Session, error) {
 	prompt = strings.TrimSpace(prompt)
+	var chosen string
+	if model != nil {
+		chosen = strings.TrimSpace(*model)
+		if err := agent.ValidateModel(chosen); err != nil {
+			return store.Session{}, replyFail(http.StatusBadRequest, err.Error())
+		}
+	}
 	switch {
 	case prompt == "" || len(prompt) > 20000:
 		return store.Session{}, replyFail(http.StatusBadRequest, "write a message (20,000 characters max)")
@@ -116,6 +130,12 @@ func (s *Server) startReply(ctx context.Context, x store.Session, prompt, agentI
 	if agentID == "" {
 		agentID = x.Agent
 	}
+	if model == nil && agentID == x.Agent {
+		chosen = x.Model // the same agent carries on with the model it used
+	}
+	if chosen == "" {
+		chosen = s.agentDefaultModel(agentID)
+	}
 	ad, err := agent.Get(agentID)
 	if err != nil {
 		return store.Session{}, replyFail(http.StatusBadRequest, err.Error())
@@ -125,7 +145,7 @@ func (s *Server) startReply(ctx context.Context, x store.Session, prompt, agentI
 	}
 	// Build on the branch the last turn pushed; a repo it left alone starts as before.
 	pushed := map[string]bool{}
-	if events, err := s.store.Events(x.ID, 0, 5000); err == nil {
+	if events, err := s.store.PushEvents(x.ID); err == nil {
 		for _, name := range pushedFrom(events, x.Repos) {
 			pushed[name] = true
 		}
@@ -137,11 +157,13 @@ func (s *Server) startReply(ctx context.Context, x store.Session, prompt, agentI
 		}
 		refs[i] = ref
 	}
-	// A repo the owner now mentions (or one usually used with the repos here) joins
-	// the conversation. The repos already in it stay.
+	// A repo the owner now names in full joins the conversation; the repos already
+	// in it stay. Only a whole name counts here: a reply was seen cloning two
+	// unrelated repos because the message said "event" and "user", words in their
+	// names. (A new chat, which has no repos yet, also takes weaker matches.)
 	var picked []repopick.Candidate
 	if len(refs) < 10 {
-		picked = repopick.Auto(s.rankRepos(ctx, prompt, refs))
+		picked = repopick.Named(s.rankRepos(ctx, prompt, refs))
 		if room := 10 - len(refs); len(picked) > room {
 			picked = picked[:room]
 		}
@@ -157,19 +179,35 @@ func (s *Server) startReply(ctx context.Context, x store.Session, prompt, agentI
 	if !ok {
 		mode = s.networkMode()
 	}
+	// The same agent carries on its own saved conversation, so it remembers everything
+	// said and done in it; it hears only what happened since (another agent's turns).
+	// The full digest is the fallback if that conversation is gone, and what another
+	// agent is told.
+	resume, preamble, fallback := replyContext(thread, agentID, s.turnDigestText)
 	// A chat that follows a parent hears what the parent has done since it last looked.
-	preamble := replyPreamble(thread, s.lastAnswer)
 	rootSession := thread[0]
 	upSeen := rootSession.UpstreamSeen
 	if rootSession.UpstreamID != "" {
 		if text, n := s.upstreamUpdate(ctx, rootSession, false); text != "" {
 			preamble = text + "\n" + preamble
+			if fallback != "" {
+				fallback = text + "\n" + fallback
+			}
 			upSeen = n
 		}
 	}
+	if extra.Preamble != "" {
+		// First: the preamble ends with "The owner now writes:", right before the message.
+		preamble = extra.Preamble + preamble
+		if fallback != "" {
+			fallback = extra.Preamble + fallback
+		}
+	}
 	started, err := s.sessions.Start(sessions.Request{
-		Task: x.Task, Agent: agentID, Prompt: prompt, Preamble: preamble, Branch: sameAgentBranch(x, agentID),
-		Mode: agent.HandsOff, Network: mode, Memory: x.Memory, Repos: repos, Parent: x.ID, Notes: pickNotes(picked),
+		Task: x.Task, Agent: agentID, Model: chosen, Prompt: prompt, Preamble: preamble, Branch: replyBranch(x),
+		Mode: agent.HandsOff, Network: mode, Memory: x.Memory, Repos: repos, Parent: x.ID, Notes: append(extra.Notes, pickNotes(picked)...),
+		Resume: resume, FallbackPreamble: fallback,
+		Attachments: images, Automation: extra.Automation,
 	})
 	if err != nil {
 		return store.Session{}, replyFail(http.StatusBadRequest, err.Error())
@@ -186,13 +224,20 @@ func (s *Server) replyToSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Prompt string `json:"prompt"`
-		Agent  string `json:"agent"` // empty: the same agent
+		Prompt string    `json:"prompt"`
+		Agent  string    `json:"agent"`  // empty: the same agent
+		Model  *string   `json:"model"`  // omitted: the same agent keeps its last model; empty: the agent's saved default
+		Images []imageIn `json:"images"` // attached to the message
 	}
-	if !readJSON(w, r, &req) {
+	if !readMessage(w, r, &req) {
 		return
 	}
-	started, err := s.startReply(r.Context(), x, req.Prompt, req.Agent)
+	images, err := decodeImages(req.Images)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	started, err := s.startReply(r.Context(), x, req.Prompt, req.Agent, req.Model, images)
 	if err != nil {
 		var re replyError
 		if errors.As(err, &re) {
@@ -202,6 +247,12 @@ func (s *Server) replyToSession(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	// The owner is working on it again: automatic fixes get their full tries back.
+	if thread, err := s.threadOf(x.ID); err == nil && len(thread) > 0 {
+		if err := s.store.ResetFixAttempts(thread[0].ID); err != nil {
+			log.Printf("resetting automatic fix tries for %s: %v", thread[0].ID, err)
+		}
+	}
 	writeJSON(w, http.StatusCreated, toView(started))
 }
 
@@ -209,11 +260,16 @@ func (s *Server) replyToSession(w http.ResponseWriter, r *http.Request) {
 // characters. The latest turn is given nearly in full; older ones are boiled down
 // to what was asked and how it ended, newest first, until the budget is spent.
 const (
-	lastRequestChars = 2000
-	lastAnswerChars  = 5000
-	olderRequest     = 400
-	olderAnswer      = 600
-	olderBudget      = 5000
+	lastRequestChars = 8000
+	lastAnswerChars  = 8000
+	olderRequest     = 800
+	olderAnswer      = 1200
+	olderBudget      = 16000
+	// Mid-turn guidance and clarifications go after the answer, so they are
+	// kept short: enough to carry what was asked for, not enough to crowd out
+	// the answer itself.
+	digestGuidanceChars = 400
+	digestGuidanceLines = 6
 )
 
 func clip(s string, n int) string {
@@ -279,19 +335,80 @@ func replyPreamble(thread []store.Session, answer func(id string) string) string
 		"(git log and git diff show it). The owner now writes:\n\n"
 }
 
-// lastAnswer is what the agent printed as its answer in a session.
-func (s *Server) lastAnswer(id string) string {
-	events, err := s.store.Events(id, 0, 5000)
+// replyContext decides how a reply by agentID continues the conversation. If that
+// agent worked in it before and its saved conversation is known, it carries that on
+// (resume) and preamble tells only what happened since; fallback is the full digest,
+// for when that conversation cannot be carried on. Otherwise resume and fallback are
+// empty and preamble is the full digest.
+func replyContext(thread []store.Session, agentID string, answer func(id string) string) (resume, preamble, fallback string) {
+	full := replyPreamble(thread, answer)
+	for i := len(thread) - 1; i >= 0; i-- {
+		t := thread[i]
+		if t.Agent != agentID || t.AgentConv == "" {
+			continue
+		}
+		since := thread[i+1:]
+		last := thread[len(thread)-1]
+		p := "This continues your conversation.\n"
+		if len(since) > 0 {
+			p += "Since your last turn, another agent took over. What happened:\n" +
+				conversationDigest(since, answer, "It was last asked:", "and answered:")
+		}
+		p += "The work so far is on branch " + last.Branch + ". The owner now writes:\n\n"
+		return t.AgentConv, p, full
+	}
+	return "", full, ""
+}
+
+// turnDigestText returns the agent's printed answer for a turn along with any
+// mid-turn owner steers or question/answer clarifications so follow-on agents
+// preserve that context across agent switches, forks, and parent digests.
+func (s *Server) turnDigestText(id string) string {
+	events, err := s.store.EventsByKind(id, "out", "steer", "ask", "answer")
 	if err != nil {
 		return ""
 	}
-	var lines []string
+	var outLines, steerLines, qaLines []string
 	for _, e := range events {
-		if e.Kind == "out" {
-			lines = append(lines, e.Text)
+		switch e.Kind {
+		case "out":
+			outLines = append(outLines, e.Text)
+		case "steer":
+			if t := strings.TrimSpace(e.Text); t != "" {
+				steerLines = append(steerLines, clip(t, digestGuidanceChars))
+			}
+		case "ask":
+			if t := strings.TrimSpace(e.Text); t != "" {
+				qaLines = append(qaLines, "Asked: "+clip(t, digestGuidanceChars))
+			}
+		case "answer":
+			if t := strings.TrimSpace(e.Text); t != "" {
+				qaLines = append(qaLines, "Answered: "+clip(t, digestGuidanceChars))
+			}
 		}
 	}
-	return strings.Join(lines, "\n")
+	// The answer comes first: callers clip this text to a budget that keeps the
+	// start, so a turn with many steers must not push the answer out of it.
+	var parts []string
+	if len(outLines) > 0 {
+		parts = append(parts, strings.Join(outLines, "\n"))
+	}
+	if lines := lastFew(steerLines, digestGuidanceLines); len(lines) > 0 {
+		parts = append(parts, "Mid-turn owner guidance:\n- "+strings.Join(lines, "\n- "))
+	}
+	if lines := lastFew(qaLines, digestGuidanceLines); len(lines) > 0 {
+		parts = append(parts, "Clarifications:\n"+strings.Join(lines, "\n"))
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// lastFew keeps the most recent n entries, saying how many were left out.
+func lastFew(lines []string, n int) []string {
+	if len(lines) <= n {
+		return lines
+	}
+	kept := append([]string{fmt.Sprintf("(%d earlier ones are left out.)", len(lines)-n)}, lines[len(lines)-n:]...)
+	return kept
 }
 
 // answerQuestion gives the owner's answer to a question the agent is waiting on.
@@ -319,15 +436,11 @@ func (s *Server) answerQuestion(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// sameAgentBranch is the branch a reply continues on: its conversation's own,
-// when the same agent carries on. A different agent starts a new branch from
-// the same work.
-func sameAgentBranch(prev store.Session, agentID string) string {
-	if agentID == prev.Agent {
-		return prev.Branch
-	}
-	return ""
-}
+// replyBranch is the branch a reply continues on: the conversation's own, whichever agent
+// answers. A conversation is one branch and so one pull request: a later turn (even by a
+// different agent) adds commits to it, which updates the pull request, instead of starting
+// a second branch and a second pull request that repeats the first one's changes.
+func replyBranch(prev store.Session) string { return prev.Branch }
 
 // steerSession gives a running agent a message (see sessions.Manager.Steer).
 func (s *Server) steerSession(w http.ResponseWriter, r *http.Request) {
@@ -336,10 +449,16 @@ func (s *Server) steerSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Text string `json:"text"`
-		Now  bool   `json:"now"` // interrupt and carry on from the message
+		Text   string    `json:"text"`
+		Now    bool      `json:"now"`    // interrupt and carry on from the message
+		Images []imageIn `json:"images"` // attached to the message
 	}
-	if !readJSON(w, r, &req) {
+	if !readMessage(w, r, &req) {
+		return
+	}
+	images, err := decodeImages(req.Images)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	req.Text = strings.TrimSpace(req.Text)
@@ -347,7 +466,7 @@ func (s *Server) steerSession(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "write a message (20,000 characters max)")
 		return
 	}
-	id, err := s.sessions.Steer(x.ID, req.Text, req.Now)
+	id, err := s.sessions.SteerWith(x.ID, req.Text, images, req.Now)
 	if err != nil {
 		writeErr(w, http.StatusConflict, err.Error())
 		return

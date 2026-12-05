@@ -58,6 +58,7 @@ type Server struct {
 
 	sessions      *sessions.Manager
 	pulls         *pulls.Service
+	keep          keepTries // pull requests being brought up to date with their base
 	catalog       catalogCache
 	stopCleanup   chan struct{}
 	stopOnce      sync.Once
@@ -70,9 +71,18 @@ type Server struct {
 	termBusy      atomic.Bool // one sign-in terminal at a time
 	signins       statusCache
 	transcripts   transcripts
+	previews      *previewService
 
 	mu       sync.Mutex
 	failures map[string]failure
+	now      func() time.Time
+	usage    usageProbes
+	models   modelsProbes
+	bgCtx    context.Context
+	bgCancel context.CancelFunc
+	bgWG     sync.WaitGroup
+
+	addonBuilds addonBuilder // add-on images built on this host (addons_build.go)
 }
 
 type failure struct {
@@ -96,8 +106,18 @@ func New(dataDir string) (*Server, error) {
 	s, err := NewWithEgress(dataDir, dockerRunner, proxy, egress.Setup(context.Background(), proxy))
 	if err == nil {
 		// Fetch a newer sandbox image now, so the first session or sign-in after
-		// an update does not wait for the download.
-		go runner.Refresh(context.Background(), s.sandbox().Image) // its own goroutine, so it may wait for the download
+		// an update does not wait for the download, then refresh model lists
+		// from the current CLIs.
+		s.bgWG.Add(1)
+		safe.Go("image and models refresh", func() {
+			defer s.bgWG.Done()
+			runner.Refresh(s.bgCtx, s.sandbox().Image)
+			if s.bgCtx.Err() != nil {
+				return
+			}
+			s.warmAgentStatuses()
+			s.refreshAllModels(true)
+		})
 	}
 	return s, err
 }
@@ -119,12 +139,18 @@ func NewWithEgress(dataDir string, rf RunnerFactory, proxy *egress.Proxy, info e
 		st.Close()
 		return nil, err
 	}
+	bgCtx, bgCancel := context.WithCancel(context.Background())
 	s := &Server{dataDir: dataDir, store: st, vault: v, runnerFactory: rf, egressProxy: proxy, egressInfo: info,
-		terminalFor: dockerTerminal, signins: statusCache{m: map[string]statusEntry{}}, failures: map[string]failure{}}
+		terminalFor: dockerTerminal, signins: statusCache{m: map[string]statusEntry{}}, failures: map[string]failure{}, now: time.Now,
+		bgCtx: bgCtx, bgCancel: bgCancel,
+		usage:  usageProbes{last: map[string]time.Time{}, busy: map[string]bool{}, note: map[string]string{}},
+		models: modelsProbes{last: map[string]time.Time{}, busy: map[string]bool{}, dirty: map[string]bool{}, gen: map[string]uint64{}, note: map[string]string{}}}
 	s.pulls = &pulls.Service{Store: st, Provider: s.provider}
+	s.previews = newPreviewService()
 	s.stopCleanup = make(chan struct{})
 	s.probe = dockerProbe{}
 	safe.Go("automatic fix", func() { s.runAutoFix(s.stopCleanup) })
+	safe.Go("automations", func() { s.runAutomations(s.stopCleanup) })
 	safe.Go("cleanup", func() { s.runCleanup(s.stopCleanup) })
 	s.sessions, err = sessions.New(st, s.sessionConfig)
 	if err != nil {
@@ -136,8 +162,18 @@ func NewWithEgress(dataDir string, rf RunnerFactory, proxy *egress.Proxy, info e
 
 // Close stops running sessions and releases the database.
 func (s *Server) Close() error {
-	s.stopOnce.Do(func() { close(s.stopCleanup) })
+	s.stopOnce.Do(func() {
+		if s.bgCancel != nil {
+			s.bgCancel()
+		}
+		close(s.stopCleanup)
+	})
 	s.sessions.Shutdown()
+	s.previews.shutdown()
+	s.usage.wg.Wait()
+	s.models.wg.Wait()
+	s.signins.wg.Wait()
+	s.bgWG.Wait()
 	return s.store.Close()
 }
 
@@ -156,13 +192,18 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/backup", s.auth(s.backup))
 
 	mux.HandleFunc("GET /api/agents", s.auth(s.listAgents))
+	mux.HandleFunc("GET /api/usage", s.auth(s.getUsage))
 	mux.HandleFunc("POST /api/agents/recheck", s.auth(s.recheckAgents))
+	mux.HandleFunc("POST /api/agents/models/refresh", s.auth(s.refreshModelsEndpoint))
+	mux.HandleFunc("PUT /api/agents/{id}/model", s.auth(s.putAgentModel))
 	mux.HandleFunc("GET /api/agents/{id}/last-signin", s.auth(s.lastSignin))
 	mux.HandleFunc("POST /api/agents/{id}/inspect", s.auth(s.agentTool(false)))
 	mux.HandleFunc("POST /api/agents/{id}/reset", s.auth(s.agentTool(true)))
 	mux.HandleFunc("GET /api/agents/{id}/login", s.auth(s.loginTerminal))
 	mux.HandleFunc("GET /api/sandbox", s.auth(s.getSandbox))
 	mux.HandleFunc("PUT /api/sandbox", s.auth(s.putSandbox))
+	mux.HandleFunc("GET /api/addons", s.auth(s.getAddons))
+	mux.HandleFunc("PUT /api/addons", s.auth(s.putAddons))
 	mux.HandleFunc("GET /api/memory", s.auth(s.listMemory))
 	mux.HandleFunc("GET /api/memory/repo", s.auth(s.getRepoMemory))
 	mux.HandleFunc("PUT /api/memory/repo", s.auth(s.putRepoMemory))
@@ -180,8 +221,18 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/repos/suggest", s.auth(s.suggestRepos))
 	mux.HandleFunc("GET /api/memory/stats", s.auth(s.memoryStats))
 	mux.HandleFunc("GET /api/health", s.auth(s.getHealth))
+	mux.HandleFunc("GET /api/pulls/settings", s.auth(s.getPullSettings))
+	mux.HandleFunc("PUT /api/pulls/settings", s.auth(s.putPullSettings))
 	mux.HandleFunc("GET /api/limits", s.auth(s.getLimits))
 	mux.HandleFunc("PUT /api/limits", s.auth(s.putLimits))
+	mux.HandleFunc("GET /api/appearance", s.auth(s.getAppearance))
+	mux.HandleFunc("PUT /api/appearance", s.auth(s.putAppearance))
+	mux.HandleFunc("GET /api/automations", s.auth(s.listAutomations))
+	mux.HandleFunc("POST /api/automations", s.auth(s.createAutomation))
+	mux.HandleFunc("PUT /api/automations/{id}", s.auth(s.updateAutomation))
+	mux.HandleFunc("DELETE /api/automations/{id}", s.auth(s.deleteAutomation))
+	mux.HandleFunc("POST /api/automations/{id}/enabled", s.auth(s.setAutomationEnabled))
+	mux.HandleFunc("POST /api/automations/{id}/run", s.auth(s.runAutomationNow))
 	mux.HandleFunc("GET /api/sessions", s.auth(s.listSessions))
 	mux.HandleFunc("POST /api/sessions", s.auth(s.startSession))
 	mux.HandleFunc("GET /api/sessions/{id}", s.auth(s.getSession))
@@ -194,11 +245,19 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/sessions/{id}/pulls", s.auth(s.getPulls))
 	mux.HandleFunc("POST /api/sessions/{id}/pulls", s.auth(s.openPull))
 	mux.HandleFunc("POST /api/sessions/{id}/pulls/state", s.auth(s.setPullOpen))
+	mux.HandleFunc("POST /api/sessions/{id}/pulls/update", s.auth(s.updatePull))
 	mux.HandleFunc("POST /api/sessions/{id}/autofix", s.auth(s.setAutoFix))
+	mux.HandleFunc("POST /api/sessions/{id}/autofix/retry", s.auth(s.retryAutoFix))
 	mux.HandleFunc("GET /api/sessions/{id}/pulls/failure", s.auth(s.getPullFailure))
 	mux.HandleFunc("POST /api/sessions/{id}/answer", s.auth(s.answerQuestion))
+	mux.HandleFunc("GET /api/sessions/{id}/attachments/{file}", s.auth(s.getAttachment))
 	mux.HandleFunc("POST /api/sessions/{id}/steer", s.auth(s.steerSession))
 	mux.HandleFunc("POST /api/sessions/{id}/steer/{msg}/now", s.auth(s.promoteSteer))
+	mux.HandleFunc("GET /api/sessions/{id}/previews", s.auth(s.listPreviews))
+	mux.HandleFunc("POST /api/sessions/{id}/previews/{repo}/{name}/start", s.auth(s.startPreview))
+	mux.HandleFunc("POST /api/sessions/{id}/previews/{repo}/{name}/stop", s.auth(s.stopPreview))
+	mux.HandleFunc("GET /api/sessions/{id}/previews/{repo}/{name}", s.auth(s.getPreview))
+	mux.HandleFunc("GET /api/sessions/{id}/previews/{repo}/{name}/logs", s.auth(s.previewLogs))
 	mux.HandleFunc("POST /api/sessions/{id}/stop", s.auth(s.stopSession))
 	mux.HandleFunc("DELETE /api/sessions/{id}", s.auth(s.deleteSession))
 
@@ -213,13 +272,36 @@ func (s *Server) Handler() http.Handler {
 
 	sub, _ := fs.Sub(webFS, "web")
 	mux.Handle("/", http.FileServer(http.FS(sub)))
-	return securityHeaders(s.csrf(mux))
+	return s.securityHeaders(s.csrf(mux))
 }
 
-func securityHeaders(next http.Handler) http.Handler {
+func previewFrameSource(r *http.Request) string {
+	host := requestHost(r)
+	if host == "" {
+		return ""
+	}
+	for i := 0; i < len(host); i++ {
+		c := host[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == ':') {
+			return ""
+		}
+	}
+	if strings.Contains(host, ":") {
+		return "http://[" + host + "]:*"
+	}
+	return "http://" + host + ":*"
+}
+
+func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
+		csp := "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"
+		if s.previews != nil && s.previews.hub != nil {
+			if src := previewFrameSource(r); src != "" {
+				csp += "; frame-src 'self' " + src
+			}
+		}
+		h.Set("Content-Security-Policy", csp)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
@@ -232,9 +314,15 @@ func securityHeaders(next http.Handler) http.Handler {
 // answer; the session cookie is also SameSite=Strict.
 func (s *Server) csrf(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("X-Requested-With") != "unire" {
-			writeErr(w, http.StatusForbidden, "missing X-Requested-With header")
-			return
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+				writeErr(w, http.StatusForbidden, "cross-site request rejected")
+				return
+			}
+			if r.Header.Get("X-Requested-With") != "unire" {
+				writeErr(w, http.StatusForbidden, "missing X-Requested-With header")
+				return
+			}
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -504,9 +592,10 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// backup streams a zip with a consistent copy of the database and, when the
-// master key is stored in a file, the key. The key is what decrypts the
-// vault, so the download is as sensitive as the vault itself.
+// backup streams a zip with a consistent copy of the database, any saved
+// attachments, and, when the master key is stored in a file, the key. The
+// key is what decrypts the vault, so the download is as sensitive as the
+// vault itself.
 func (s *Server) backup(w http.ResponseWriter, _ *http.Request) {
 	rb := make([]byte, 6)
 	_, _ = rand.Read(rb)
@@ -534,6 +623,17 @@ func (s *Server) backup(w http.ResponseWriter, _ *http.Request) {
 	if vault.KeyInFile() {
 		add(vault.KeyFileName, filepath.Join(s.dataDir, vault.KeyFileName))
 	}
+	_ = filepath.WalkDir(s.attachmentsDir(), func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return nil
+		}
+		rel, err := filepath.Rel(s.attachmentsDir(), p)
+		if err != nil {
+			return nil
+		}
+		add("attachments/"+filepath.ToSlash(rel), p)
+		return nil
+	})
 }
 
 // ---- git servers ----
@@ -729,4 +829,11 @@ func (s *Server) listRepos(w http.ResponseWriter, r *http.Request) {
 		repos = []gitprovider.Repo{}
 	}
 	writeJSON(w, http.StatusOK, repos)
+}
+
+func (s *Server) timeNow() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
 }

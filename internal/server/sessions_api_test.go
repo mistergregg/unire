@@ -3,10 +3,12 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -27,10 +29,21 @@ type fakeBox struct {
 	block    chan struct{}
 	outFiles map[string]string // files the agent "writes" in the memory step
 	prompts  []string          // what a steerable agent was told (its first message and later ones)
+	files    map[string][]byte // files written into the sandbox, by path
+	unready  []string          // attachments a message named before they were in the sandbox
+	lostConv bool              // a resumed Claude says its conversation is gone
 	heads    int               // rev-parse calls: the first of each pair is the start HEAD, the second differs (the agent committed)
 
-	status      map[string]statusResult // answers to sign-in questions, by command name
-	statusAsked []string
+	status         map[string]statusResult // answers to sign-in questions, by command name
+	statusAsked    []string
+	usageOut       string // what the usage command prints (RunOnline)
+	usageAsked     int
+	claudeUsageOut string // what `claude -p /usage` prints (RunOnline)
+	claudeAsked    int
+	agyUsageOut    string // what `agy --print=/usage` prints (RunOnline)
+	agyAsked       int
+	modelsOut      map[string]string // answers to model discovery commands (RunOnline)
+	modelsAsked    map[string]int
 }
 
 type fakeRunner struct{ box *fakeBox }
@@ -45,8 +58,12 @@ func (b *fakeBox) Exec(ctx context.Context, o runner.ExecOpts) error {
 	} else if isAgent {
 		b.mu.Lock()
 		b.calls = append(b.calls, o)
-		out, block := b.out, b.block
+		out, block, lost := b.out, b.block, b.lostConv
 		b.mu.Unlock()
+		if lost && inner[0] == "claude" && slices.Contains(inner, "--resume") {
+			io.WriteString(o.Stderr, "No conversation found with session ID: x\n")
+			return errors.New("exit status 1")
+		}
 		if inner[0] != "claude" { // another agent: it prints its output and ignores its input
 			io.WriteString(o.Stdout, out)
 			if block != nil {
@@ -68,7 +85,16 @@ func (b *fakeBox) Exec(ctx context.Context, o runner.ExecOpts) error {
 					}
 				}
 			},
-			func(u agenttest.User) { b.mu.Lock(); b.prompts = append(b.prompts, u.Text); b.mu.Unlock() })
+			func(u agenttest.User) {
+				b.mu.Lock()
+				b.prompts = append(b.prompts, u.Text)
+				for _, p := range attachedPaths.FindAllString(u.Text, -1) {
+					if _, ok := b.files[p]; !ok {
+						b.unready = append(b.unready, p)
+					}
+				}
+				b.mu.Unlock()
+			})
 	}
 	b.mu.Lock()
 	b.calls = append(b.calls, o)
@@ -77,6 +103,9 @@ func (b *fakeBox) Exec(ctx context.Context, o runner.ExecOpts) error {
 	if len(o.Argv) > 0 {
 		switch o.Argv[0] {
 		case "git":
+			if slices.Contains(o.Argv, "diff") && slices.Contains(o.Argv, "--quiet") {
+				return errors.New("exit status 1") // differences exist
+			}
 			for _, a := range o.Argv {
 				if a == "rev-parse" {
 					b.mu.Lock()
@@ -90,12 +119,21 @@ func (b *fakeBox) Exec(ctx context.Context, o runner.ExecOpts) error {
 					}
 				}
 			}
+			if slices.Contains(o.Argv, "diff") && slices.Contains(o.Argv, "--quiet") {
+				return errors.New("exit status 1") // there are differences
+			}
 			return nil
 		case "ls":
 			return fmt.Errorf("exit status 2") // nothing was cloned or asked yet
 		case "mkdir", "rm", "sh":
 			if o.Stdin != nil {
-				io.Copy(io.Discard, o.Stdin)
+				data, _ := io.ReadAll(o.Stdin)
+				b.mu.Lock()
+				if b.files == nil {
+					b.files = map[string][]byte{}
+				}
+				b.files[o.Argv[len(o.Argv)-1]] = data
+				b.mu.Unlock()
 			}
 			return nil
 		case "head":
@@ -271,8 +309,14 @@ func TestLaunchValidation(t *testing.T) {
 		"no prompt":     {"prompt": "  "},
 		"task too long": {"task": strings.Repeat("x", 81)},
 		"unknown agent": {"agent": "nope"},
-		"no repos":      {"repos": []any{}},
-		"unknown srv":   {"repos": []any{map[string]any{"serverId": "zzz", "fullName": "a/b", "cloneUrl": base + "/a/b.git"}}},
+		"too many repos": {"repos": func() []any {
+			var l []any
+			for i := 0; i < 11; i++ {
+				l = append(l, repoRef(base, fmt.Sprintf("greg/r%d", i)))
+			}
+			return l
+		}()},
+		"unknown srv": {"repos": []any{map[string]any{"serverId": "zzz", "fullName": "a/b", "cloneUrl": base + "/a/b.git"}}},
 	}
 	for name, extra := range cases {
 		if code, _ := e.launch(base, extra); code != http.StatusBadRequest {
@@ -600,6 +644,11 @@ func TestAReplyIsToldWhatTheAgentAnsweredBefore(t *testing.T) {
 	_, first := e.launch(base, map[string]any{"prompt": "What is the answer?"})
 	id1 := first["id"].(string)
 	e.waitStatus(id1, "done")
+	// The conversation is lost before the reply: the agent must start a new one that
+	// is told the whole story.
+	e.box.mu.Lock()
+	e.box.lostConv = true
+	e.box.mu.Unlock()
 	_, second := replyTo(e, id1, map[string]any{"prompt": "And the question?"})
 	e.waitStatus(second["id"].(string), "done")
 
@@ -608,7 +657,7 @@ func TestAReplyIsToldWhatTheAgentAnsweredBefore(t *testing.T) {
 	prompts := append([]string(nil), e.box.prompts...)
 	e.box.mu.Unlock()
 	if len(prompts) != 2 {
-		t.Fatalf("expected two agent runs, got %d", len(prompts))
+		t.Fatalf("expected two agent prompts (the resume never got to read one), got %d", len(prompts))
 	}
 	for _, want := range []string{"<earlier-request>", "What is the answer?", "<earlier-answer>", "The answer is 42.", "And the question?"} {
 		if !strings.Contains(prompts[1], want) {
@@ -617,6 +666,42 @@ func TestAReplyIsToldWhatTheAgentAnsweredBefore(t *testing.T) {
 	}
 	if strings.Contains(prompts[0], "<earlier-answer>") {
 		t.Error("a first message has no earlier answer")
+	}
+}
+
+func TestAReplyBySameAgentResumesItsConversation(t *testing.T) {
+	e := newEnv(t)
+	base := withServer(t, e, "tok")
+	_, first := e.launch(base, map[string]any{"prompt": "What is the answer?"})
+	id1 := first["id"].(string)
+	e.waitStatus(id1, "done")
+	_, second := replyTo(e, id1, map[string]any{"prompt": "And the question?"})
+	e.waitStatus(second["id"].(string), "done")
+
+	var claudes [][]string
+	e.box.mu.Lock()
+	for _, c := range e.box.calls {
+		if inner, isAgent, _ := agenttest.Unwrap(c.Argv); isAgent && inner[0] == "claude" {
+			claudes = append(claudes, inner)
+		}
+	}
+	prompts := append([]string(nil), e.box.prompts...)
+	e.box.mu.Unlock()
+	if len(claudes) < 2 {
+		t.Fatalf("expected two Claude runs, got %d", len(claudes))
+	}
+	argAfter := func(argv []string, flag string) string {
+		if i := slices.Index(argv, flag); i >= 0 && i+1 < len(argv) {
+			return argv[i+1]
+		}
+		return ""
+	}
+	conv := argAfter(claudes[0], "--session-id")
+	if conv == "" || argAfter(claudes[len(claudes)-1], "--resume") != conv {
+		t.Fatalf("the reply carries on the first conversation %q: %v", conv, claudes[len(claudes)-1])
+	}
+	if p := prompts[len(prompts)-1]; strings.Contains(p, "<earlier-request>") || !strings.Contains(p, "And the question?") {
+		t.Errorf("a resumed agent is not told again what it remembers:\n%s", p)
 	}
 }
 
@@ -640,14 +725,21 @@ func TestSteeringARunningAgentThroughTheAPI(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(body, `"id"`) {
 		t.Fatalf("steer = %d %s", code, body)
 	}
-	// Release the agent only once it has taken the message: a message that reaches an agent
-	// that has already finished is "not delivered", which is correct but not what this tests.
+	// Wait until the agent has received its first message and is held: the driver has begun,
+	// and the steer message will be taken before the agent can finish.
+	held := false
 	for i := 0; i < 300; i++ {
-		_, l := e.do("GET", "/api/sessions/"+id+"/logs", nil)
-		if strings.Contains(l, "gave the agent your message") {
+		e.box.mu.Lock()
+		held = len(e.box.prompts) >= 1
+		e.box.mu.Unlock()
+		if held {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	if !held {
+		_, l := e.do("GET", "/api/sessions/"+id+"/logs", nil)
+		t.Fatalf("the agent never received its first message; log:\n%s", l)
 	}
 	e.box.mu.Lock()
 	close(e.box.block)
@@ -724,9 +816,9 @@ func TestAReplyBoilsTheWholeConversationDown(t *testing.T) {
 		if i%2 == 0 {
 			agentID = "antigravity"
 		}
-		thread = append(thread, mk(i, agentID, fmt.Sprintf("request number %d %s", i, strings.Repeat("x", 800))))
+		thread = append(thread, mk(i, agentID, fmt.Sprintf("request number %d %s", i, strings.Repeat("x", 2000))))
 	}
-	answer := func(id string) string { return "answer of " + id + " " + strings.Repeat("y", 1500) }
+	answer := func(id string) string { return "answer of " + id + " " + strings.Repeat("y", 3000) }
 	p := replyPreamble(thread, answer)
 
 	if !strings.Contains(p, "request number 30") || !strings.Contains(p, "answer of t30") {
@@ -741,10 +833,10 @@ func TestAReplyBoilsTheWholeConversationDown(t *testing.T) {
 	if strings.Contains(p, "request number 1 ") {
 		t.Error("the oldest turns are the ones left out")
 	}
-	if strings.Contains(p, "request number 29 "+strings.Repeat("x", 600)) {
+	if strings.Contains(p, "request number 29 "+strings.Repeat("x", 1000)) {
 		t.Error("an older request is clipped")
 	}
-	if len(p) > 14000 {
+	if len(p) > 36000 {
 		t.Errorf("the preamble is %d characters, it should stay near its budget", len(p))
 	}
 	if !strings.Contains(p, "(antigravity)") || !strings.Contains(p, "branch agent/x") {
@@ -752,5 +844,416 @@ func TestAReplyBoilsTheWholeConversationDown(t *testing.T) {
 	}
 	if replyPreamble(nil, answer) != "" {
 		t.Error("no conversation, no preamble")
+	}
+}
+
+func TestAReplyBySameAgentCarriesOnItsOwnConversation(t *testing.T) {
+	answer := func(id string) string { return "answer of " + id }
+	thread := []store.Session{
+		{ID: "t1", Agent: "claude", Prompt: "first ask", Branch: "agent/x", AgentConv: "conv-1"},
+		{ID: "t2", Agent: "claude", Prompt: "second ask", Branch: "agent/x", AgentConv: "conv-1"},
+		{ID: "t3", Agent: "codex", Prompt: "third ask", Branch: "agent/x", AgentConv: "thread-9"},
+	}
+
+	resume, p, fallback := replyContext(thread, "claude", answer)
+	if resume != "conv-1" {
+		t.Fatalf("claude carries on its own conversation, got %q", resume)
+	}
+	if !strings.Contains(p, "third ask") || !strings.Contains(p, "answer of t3") {
+		t.Errorf("it hears what the other agent did since: %q", p)
+	}
+	if strings.Contains(p, "first ask") {
+		t.Errorf("what it already remembers is not repeated: %q", p)
+	}
+	if !strings.Contains(fallback, "first ask") || !strings.Contains(fallback, "third ask") {
+		t.Errorf("the fallback tells the whole story: %q", fallback)
+	}
+
+	resume, p, _ = replyContext(thread, "codex", answer)
+	if resume != "thread-9" || strings.Contains(p, "ask") {
+		t.Errorf("the last agent carries on with nothing to catch up on: %q %q", resume, p)
+	}
+
+	resume, p, fallback = replyContext(thread, "antigravity", answer)
+	if resume != "" || fallback != "" || !strings.Contains(p, "first ask") {
+		t.Errorf("an agent new to the conversation is told all of it: %q %q", resume, p)
+	}
+}
+
+func TestModelSelectionAndSwitchingRoundTrip(t *testing.T) {
+	e := newEnv(t)
+	base := withServer(t, e, "tok-1")
+
+	// 1. Validation error on start.
+	if code, _ := e.launch(base, map[string]any{"model": "bad;injection"}); code != http.StatusBadRequest {
+		t.Errorf("start with invalid model = %d, want 400", code)
+	}
+	if code, _ := e.launch(base, map[string]any{"model": "with space"}); code != http.StatusBadRequest {
+		t.Errorf("start with space model = %d, want 400", code)
+	}
+
+	// 2. Start with a model.
+	code, sess := e.launch(base, map[string]any{"agent": "claude", "model": "opus"})
+	if code != http.StatusCreated {
+		t.Fatalf("start with model = %d %v", code, sess)
+	}
+	id := sess["id"].(string)
+	if sess["model"] != "opus" {
+		t.Errorf("sessionView.model = %v, want opus", sess["model"])
+	}
+
+	// Verify database record has the model.
+	stSess, ok, err := e.srv.store.Session(id)
+	if err != nil || !ok || stSess.Model != "opus" {
+		t.Errorf("store.Session model = %q, want opus", stSess.Model)
+	}
+
+	// Verify GET /api/sessions/{id} returns the model.
+	code, getBody := e.do("GET", "/api/sessions/"+id, nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/sessions/{id} = %d %s", code, getBody)
+	}
+	var getView map[string]any
+	json.Unmarshal([]byte(getBody), &getView)
+	if getView["model"] != "opus" {
+		t.Errorf("getView.model = %v, want opus", getView["model"])
+	}
+
+	e.waitStatus(id, "done")
+
+	// 3. Validation error on reply.
+	if code, _ := e.do("POST", "/api/sessions/"+id+"/reply", map[string]any{"prompt": "p", "model": "bad;injection"}); code != http.StatusBadRequest {
+		t.Errorf("reply with invalid model = %d, want 400", code)
+	}
+
+	// 4. Reply switching agent with another model.
+	code, replyRaw := e.do("POST", "/api/sessions/"+id+"/reply", map[string]any{
+		"prompt": "now review with antigravity",
+		"agent":  "antigravity",
+		"model":  "gemini-3.8-flash-high",
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("reply with model = %d %s", code, replyRaw)
+	}
+	var replyView map[string]any
+	json.Unmarshal([]byte(replyRaw), &replyView)
+	replyID := replyView["id"].(string)
+	if replyView["agent"] != "antigravity" || replyView["model"] != "gemini-3.8-flash-high" {
+		t.Errorf("replyView agent=%v model=%v; want antigravity, gemini-3.8-flash-high", replyView["agent"], replyView["model"])
+	}
+
+	// Verify reply database record has the agent and model.
+	stReply, ok, err := e.srv.store.Session(replyID)
+	if err != nil || !ok || stReply.Agent != "antigravity" || stReply.Model != "gemini-3.8-flash-high" {
+		t.Errorf("store.Session reply agent=%q model=%q; want antigravity, gemini-3.8-flash-high", stReply.Agent, stReply.Model)
+	}
+
+	// Verify GET /api/sessions/{replyId} returns agent and model.
+	code, getReplyBody := e.do("GET", "/api/sessions/"+replyID, nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/sessions/{replyId} = %d %s", code, getReplyBody)
+	}
+	var getReplyView map[string]any
+	json.Unmarshal([]byte(getReplyBody), &getReplyView)
+	if getReplyView["agent"] != "antigravity" || getReplyView["model"] != "gemini-3.8-flash-high" {
+		t.Errorf("getReplyView agent=%v model=%v; want antigravity, gemini-3.8-flash-high", getReplyView["agent"], getReplyView["model"])
+	}
+
+	e.waitStatus(replyID, "done")
+
+	// A reply that keeps the agent and names no model keeps the model of the turn before.
+	next := func(from string, body map[string]any) map[string]any {
+		t.Helper()
+		body["prompt"] = "carry on"
+		code, raw := e.do("POST", "/api/sessions/"+from+"/reply", body)
+		if code != http.StatusCreated {
+			t.Fatalf("reply %v = %d %s", body, code, raw)
+		}
+		var v map[string]any
+		json.Unmarshal([]byte(raw), &v)
+		e.waitStatus(v["id"].(string), "done")
+		return v
+	}
+	kept := next(replyID, map[string]any{})
+	if kept["agent"] != "antigravity" || kept["model"] != "gemini-3.8-flash-high" {
+		t.Errorf("same agent, no model: agent=%v model=%v; want the last turn's", kept["agent"], kept["model"])
+	}
+	// An empty model asks for the agent's default.
+	reset := next(kept["id"].(string), map[string]any{"model": ""})
+	if reset["agent"] != "antigravity" || reset["model"] != "" {
+		t.Errorf("empty model: agent=%v model=%v; want antigravity with its default", reset["agent"], reset["model"])
+	}
+	// Naming the same agent counts as keeping it.
+	picked := next(reset["id"].(string), map[string]any{"model": "gemini-3.8-flash-low"})
+	kept2 := next(picked["id"].(string), map[string]any{"agent": "antigravity"})
+	if kept2["model"] != "gemini-3.8-flash-low" {
+		t.Errorf("same agent named, no model: model=%v; want the last turn's", kept2["model"])
+	}
+	// Another agent with no model starts from its own default.
+	switched := next(kept2["id"].(string), map[string]any{"agent": "claude"})
+	if switched["agent"] != "claude" || switched["model"] != "" {
+		t.Errorf("other agent, no model: agent=%v model=%v; want claude with its default", switched["agent"], switched["model"])
+	}
+
+	// 5. Start and reply without a model (defaults).
+	code, sessDef := e.launch(base, nil)
+	if code != http.StatusCreated || sessDef["model"] != "" {
+		t.Fatalf("default session = %d %v", code, sessDef)
+	}
+	defID := sessDef["id"].(string)
+	e.waitStatus(defID, "done")
+
+	code, replyDefRaw := e.do("POST", "/api/sessions/"+defID+"/reply", map[string]any{"prompt": "continue"})
+	if code != http.StatusCreated {
+		t.Fatalf("default reply = %d %s", code, replyDefRaw)
+	}
+	var replyDefView map[string]any
+	json.Unmarshal([]byte(replyDefRaw), &replyDefView)
+	if replyDefView["model"] != "" {
+		t.Errorf("default reply model = %v; want empty", replyDefView["model"])
+	}
+
+	// 6. GET /api/agents includes models list for each agent.
+	code, agentsBody := e.do("GET", "/api/agents", nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/agents = %d %s", code, agentsBody)
+	}
+	var agentsList []map[string]any
+	json.Unmarshal([]byte(agentsBody), &agentsList)
+	foundAgents := map[string][]string{}
+	for _, a := range agentsList {
+		id := a["id"].(string)
+		if models, ok := a["models"].([]any); ok {
+			for _, m := range models {
+				foundAgents[id] = append(foundAgents[id], m.(string))
+			}
+		}
+	}
+	for _, wantAgent := range []string{"claude", "codex", "antigravity"} {
+		if len(foundAgents[wantAgent]) == 0 {
+			t.Errorf("agent %s has no models in GET /api/agents: %v", wantAgent, foundAgents[wantAgent])
+		}
+	}
+	if !slices.Contains(foundAgents["claude"], "opus") {
+		t.Errorf("claude models %v missing opus", foundAgents["claude"])
+	}
+	if !slices.Contains(foundAgents["codex"], "gpt-6-luna") {
+		t.Errorf("codex models %v missing gpt-6-luna", foundAgents["codex"])
+	}
+	if !slices.Contains(foundAgents["antigravity"], "gemini-3.8-flash-high") {
+		t.Errorf("antigravity models %v missing gemini-3.8-flash-high", foundAgents["antigravity"])
+	}
+}
+
+func TestListSessionsIncludesPulls(t *testing.T) {
+	e := newEnv(t)
+	base := withServer(t, e, "tok")
+	_, s1 := e.launch(base, nil)
+	id1 := s1["id"].(string)
+
+	if err := e.srv.store.AddPullRequest(store.PullRequest{
+		RootID:   id1,
+		ServerID: "srv",
+		Repo:     "greg/api",
+		Number:   42,
+		Branch:   "b",
+		Title:    "PR 42",
+		URL:      "http://pr/42",
+		State:    "open",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	code, body := e.do("GET", "/api/sessions", nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/sessions = %d %s", code, body)
+	}
+	var list []map[string]any
+	json.Unmarshal([]byte(body), &list)
+	if len(list) != 1 {
+		t.Fatalf("expected 1 session, got %d", len(list))
+	}
+	pulls, ok := list[0]["pulls"].([]any)
+	if !ok || len(pulls) != 1 {
+		t.Fatalf("expected 1 pull request in session, got %v", list[0]["pulls"])
+	}
+	p := pulls[0].(map[string]any)
+	if p["number"].(float64) != 42 || p["state"] != "open" || p["repo"] != "greg/api" {
+		t.Errorf("pull mismatch: %v", p)
+	}
+}
+
+func TestTurnDigestPreservesSteerAndQABeyond5000EventsAndForkIncludesModel(t *testing.T) {
+	e := newEnv(t)
+	_ = withServer(t, e, "tok")
+	err := e.srv.store.CreateSession(store.Session{
+		ID:     "heavy1",
+		Task:   "heavy task",
+		Agent:  "claude",
+		Model:  "opus",
+		Mode:   "hands-off",
+		Prompt: "implement widget",
+		Branch: "agent/claude/heavy-task",
+		Status: "done",
+		Repos:  []store.RepoRef{{ServerID: "s", FullName: "greg/api"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := e.srv.store.DB().Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stmt, err := tx.Prepare(`INSERT INTO session_events (session_id, ts, kind, text) VALUES ('heavy1', 1, 'log', 'verbose build output line')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5100; i++ {
+		if _, err := stmt.Exec(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = stmt.Close()
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range []struct{ kind, text string }{
+		{"steer", "also handle empty input"},
+		{"ask", "Which HTTP status on empty input?"},
+		{"answer", "Return 400 Bad Request"},
+		{"out", "Implemented widget with validation."},
+		{"log", "api: pushed agent/claude/heavy-task"},
+	} {
+		if err := e.srv.store.AddEvent("heavy1", ev.kind, ev.text); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	digest := e.srv.turnDigestText("heavy1")
+	for _, want := range []string{"also handle empty input", "Return 400 Bad Request", "Implemented widget with validation."} {
+		if !strings.Contains(digest, want) {
+			t.Errorf("turnDigestText missing %q:\n%s", want, digest)
+		}
+	}
+	// Callers clip the digest keeping its start, so the answer must come first.
+	if !strings.HasPrefix(digest, "Implemented widget with validation.") {
+		t.Errorf("turnDigestText must start with the answer:\n%s", digest)
+	}
+
+	code, body := e.do("GET", "/api/sessions/heavy1/fork", nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/sessions/heavy1/fork = %d %s", code, body)
+	}
+	var fork map[string]any
+	_ = json.Unmarshal([]byte(body), &fork)
+	if fork["model"] != "opus" {
+		t.Errorf("fork model = %v; want opus", fork["model"])
+	}
+}
+
+// Many steers must not crowd the answer out of the digest: it is clipped from
+// the start, so the answer leads and only the most recent steers follow.
+func TestTurnDigestCapsGuidanceAndKeepsTheAnswerFirst(t *testing.T) {
+	e := newEnv(t)
+	_ = withServer(t, e, "tok")
+	if err := e.srv.store.CreateSession(store.Session{
+		ID: "chatty", Task: "chatty task", Agent: "claude", Mode: "hands-off",
+		Prompt: "do it", Branch: "agent/claude/chatty-task", Status: "done",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 20; i++ {
+		if err := e.srv.store.AddEvent("chatty", "steer", fmt.Sprint("note ", i, " ")+strings.Repeat("x", 900)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.srv.store.AddEvent("chatty", "out", "The final answer."); err != nil {
+		t.Fatal(err)
+	}
+	digest := e.srv.turnDigestText("chatty")
+	if !strings.HasPrefix(digest, "The final answer.") {
+		t.Errorf("digest must start with the answer:\n%s", digest[:min(300, len(digest))])
+	}
+	if n := strings.Count(digest, "Mid-turn owner guidance"); n != 1 {
+		t.Errorf("guidance headings = %d; want 1", n)
+	}
+	// Six steers kept, each clipped, plus a line saying how many were left out.
+	if !strings.Contains(digest, "14 earlier ones are left out") {
+		t.Errorf("digest does not say how many steers were left out:\n%s", digest)
+	}
+	if len(digest) > 4000 {
+		t.Errorf("digest is %d characters; want the guidance capped well below the clip budget", len(digest))
+	}
+	if !strings.Contains(digest, "note 19") {
+		t.Errorf("digest should keep the most recent steer:\n%s", digest)
+	}
+}
+
+// An older conversation (such as an open PR started days ago) must stay in the
+// chat list even after more than 100 newer turns have been created in other
+// conversations, and even when its root turn is older than recent replies.
+func TestListSessionsKeepsOlderConversationAfterManyTurns(t *testing.T) {
+	e := newEnv(t)
+	e.setup()
+	st := e.srv.store
+	mk := func(id, parent string) {
+		if err := st.CreateSession(store.Session{
+			ID: id, ParentID: parent, Task: "chat " + id,
+			Agent: "claude", Mode: "hands-off", Prompt: "p",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.MarkFinished(id, store.StatusDone, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("old-pr", "")
+	if err := st.AddPullRequest(store.PullRequest{
+		RootID:   "old-pr",
+		ServerID: "srv",
+		Repo:     "greg/unire",
+		Number:   34,
+		Branch:   "agent/claude/old-pr",
+		Title:    "PR 34",
+		URL:      "http://pr/34",
+		State:    "open",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 120; i++ {
+		mk(fmt.Sprintf("other-%03d", i), "")
+	}
+	mk("old-pr-reply", "old-pr")
+
+	code, body := e.do("GET", "/api/sessions", nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/sessions = %d %s", code, body)
+	}
+	var list []struct {
+		ID     string      `json:"id"`
+		Latest string      `json:"latest"`
+		Pulls  []SessionPR `json:"pulls"`
+	}
+	if err := json.Unmarshal([]byte(body), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 121 {
+		t.Fatalf("expected 121 conversations, got %d", len(list))
+	}
+	var found bool
+	for _, s := range list {
+		if s.ID == "old-pr" {
+			found = true
+			if s.Latest != "old-pr-reply" {
+				t.Errorf("old-pr latest = %q, want old-pr-reply", s.Latest)
+			}
+			if len(s.Pulls) != 1 || s.Pulls[0].Number != 34 {
+				t.Errorf("old-pr pulls = %+v, want PR #34", s.Pulls)
+			}
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("old-pr disappeared from /api/sessions")
 	}
 }

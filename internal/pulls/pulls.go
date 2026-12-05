@@ -88,7 +88,7 @@ func (s *Service) pushes(thread []store.Session) ([]pushed, map[pushed]store.Ses
 		last[p] = t
 	}
 	for _, t := range thread {
-		events, err := s.Store.Events(t.ID, 0, 5000)
+		events, err := s.Store.PushEvents(t.ID)
 		if err != nil {
 			continue
 		}
@@ -98,9 +98,6 @@ func (s *Service) pushes(thread []store.Session) ([]pushed, map[pushed]store.Ses
 		}
 		dirs := sessions.RepoDirNames(names)
 		for _, e := range events {
-			if e.Kind != "log" {
-				continue
-			}
 			for i, d := range dirs {
 				ref := t.Repos[i]
 				switch {
@@ -130,12 +127,7 @@ func (s *Service) Proposals(thread []store.Session) ([]Proposal, error) {
 	if err != nil {
 		return nil, err
 	}
-	type target struct{ serverID, repo, branch, base string }
-	opened := map[target]bool{}
-	for _, p := range have {
-		opened[target{p.ServerID, p.Repo, p.Branch, p.Base}] = true
-	}
-	title := suggestedTitle(s.Store, thread)
+
 	order, last := s.pushes(thread)
 	var out []Proposal
 	for _, p := range order {
@@ -143,16 +135,42 @@ func (s *Service) Proposals(thread []store.Session) ([]Proposal, error) {
 		if base == "" {
 			base = baseOf(thread[0], p)
 		}
-		if opened[target{p.serverID, p.repo, p.branch, base}] {
+		if covered(have, p, base, last[p]) {
 			continue
 		}
-		t := title
+		t := titleOf(s.Store, thread, last[p])
 		if p.base != "" {
-			t = title + " (into " + p.base + ")" // an extra branch is told apart from the main one
+			t += " (into " + p.base + ")" // an extra branch is told apart from the main one
 		}
 		out = append(out, Proposal{ServerID: p.serverID, Repo: p.repo, Branch: p.branch, Base: base, Title: t, Body: bodyOf(s.Store, thread, last[p], thread[0].Task)})
 	}
 	return out, nil
+}
+
+// mergedOrOpened is when a merged pull request stopped taking new pushes: the
+// moment it was seen merged, or (for records from before that was kept) when it
+// was opened. Pushes made while it was open, such as auto-fix commits, are in it.
+func mergedOrOpened(r store.PullRequest) time.Time {
+	if !r.MergedAt.IsZero() {
+		return r.MergedAt
+	}
+	return r.CreatedAt
+}
+
+// covered reports whether a pull request already exists for a pushed branch into
+// base. One that was merged only covers the pushes made before it merged: a
+// later turn pushes the same branch again, and that new work needs a new pull request.
+func covered(have []store.PullRequest, p pushed, base string, turn store.Session) bool {
+	for _, r := range have {
+		if r.ServerID != p.serverID || r.Repo != p.repo || r.Branch != p.branch || r.Base != base {
+			continue
+		}
+		if r.State == gitprovider.PRMerged && turn.CreatedAt.After(mergedOrOpened(r)) {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 // baseOf is the branch the conversation started from in a repo: what the owner
@@ -166,63 +184,101 @@ func baseOf(first store.Session, p pushed) string {
 	return ""
 }
 
-// suggestedTitle is the title the agent suggested with `unire pr`, else the
-// conversation's title.
-func suggestedTitle(st *store.Store, thread []store.Session) string {
-	title := thread[0].Task
-	for _, t := range thread {
-		events, err := st.Events(t.ID, 0, 5000)
-		if err != nil {
-			continue
+// since is the turns from t (the one that pushed a branch) to the end of the
+// conversation. A later turn that pushes nothing, such as a final review, may still
+// write the pull request's title and description (pr, pr-body): that text is about
+// the pushed work, so it counts. Text from turns before t describes earlier work.
+func since(thread []store.Session, t store.Session) []store.Session {
+	for i, x := range thread {
+		if x.ID == t.ID {
+			return thread[i:]
 		}
-		for _, e := range events {
-			if e.Kind == "prtitle" && strings.TrimSpace(e.Text) != "" {
-				title = strings.TrimSpace(e.Text)
-			}
+	}
+	return []store.Session{t}
+}
+
+// titleOf is the title offered for a pull request: the newest one the agent suggested
+// (pr tool) in the turn that pushed the branch or a later one, else the conversation's
+// title.
+func titleOf(st *store.Store, thread []store.Session, t store.Session) string {
+	title := thread[0].Task
+	for _, x := range since(thread, t) {
+		if w, _ := written(st, x.ID); w != "" {
+			title = w
 		}
 	}
 	return title
 }
 
-// bodyOf is the description offered for a pull request. The agent's own
-// (pr-body) is used when it wrote one; otherwise the end of its final answer, which
-// usually says what it did. The owner sees and can edit it before anything is opened.
+// bodyOf is the description offered for a pull request: the newest one the agent
+// wrote (pr-body) in the turn that pushed the branch or a later one, else the end of
+// the pushing turn's final answer, which usually says what it did. It is never taken
+// from an earlier turn: a later turn's work would be described by the first turn's
+// text. The owner sees and can edit it before anything is opened.
 func bodyOf(st *store.Store, thread []store.Session, t store.Session, task string) string {
 	footer := "\n\n---\n_Opened from a Unire conversation: " + task + "_"
-	var written string
-	for _, s := range thread {
-		events, err := st.Events(s.ID, 0, 5000)
-		if err != nil {
-			continue
+	var wrote string
+	for _, x := range since(thread, t) {
+		if _, w := written(st, x.ID); w != "" {
+			wrote = w
 		}
-		for _, e := range events {
-			if e.Kind == "prbody" && strings.TrimSpace(e.Text) != "" {
-				written = strings.TrimSpace(e.Text) // the newest one wins
+	}
+	if wrote != "" {
+		return wrote + footer
+	}
+	events, err := st.EventsByKind(t.ID, "out")
+	if err != nil {
+		return strings.TrimSpace(footer[5:])
+	}
+	var answer strings.Builder
+	for _, e := range events {
+		if e.Kind == "out" {
+			if answer.Len() > 0 {
+				answer.WriteString("\n")
 			}
+			answer.WriteString(e.Text)
 		}
 	}
-	if written != "" {
-		return written + footer
-	}
-	var b strings.Builder
-	if events, err := st.Events(t.ID, 0, 5000); err == nil {
-		for _, e := range events {
-			if e.Kind == "out" {
-				if b.Len() > 0 {
-					b.WriteString("\n")
-				}
-				b.WriteString(e.Text)
-			}
-		}
-	}
-	text := strings.TrimSpace(b.String())
+	text := strings.TrimSpace(answer.String())
 	if r := []rune(text); len(r) > 3000 {
 		text = strings.TrimSpace(string(r[len(r)-3000:])) // the end of the answer is its summary
 	}
+	text = cleanFallback(text)
 	if text == "" {
 		return strings.TrimSpace(footer[5:])
 	}
 	return text + footer
+}
+
+// cleanFallback removes conversational chat preamble addressed to the owner
+// (such as "I can't open the pull request myself, so Unire will offer it to you...")
+// when using the agent's chat answer as a fallback pull request description.
+func cleanFallback(text string) string {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	paragraphs := strings.Split(text, "\n\n")
+	for len(paragraphs) > 0 {
+		p := strings.TrimSpace(paragraphs[0])
+		if isChatPreamble(strings.ToLower(p)) {
+			paragraphs = paragraphs[1:]
+			continue
+		}
+		break
+	}
+	return strings.TrimSpace(strings.Join(paragraphs, "\n\n"))
+}
+
+func isChatPreamble(lower string) bool {
+	if strings.Contains(lower, "can't open the pull request") || strings.Contains(lower, "cannot open the pull request") {
+		return true
+	}
+	if strings.Contains(lower, "unire will offer") || strings.Contains(lower, "unire asks") || strings.Contains(lower, "unire pushes") {
+		return true
+	}
+	if (strings.Contains(lower, "committed on its own branch") || strings.Contains(lower, "committed on a separate branch") || strings.Contains(lower, "committed on branch") || strings.Contains(lower, "pushed to branch")) &&
+		(strings.Contains(lower, "pull request") || strings.Contains(lower, "pr")) {
+		return true
+	}
+	return false
 }
 
 // Open opens a pull request for one of the conversation's proposals. The branch
@@ -255,14 +311,12 @@ func (s *Service) Open(ctx context.Context, thread []store.Session, want Proposa
 	if err != nil {
 		return View{}, err
 	}
-	for _, p := range have {
-		if p.ServerID == found.serverID && p.Repo == found.repo && p.Branch == found.branch && p.Base == base {
-			return View{}, errors.New("this branch already has a pull request into that branch")
-		}
+	if covered(have, *found, base, last[*found]) {
+		return View{}, errors.New("this branch already has a pull request into that branch")
 	}
 	title, body := strings.TrimSpace(want.Title), want.Body
 	if title == "" {
-		title = suggestedTitle(s.Store, thread)
+		title = titleOf(s.Store, thread, last[*found])
 		if found.base != "" {
 			title += " (into " + found.base + ")"
 		}
@@ -334,7 +388,7 @@ func (s *Service) view(ctx context.Context, rec store.PullRequest) View {
 	}
 	s.mu.Unlock()
 
-	v := View{ServerID: rec.ServerID, Repo: rec.Repo, Number: rec.Number, Title: rec.Title, URL: rec.URL, Branch: rec.Branch, Checks: []gitprovider.Check{}, Comments: []gitprovider.Comment{}, Summary: "none"}
+	v := View{ServerID: rec.ServerID, Repo: rec.Repo, Number: rec.Number, Title: rec.Title, URL: rec.URL, Branch: rec.Branch, State: rec.State, Checks: []gitprovider.Check{}, Comments: []gitprovider.Comment{}, Summary: "none"}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	prs, _, err := s.prsFor(rec.ServerID)
@@ -637,4 +691,152 @@ func (s *Service) ClearCache() {
 	s.mu.Lock()
 	s.cache = nil
 	s.mu.Unlock()
+}
+
+// Update is the new title and description a later turn would give an existing pull request.
+type Update struct {
+	ServerID string `json:"serverId"`
+	Repo     string `json:"repo"`
+	Number   int    `json:"number"`
+	Title    string `json:"title"`
+	Body     string `json:"body"`
+}
+
+// Updates lists the pull requests whose branch was pushed to again by a turn that
+// finished after the pull request's text was last set, with the text that turn would
+// give it. The branch itself needs nothing: more commits update a pull request by
+// themselves; its title and description are what go stale.
+func (s *Service) Updates(thread []store.Session) ([]Update, error) {
+	if len(thread) == 0 {
+		return nil, nil
+	}
+	recs, err := s.Store.PullRequests(thread[0].ID)
+	if err != nil {
+		return nil, err
+	}
+	_, last := s.pushes(thread)
+	var out []Update
+	for _, rec := range recs {
+		var t *store.Session
+		for p, turn := range last {
+			if p.serverID == rec.ServerID && p.repo == rec.Repo && p.branch == rec.Branch {
+				turn := turn
+				if t == nil || turn.FinishedAt.After(t.FinishedAt) {
+					t = &turn
+				}
+			}
+		}
+		if t == nil || !t.FinishedAt.After(rec.DescribedAt) {
+			continue
+		}
+		out = append(out, Update{ServerID: rec.ServerID, Repo: rec.Repo, Number: rec.Number, Title: titleOf(s.Store, thread, *t), Body: bodyOf(s.Store, thread, *t, thread[0].Task)})
+	}
+	return out, nil
+}
+
+// written is the title and description the agent wrote in a turn (pr and pr-body), if any.
+func written(st *store.Store, id string) (title, body string) {
+	events, err := st.EventsByKind(id, "prtitle", "prbody")
+	if err != nil {
+		return "", ""
+	}
+	for _, e := range events {
+		switch t := strings.TrimSpace(e.Text); {
+		case e.Kind == "prtitle" && t != "":
+			title = t
+		case e.Kind == "prbody" && t != "":
+			body = t
+		}
+	}
+	return title, body
+}
+
+// SyncText puts the text the agent wrote on the pull requests its turn pushed to:
+// when a later turn changes what a pull request does, the agent writes a new
+// description (pr-body, and a title with pr) and it replaces the old one. A turn that
+// wrote no description, such as a fix for a failing check, leaves the pull request's
+// text alone; the owner can still update it from the chat. It returns a line per
+// pull request it changed or could not change, for the turn's log.
+func (s *Service) SyncText(ctx context.Context, rootID string) []string {
+	thread, err := s.Store.Thread(rootID)
+	if err != nil || len(thread) == 0 {
+		return nil
+	}
+	recs, err := s.Store.PullRequests(rootID)
+	if err != nil {
+		return nil
+	}
+	_, last := s.pushes(thread)
+	var log []string
+	for _, rec := range recs {
+		var t *store.Session
+		for p, turn := range last {
+			if p.serverID == rec.ServerID && p.repo == rec.Repo && p.branch == rec.Branch {
+				turn := turn
+				if t == nil || turn.FinishedAt.After(t.FinishedAt) {
+					t = &turn
+				}
+			}
+		}
+		if t == nil {
+			continue
+		}
+		// This runs as a turn's work is pushed, before the turn is marked finished: a
+		// turn with no finish time yet is the one ending now. (Seen on a real chat: a
+		// reply's new description never reached its pull request.)
+		ended := t.FinishedAt
+		if ended.IsZero() {
+			ended = time.Now()
+		}
+		if !ended.After(rec.DescribedAt) {
+			continue
+		}
+		title, body := written(s.Store, t.ID)
+		if body == "" {
+			continue
+		}
+		if title == "" {
+			title = rec.Title
+		}
+		body += "\n\n---\n_Opened from a Unire conversation: " + thread[0].Task + "_"
+		if _, err := s.SetText(ctx, rootID, rec.ServerID, rec.Repo, rec.Number, title, body); err != nil {
+			log = append(log, fmt.Sprintf("could not update the text of pull request #%d in %s: %v", rec.Number, rec.Repo, err))
+			continue
+		}
+		log = append(log, fmt.Sprintf("updated the title and description of pull request #%d in %s", rec.Number, rec.Repo))
+	}
+	return log
+}
+
+// SetText changes the title and description of one of the conversation's pull requests.
+func (s *Service) SetText(ctx context.Context, rootID, serverID, repo string, number int, title, body string) (View, error) {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return View{}, errors.New("a pull request needs a title")
+	}
+	recs, err := s.Store.PullRequests(rootID)
+	if err != nil {
+		return View{}, err
+	}
+	for _, rec := range recs {
+		if rec.ServerID != serverID || rec.Repo != repo || rec.Number != number {
+			continue
+		}
+		prs, _, err := s.prsFor(serverID)
+		if err != nil {
+			return View{}, err
+		}
+		cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		if err := prs.UpdatePR(cctx, repo, number, title, body); err != nil {
+			return View{}, err
+		}
+		if err := s.Store.SetPullRequestDescribed(serverID, repo, number, title); err != nil {
+			return View{}, err
+		}
+		rec.Title = title
+		s.forget(rec)
+		return s.view(ctx, rec), nil
+	}
+	return View{}, errors.New("this conversation did not open that pull request")
 }

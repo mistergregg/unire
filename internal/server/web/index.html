@@ -2,33 +2,21 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>Unire</title>
 <link rel="stylesheet" href="/vendor/xterm.css">
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/look.css">
+<link rel="stylesheet" href="/themes.css">
 <link rel="stylesheet" href="/pages.css">
+<link rel="stylesheet" href="/previews.css">
+<script src="/theme.js"></script>
 </head>
 <body>
-<header class="top">
-  <div class="brand">Unire</div>
-  <nav id="nav" hidden>
-    <button class="tab" data-view="sessions">Chats</button>
-    <button class="tab" data-view="agents">Agents</button>
-    <button class="tab" data-view="memory">Memory</button>
-    <button class="tab" data-view="servers">Git servers</button>
-    <button class="tab" data-view="settings">Settings</button>
-    <button class="tab" data-view="health" id="tab-health">Health</button>
-  </nav>
-  <button id="logout" class="ghost" hidden>Log out</button>
-</header>
-
 <main>
-  <p id="banner" class="banner" role="status" hidden></p>
-
   <section id="view-auth" hidden>
     <div class="auth-wrap">
-      <div class="glyph" aria-hidden="true">✦</div>
+      <div class="glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 0l2.6 9.4L24 12l-9.4 2.6L12 24l-2.6-9.4L0 12l9.4-2.6z"/></svg></div>
       <div class="card narrow">
         <h1 id="auth-title"></h1>
         <p id="auth-hint" class="muted"></p>
@@ -42,20 +30,92 @@
     </div>
   </section>
 
-  <!-- Chats: every conversation in a list on the left, the open one on the right -->
+  <!-- Unified App Workspace: sidebar on the left, active view in pane on the right -->
   <div id="workspace" class="workspace" hidden>
-  <aside id="side" class="side" aria-label="Conversations">
+  <aside id="side" class="side" aria-label="Sidebar">
+    <div class="side-brand-row">
+      <div class="brand">Unire</div>
+      <div class="side-brand-actions">
+        <button id="side-collapse-btn" type="button" class="icon-btn tiny side-collapse-btn" title="Minimize sidebar" aria-label="Minimize sidebar">
+          <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button id="logout" class="ghost compact side-logout" title="Log out" aria-label="Log out" hidden>
+          <svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+          <span>Exit</span>
+        </button>
+      </div>
+    </div>
+
     <button id="new-session" class="new-chat" type="button">
       <span class="plus" aria-hidden="true">+</span>
       <span>New chat</span>
     </button>
-    <input id="side-search" class="side-search" type="search" placeholder="Search chats" aria-label="Search chats" autocomplete="off">
-    <div id="session-list" class="side-list"></div>
+    <input id="side-search" class="side-search" type="search" placeholder="Search chats (/ or ⌘K)" aria-label="Search chats" autocomplete="off">
+    <div class="side-filter-bar" role="tablist" aria-label="Filter chats">
+      <button type="button" id="side-filter-all" class="side-filter-btn active" role="tab" aria-selected="true">All</button>
+      <button type="button" id="side-filter-active" class="side-filter-btn" role="tab" aria-selected="false">
+        <span>Active</span>
+        <span id="side-filter-active-count" class="tab-badge" title="Running or waiting chats" hidden>0</span>
+      </button>
+      <button type="button" id="side-filter-prs" class="side-filter-btn" role="tab" aria-selected="false">
+        <span>PRs</span>
+        <span id="side-filter-prs-count" class="tab-badge" title="Open pull requests" hidden>0</span>
+      </button>
+    </div>
+
+    <div class="side-list-wrap">
+      <div class="side-group">Chats</div>
+      <div id="session-list" class="side-list"></div>
+    </div>
+
+    <nav id="nav" class="side-nav" aria-label="Navigation" hidden>
+      <div class="side-group">Workspace</div>
+      <button class="tab side-nav-item" data-view="sessions" title="Chats">
+        <svg class="tab-icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>
+        <span>Chats</span>
+      </button>
+      <button class="tab side-nav-item" data-view="prs" title="Pull requests">
+        <svg class="tab-icon" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 9v12M18 9a9 9 0 00-9 9"/></svg>
+        <span>Pull requests</span>
+        <span id="nav-prs-count" class="tab-badge nav-badge" hidden>0</span>
+      </button>
+      <button class="tab side-nav-item" data-view="automations" title="Automations">
+        <svg class="tab-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+        <span>Automations</span>
+      </button>
+      <button class="tab side-nav-item" data-view="agents" title="Agents">
+        <svg class="tab-icon" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="10" rx="2"/><circle cx="12" cy="5" r="2"/><path d="M12 7v4M8 15h.01M16 15h.01"/></svg>
+        <span>Agents</span>
+      </button>
+      <button class="tab side-nav-item" data-view="memory" title="Memory">
+        <svg class="tab-icon" viewBox="0 0 24 24"><path d="M12 2a4 4 0 00-4 4c0 1.5.8 2.8 2 3.5V11a2 2 0 002 2 2 2 0 002-2V9.5c1.2-.7 2-2 2-3.5a4 4 0 00-4-4zM9 18h6M10 22h4"/></svg>
+        <span>Memory</span>
+      </button>
+      <button class="tab side-nav-item" data-view="servers" title="Git servers">
+        <svg class="tab-icon" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 9v12M18 9a9 9 0 00-9 9"/></svg>
+        <span>Git servers</span>
+      </button>
+      <button class="tab side-nav-item" data-view="settings" title="Settings">
+        <svg class="tab-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-2 2 2 2 0 01-2-2v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 01-2-2 2 2 0 012-2h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 012-2 2 2 0 012 2v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 012 2 2 2 0 01-2 2h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+        <span>Settings</span>
+      </button>
+      <button class="tab side-nav-item" data-view="health" id="tab-health" title="Health">
+        <svg class="tab-icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        <span>Health</span>
+      </button>
+    </nav>
   </aside>
+  <div id="side-resizer" class="panel-resizer left-resizer" role="separator" aria-orientation="vertical" tabindex="0" title="Drag to resize sidebar · Locks to default (270px) · Double-click to reset"></div>
+
   <div class="pane">
+  <button id="workspace-expand-btn" type="button" class="workspace-expand-btn" title="Expand sidebar (Chats)" aria-label="Expand sidebar">
+    <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9 3v18" stroke="currentColor" stroke-width="2"/><path d="M12 9l3 3-3 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span>Chats</span>
+  </button>
+  <p id="banner" class="banner" role="status" hidden></p>
   <section id="view-sessions" hidden>
     <div class="empty-hero">
-      <div class="glyph" aria-hidden="true">✦</div>
+      <div class="glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 0l2.6 9.4L24 12l-9.4 2.6L12 24l-2.6-9.4L0 12l9.4-2.6z"/></svg></div>
       <h2>Pick a chat, or start something new</h2>
       <p class="muted">Several agents can work at the same time, each on its own branch.</p>
       <button id="empty-new" class="primary">+ New chat</button>
@@ -69,10 +129,14 @@
       <p class="muted">Describe it, pick the repos, and an agent gets to work on its own branch.</p>
     </div>
     <p id="n-note" class="note" hidden></p>
+    <div class="usage-strip" aria-label="Usage left per agent" hidden></div>
     <form id="new-form" autocomplete="off">
       <input id="n-task" type="hidden">
       <div class="card">
         <textarea id="n-prompt" required rows="5" maxlength="20000" aria-label="What should the agent do?" placeholder="What should the agent do?"></textarea>
+        <div id="n-prompt-count" class="char-count muted small" hidden></div>
+        <div id="n-previews" class="attach-previews" hidden></div>
+        <input id="n-files" type="file" multiple accept="image/*,text/*,application/*,.png,.jpg,.jpeg,.gif,.webp,.txt,.md,.log,.json" class="file-input-hidden">
 
         <div id="n-selected" class="chips"></div>
         <div id="n-suggest" class="suggest" hidden></div>
@@ -84,7 +148,12 @@
         <div id="n-results" class="results" hidden></div>
 
         <div class="between spaced">
-          <select id="n-agent" class="pill-select" aria-label="Agent"></select>
+          <span class="row-tight">
+            <select id="n-agent" class="pill-select" aria-label="Agent"></select>
+            <select id="n-model" class="pill-select" aria-label="Model"></select>
+            <input id="n-model-name" class="pill-input" hidden maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9.:\/\-]*" spellcheck="false" autocapitalize="off" placeholder="Model name" aria-label="Model name">
+            <button id="n-attach" type="button" class="icon-btn" title="Attach files or photos (or paste them into the message)" aria-label="Attach files or photos"><svg viewBox="0 0 24 24"><path d="M20 11.5l-8 8a5 5 0 01-7-7l8.5-8.5a3.3 3.3 0 014.7 4.7L9.7 17.2a1.7 1.7 0 01-2.4-2.4L15 7"/></svg></button>
+          </span>
           <button class="primary" type="submit" id="n-submit">Start &rarr;</button>
         </div>
 
@@ -113,40 +182,240 @@
 
   <section id="view-session" hidden>
     <header class="chat-head">
-      <button class="ghost back" id="s-back">&larr; Chats</button>
-      <h1 id="s-title"></h1>
-      <span id="s-status" class="badge"></span>
-      <button id="s-fork" type="button" class="ghost tiny" title="Start a new chat from where this one is now">New chat from this</button>
-      <button id="s-delete" type="button" class="ghost tiny" title="Delete this conversation" hidden>Delete</button>
-      <div id="s-meta" class="chat-meta"></div>
-      <div id="s-links" class="chat-meta"></div>
-    </header>
-    <div id="chat" class="chat" aria-live="polite"></div>
-    <div id="pulls" class="pulls"></div>
-    <p id="s-error" class="err" hidden></p>
-    <form id="reply-form" class="composer" autocomplete="off">
-      <div class="composer-box">
-        <textarea id="reply-text" rows="1" maxlength="20000" aria-label="Message" placeholder="Reply to the agent"></textarea>
-        <div class="composer-bar">
-          <select id="reply-agent" class="pill-select" aria-label="Agent for the next message"></select>
-          <span class="hint muted" id="composer-hint">Enter to send · Shift+Enter for a new line</span>
-          <button id="steer-now" type="button" class="pill-btn" hidden title="Stop what the agent is doing and carry on from this message">Send now</button>
-          <button id="s-stop" type="button" class="icon-btn stop" title="Stop the agent" aria-label="Stop" hidden>
-            <svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
-          </button>
-          <button id="reply-send" type="submit" class="icon-btn primary" title="Send" aria-label="Send">
-            <svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
-          </button>
-        </div>
+      <div class="chat-head-main">
+        <button id="s-expand-side" type="button" class="ghost compact side-expand-btn" title="Expand sidebar (Chats)" aria-label="Expand sidebar">
+          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9 3v18" stroke="currentColor" stroke-width="2"/><path d="M12 9l3 3-3 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Chats</span>
+        </button>
+        <button class="ghost back" id="s-back">&larr; Chats</button>
+        <h1 id="s-title"></h1>
+        <span id="s-status" class="badge"></span>
       </div>
-    </form>
+      <div class="chat-head-actions">
+        <button id="s-open-preview" type="button" class="ghost compact preview-head-btn" title="Open live preview" hidden>
+          <span class="preview-head-dot" aria-hidden="true"></span>
+          <span>Preview</span>
+        </button>
+        <button id="s-fork" type="button" class="ghost compact" title="Start a new chat from where this one is now">New chat from this</button>
+        <button id="s-delete" type="button" class="ghost compact" title="Delete this conversation" hidden>Delete</button>
+        <button id="s-toggle-side" type="button" class="ghost compact side-toggle" title="Toggle side panel (files, PRs, preview and session details)" aria-expanded="true">
+          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15 3v18" stroke="currentColor" stroke-width="2"/></svg>
+          <span class="side-toggle-label">Files, PRs &amp; Info</span>
+          <span id="s-side-badge" class="side-badge" hidden>0</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="session-body">
+      <div class="chat-main-col">
+        <div id="chat" class="chat" aria-live="polite"></div>
+        <button id="jump-bottom" type="button" class="jump-bottom" hidden title="Jump to latest message" aria-label="Jump to bottom">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12l7 7 7-7"/></svg>
+          <span>Latest</span>
+        </button>
+        <div id="pulls" class="pulls"></div>
+        <p id="s-error" class="err" hidden></p>
+        <form id="reply-form" class="composer" autocomplete="off">
+          <div class="usage-strip" aria-label="Usage left per agent" hidden></div>
+          <div class="composer-box">
+            <div id="reply-previews" class="attach-previews" hidden></div>
+            <input id="reply-files" type="file" multiple accept="image/*,text/*,application/*,.png,.jpg,.jpeg,.gif,.webp,.txt,.md,.log,.json" class="file-input-hidden">
+            <textarea id="reply-text" rows="1" maxlength="20000" aria-label="Message" placeholder="Reply to the agent"></textarea>
+            <div id="reply-count" class="char-count muted small" hidden></div>
+            <div class="composer-bar">
+              <select id="reply-agent" class="pill-select" aria-label="Agent for the next message"></select>
+              <select id="reply-model" class="pill-select" aria-label="Model for the next message"></select>
+              <input id="reply-model-name" class="pill-input" hidden maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9.:\/\-]*" spellcheck="false" autocapitalize="off" placeholder="Model name" aria-label="Model name for the next message">
+              <button id="reply-attach" type="button" class="icon-btn" title="Attach files or photos (or paste them into the message)" aria-label="Attach files or photos"><svg viewBox="0 0 24 24"><path d="M20 11.5l-8 8a5 5 0 01-7-7l8.5-8.5a3.3 3.3 0 014.7 4.7L9.7 17.2a1.7 1.7 0 01-2.4-2.4L15 7"/></svg></button>
+              <span class="hint muted" id="composer-hint">Enter to send · Shift+Enter for a new line</span>
+              <button id="steer-now" type="button" class="pill-btn" hidden title="Stop what the agent is doing and carry on from this message">Send now</button>
+              <button id="s-stop" type="button" class="icon-btn stop" title="Stop the agent" aria-label="Stop" hidden>
+                <svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+              </button>
+              <button id="reply-send" type="submit" class="icon-btn primary" title="Send" aria-label="Send">
+                <svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+
+      <div id="side-panel-resizer" class="panel-resizer right-resizer" role="separator" aria-orientation="vertical" tabindex="0" title="Drag to resize side panel · Locks to default (340px) · Double-click to reset"></div>
+
+      <aside id="chat-side-panel" class="chat-side-panel" aria-label="Files, Pull Requests and Session Details">
+        <div class="side-panel-header">
+          <div class="side-panel-tabs" role="tablist">
+            <button type="button" role="tab" id="side-tab-files" class="side-tab active" aria-selected="true">
+              Files <span id="side-files-count" class="tab-badge" hidden>0</span>
+            </button>
+            <button type="button" role="tab" id="side-tab-prs" class="side-tab" aria-selected="false">
+              PRs <span id="side-prs-count" class="tab-badge" hidden>0</span>
+            </button>
+            <button type="button" role="tab" id="side-tab-preview" class="side-tab" aria-selected="false">
+              Preview <span id="side-preview-dot" class="preview-tab-dot" hidden></span>
+            </button>
+            <button type="button" role="tab" id="side-tab-info" class="side-tab" aria-selected="false" title="Session details and relationships">
+              Info
+            </button>
+          </div>
+          <div class="side-panel-header-actions">
+            <button type="button" id="side-panel-close" class="icon-btn tiny" title="Close side panel" aria-label="Close side panel">
+              <svg viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div id="side-pane-files" class="side-pane-content">
+          <div id="side-file-viewer" class="side-file-viewer" hidden>
+            <div class="side-viewer-head">
+              <button type="button" id="side-viewer-back" class="ghost compact">&larr; Files</button>
+              <span id="side-viewer-title" class="side-viewer-title"></span>
+              <div id="side-viewer-actions" class="side-viewer-actions"></div>
+            </div>
+            <div id="side-viewer-body" class="side-viewer-body"></div>
+          </div>
+          <div id="side-files-list-view">
+            <div id="side-files-empty" class="side-empty-msg">
+              <span class="glyph-file" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M13 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V9z"/><polyline points="13 2 13 9 20 9"/></svg></span>
+              <p>No files shared in this chat yet.</p>
+              <span class="muted">Files shared by agents (<code>unire share</code>) appear here for quick side viewing.</span>
+            </div>
+            <div id="side-files-list" class="side-files-list" hidden></div>
+          </div>
+        </div>
+
+        <div id="side-pane-prs" class="side-pane-content" hidden>
+          <div id="side-prs-empty" class="side-empty-msg">
+            <span class="glyph-file" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 9v12M18 9a9 9 0 00-9 9"/></svg></span>
+            <p>No pull requests for this chat yet.</p>
+            <span class="muted">Pull requests opened or proposed by the agent appear here with live checks and status.</span>
+          </div>
+          <div id="side-prs-list" class="side-prs-list" hidden></div>
+        </div>
+
+        <div id="side-pane-preview" class="side-pane-content" hidden>
+          <div id="side-preview-body" class="preview-pane"></div>
+        </div>
+
+        <div id="side-pane-info" class="side-pane-content" hidden>
+          <div class="side-info-section">
+            <div class="side-section-heading">Session Details</div>
+            <div id="s-meta" class="chat-meta"></div>
+          </div>
+          <div class="side-info-section">
+            <div class="side-section-heading">Relationships</div>
+            <div id="s-links" class="chat-meta"></div>
+          </div>
+        </div>
+      </aside>
+    </div>
   </section>
-  </div>
-  </div>
+
+  <!-- Pull requests overview -->
+  <section id="view-prs" hidden>
+    <header class="page-head">
+      <button class="ghost back page-back" type="button">&larr; Menu</button>
+      <span class="icon-tile" data-icon="git"></span>
+      <div class="grow">
+        <h1>Pull requests</h1>
+        <p class="muted">Pull requests opened from your chats across all git servers.</p>
+      </div>
+      <button id="prs-refresh" class="ghost" type="button">Refresh</button>
+    </header>
+    <div class="prs-toolbar">
+      <div class="segmented" role="tablist" aria-label="Filter pull requests by state">
+        <button type="button" class="seg-btn active" data-pr-state="all" role="tab" aria-selected="true">All</button>
+        <button type="button" class="seg-btn" data-pr-state="open" role="tab" aria-selected="false">Open</button>
+        <button type="button" class="seg-btn" data-pr-state="merged" role="tab" aria-selected="false">Merged</button>
+        <button type="button" class="seg-btn" data-pr-state="closed" role="tab" aria-selected="false">Closed</button>
+      </div>
+      <input id="prs-search" type="search" class="prs-search" placeholder="Filter by repo, title, branch or chat" aria-label="Filter pull requests" autocomplete="off">
+    </div>
+    <div id="prs-list" class="stack"></div>
+  </section>
+
+  <!-- Automations -->
+  <section id="view-automations" hidden>
+    <header class="page-head">
+      <button class="ghost back page-back" type="button">&larr; Menu</button>
+      <span class="icon-tile" data-icon="clock"></span>
+      <div class="grow">
+        <h1>Automations</h1>
+        <p class="muted">Tasks that run by themselves on a schedule, such as checking and merging dependency updates every morning. Each has its own chat, and every run is a turn in it.</p>
+      </div>
+      <button id="auto-refresh" class="ghost" type="button">Refresh</button>
+    </header>
+    <p id="auto-clock" class="muted small"></p>
+    <div id="auto-list" class="stack"></div>
+
+    <div class="section-title" id="auto-form-title">New automation</div>
+    <div class="card">
+      <form id="auto-form" autocomplete="off">
+        <label>Name
+          <input id="a-name" maxlength="80" placeholder="Merge Dependabot updates">
+        </label>
+        <label>What should the agent do each time?
+          <textarea id="a-prompt" required rows="4" maxlength="20000" placeholder="Look at the open Dependabot pull requests. Merge the ones whose checks passed and that only bump a patch or minor version; leave the rest and say why."></textarea>
+        </label>
+        <label>Repos</label>
+        <div id="a-selected" class="chips"></div>
+        <div class="row">
+          <select id="a-server" aria-label="Git server"></select>
+          <input id="a-query" type="search" placeholder="Add a repo: search your git servers" aria-label="Add a repo">
+        </div>
+        <div id="a-results" class="results" hidden></div>
+        <div class="grid">
+          <label>Agent
+            <select id="a-agent"></select>
+          </label>
+          <label>Model
+            <div class="auto-model">
+              <select id="a-model"></select>
+              <input id="a-model-name" hidden maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9.:\/\-]*" spellcheck="false" autocapitalize="off" placeholder="Model name" aria-label="Model name">
+            </div>
+          </label>
+        </div>
+        <div class="grid">
+          <label>Runs
+            <select id="a-kind">
+              <option value="daily">Every day at</option>
+              <option value="every">Every few minutes or hours</option>
+            </select>
+          </label>
+          <label id="a-daily-wrap">Time of day (your time)
+            <input id="a-daily" type="time" value="09:00">
+          </label>
+          <label id="a-every-wrap" hidden>Minutes between runs (5 or more)
+            <input id="a-every" type="number" min="5" max="10080" step="1" value="60">
+          </label>
+        </div>
+        <div class="grid">
+          <label>At most this many runs a day <span class="muted small">(0: no limit)</span>
+            <input id="a-maxday" type="number" min="0" max="1000" value="0">
+          </label>
+          <label>Skip when the agent's usage is at <span class="muted small">(%, 0: never)</span>
+            <input id="a-maxusage" type="number" min="0" max="100" value="80">
+          </label>
+        </div>
+        <label class="check">
+          <input id="a-merge" type="checkbox"> Let it merge pull requests
+        </label>
+        <p class="muted small">Only pull requests on its repos that are not drafts and whose checks all passed, on the commit they ran on. Without this, it can look at pull requests and report, but not merge.</p>
+        <label class="check">
+          <input id="a-enabled" type="checkbox" checked> On
+        </label>
+        <div class="row-tight">
+          <button class="primary" type="submit" id="a-submit">Save automation</button>
+          <button type="button" class="ghost" id="a-cancel" hidden>Cancel editing</button>
+        </div>
+      </form>
+    </div>
+  </section>
 
   <!-- Health -->
   <section id="view-health" hidden>
     <header class="page-head">
+      <button class="ghost back page-back" type="button">&larr; Menu</button>
       <span class="icon-tile" data-icon="shield"></span>
       <div class="grow">
         <h1>Health</h1>
@@ -161,11 +430,13 @@
   <!-- Agents -->
   <section id="view-agents" hidden>
     <header class="page-head">
+      <button class="ghost back page-back" type="button">&larr; Menu</button>
       <span class="icon-tile" data-icon="agents"></span>
       <div class="grow">
         <h1>Agents</h1>
         <p class="muted">Sign in to the coding agents Unire can run. Each uses its own login, shared by every chat.</p>
       </div>
+      <button id="agents-refresh-models" class="ghost" type="button">Refresh models</button>
     </header>
     <div id="agent-list" class="tiles"></div>
     <div id="term-card" class="card" hidden>
@@ -193,6 +464,7 @@
   <!-- Memory -->
   <section id="view-memory" hidden>
     <header class="page-head">
+      <button class="ghost back page-back" type="button">&larr; Menu</button>
       <span class="icon-tile" data-icon="memory"></span>
       <div class="grow">
         <h1>Memory</h1>
@@ -239,6 +511,7 @@
   <!-- Git servers -->
   <section id="view-servers" hidden>
     <header class="page-head">
+      <button class="ghost back page-back" type="button">&larr; Menu</button>
       <span class="icon-tile" data-icon="git"></span>
       <div class="grow">
         <h1>Git servers</h1>
@@ -275,144 +548,294 @@
 
   <!-- Settings -->
   <section id="view-settings" hidden>
-    <header class="page-head">
-      <span class="icon-tile" data-icon="settings"></span>
-      <div class="grow">
-        <h1>Settings</h1>
-        <p class="muted">Unire has one owner: you. Anyone else who wants to use it runs their own copy.</p>
-      </div>
-    </header>
-
-    <div class="settings-grid">
-      <div class="card">
-        <div class="card-head">
-          <span class="icon-tile sm" data-icon="box"></span>
-          <div class="grow"><h2>Limits</h2><p class="muted">Stop runaway runs and keep the database and disk from growing for ever.</p></div>
+    <div class="settings-wrap">
+      <header class="page-head">
+        <button class="ghost back page-back" type="button">&larr; Menu</button>
+        <span class="icon-tile" data-icon="settings"></span>
+        <div class="grow">
+          <h1>Settings</h1>
+          <p class="muted">Unire has one owner: you. Anyone else who wants to use it runs their own copy.</p>
         </div>
-        <form id="lim-form" autocomplete="off">
-          <div class="grid">
-            <label>Longest a run may take (minutes)
-              <input id="lim-run" type="number" min="0" max="10080" placeholder="0 = no limit">
-            </label>
-            <label>Keep activity lines (days)
-              <input id="lim-logs" type="number" min="0" max="3650" placeholder="0 = keep for ever">
-            </label>
-            <label>Remove idle workspaces after (days)
-              <input id="lim-ws" type="number" min="0" max="3650" placeholder="0 = keep for ever">
-            </label>
+      </header>
+
+      <div class="settings-tabs" role="tablist" aria-label="Settings sections">
+        <button type="button" role="tab" id="settings-tab-general" class="settings-tab active" data-settings-tab="general" aria-selected="true" aria-controls="settings-pane-general">
+          <span class="settings-tab-icon" data-icon="settings" aria-hidden="true"></span>
+          <span>General</span>
+        </button>
+        <button type="button" role="tab" id="settings-tab-sandboxes" class="settings-tab" data-settings-tab="sandboxes" aria-selected="false" aria-controls="settings-pane-sandboxes">
+          <span class="settings-tab-icon" data-icon="box" aria-hidden="true"></span>
+          <span>Sandboxes &amp; Network</span>
+        </button>
+        <button type="button" role="tab" id="settings-tab-account" class="settings-tab" data-settings-tab="account" aria-selected="false" aria-controls="settings-pane-account">
+          <span class="settings-tab-icon" data-icon="shield" aria-hidden="true"></span>
+          <span>Account &amp; Security</span>
+        </button>
+      </div>
+
+      <div id="settings-pane-general" class="settings-pane" role="tabpanel" aria-labelledby="settings-tab-general">
+        <div class="card">
+          <div class="card-head">
+            <span class="icon-tile sm" data-icon="settings"></span>
+            <div class="grow"><h2>Preferences</h2><p class="muted">Appearance, browser alerts, and pull request automation.</p></div>
           </div>
-          <button class="primary" type="submit" id="lim-submit">Save</button>
-        </form>
-        <p class="muted small spaced">A run that goes over its time is stopped and marked failed. Answers, questions and what was pushed are always kept; a removed workspace is cloned again from its pushed branch when you reply.</p>
-      </div>
+          <div class="setting-rows">
+            <div class="setting-row">
+              <div class="setting-row-info">
+                <span class="icon-tile sm" data-icon="sun"></span>
+                <div class="grow">
+                  <div class="setting-row-title">Appearance</div>
+                  <p class="setting-row-desc muted">Choose light, dark, or follow your system setting.</p>
+                </div>
+              </div>
+              <div class="setting-row-control">
+                <div id="theme-picker" class="segmented" role="radiogroup" aria-label="Color theme">
+                  <button type="button" class="seg-btn" data-theme-choice="system" role="radio" aria-checked="true">System</button>
+                  <button type="button" class="seg-btn" data-theme-choice="light" role="radio" aria-checked="false">Light</button>
+                  <button type="button" class="seg-btn" data-theme-choice="dark" role="radio" aria-checked="false">Dark</button>
+                </div>
+              </div>
+            </div>
 
-      <div class="card">
-        <div class="card-head">
-          <span class="icon-tile sm" data-icon="box"></span>
-          <div class="grow"><h2>Sandbox</h2><p class="muted">How each agent's disposable container runs.</p></div>
-        </div>
-        <form id="sb-form" autocomplete="off">
-          <div class="grid">
-            <label>Sandbox image
-              <input id="sb-image" required>
-            </label>
-            <label>Agent login volume
-              <input id="sb-volume" required>
-            </label>
-            <label>Memory limit per chat
-              <input id="sb-memory" placeholder="default 4g, e.g. 8g, or 0 for no limit">
-            </label>
-            <label>CPU limit per chat
-              <input id="sb-cpus" placeholder="no limit, or e.g. 2">
-            </label>
+            <div class="setting-row setting-row-schemes">
+              <div class="setting-row-info">
+                <span class="icon-tile sm" data-icon="palette"></span>
+                <div class="grow">
+                  <div class="setting-row-title">Color scheme</div>
+                  <p class="setting-row-desc muted">Pick a color palette. Every scheme includes light and dark styles and saves to your account.</p>
+                </div>
+              </div>
+              <div class="setting-row-control">
+                <div id="scheme-picker" class="scheme-grid" role="radiogroup" aria-label="Color scheme">
+                  <button type="button" class="scheme-btn" data-scheme-choice="slate" role="radio" aria-checked="true"><span class="scheme-swatch" aria-hidden="true"></span><span>Slate Blue</span></button>
+                  <button type="button" class="scheme-btn" data-scheme-choice="graphite" role="radio" aria-checked="false"><span class="scheme-swatch" aria-hidden="true"></span><span>Graphite</span></button>
+                  <button type="button" class="scheme-btn" data-scheme-choice="rose" role="radio" aria-checked="false"><span class="scheme-swatch" aria-hidden="true"></span><span>Rose</span></button>
+                  <button type="button" class="scheme-btn" data-scheme-choice="lavender" role="radio" aria-checked="false"><span class="scheme-swatch" aria-hidden="true"></span><span>Lavender</span></button>
+                  <button type="button" class="scheme-btn" data-scheme-choice="forest" role="radio" aria-checked="false"><span class="scheme-swatch" aria-hidden="true"></span><span>Forest</span></button>
+                  <button type="button" class="scheme-btn" data-scheme-choice="amber" role="radio" aria-checked="false"><span class="scheme-swatch" aria-hidden="true"></span><span>Warm Latte</span></button>
+                </div>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-row-info">
+                <span class="icon-tile sm" data-icon="bell"></span>
+                <div class="grow">
+                  <div class="setting-row-title">Notifications</div>
+                  <p id="notif-status" class="setting-row-desc muted"></p>
+                </div>
+              </div>
+              <div class="setting-row-control">
+                <button id="notif-enable" type="button">Turn on notifications</button>
+              </div>
+            </div>
+
+            <div class="setting-row setting-row-inline">
+              <div class="setting-row-info">
+                <span class="icon-tile sm" data-icon="git"></span>
+                <div class="grow">
+                  <label class="setting-row-title setting-row-label" for="pr-auto">Open pull requests without asking</label>
+                  <p class="setting-row-desc muted">When this is on and an agent finishes a turn that pushed a branch and asked for a pull request (<code>unire pr</code>), Unire opens it straight away with the agent's title and description. Off: the chat asks you first. Branches pushed earlier are still offered as before.</p>
+                </div>
+              </div>
+              <div class="setting-row-control">
+                <input id="pr-auto" type="checkbox" aria-label="Open pull requests without asking">
+              </div>
+            </div>
           </div>
-          <button class="primary" type="submit" id="sb-submit">Save</button>
-        </form>
-        <p class="muted small spaced">Sign in to the agents on the <strong>Agents</strong> tab. The logins are saved in the login volume above.</p>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="icon-tile sm" data-icon="layers"></span>
+            <div class="grow"><h2>Saved workspaces</h2><p class="muted">Sets of repos you start chats from.</p></div>
+          </div>
+          <div id="ws-list" class="stack"></div>
+        </div>
       </div>
 
-      <div class="card">
-        <div class="card-head">
-          <span class="icon-tile sm" data-icon="shield"></span>
-          <div class="grow"><h2>Network access</h2><p class="muted">What a sandbox can reach.</p></div>
+      <div id="settings-pane-sandboxes" class="settings-pane" role="tabpanel" aria-labelledby="settings-tab-sandboxes" hidden>
+        <div class="card">
+          <div class="card-head">
+            <span class="icon-tile sm" data-icon="box"></span>
+            <div class="grow"><h2>Sandbox</h2><p class="muted">How each agent's disposable container runs.</p></div>
+          </div>
+          <form id="sb-form" autocomplete="off">
+            <div class="grid">
+              <label>Sandbox image
+                <input id="sb-image" required>
+              </label>
+              <label>Agent login volume
+                <input id="sb-volume" required>
+              </label>
+              <label>Memory limit per chat
+                <input id="sb-memory" placeholder="default 4g (e.g. 8g, 0 = none)">
+              </label>
+              <label>CPU limit per chat
+                <input id="sb-cpus" placeholder="no limit, or e.g. 2">
+              </label>
+            </div>
+            <div class="setting-form-actions">
+              <p class="muted small">Sign in to the agents on the <a href="#agents" class="inline-link">Agents</a> tab. The logins are saved in the login volume above.</p>
+              <button class="primary" type="submit" id="sb-submit">Save</button>
+            </div>
+          </form>
         </div>
-        <p id="net-status" class="muted"></p>
-        <form id="net-form" autocomplete="off">
-          <label>Default for new chats
-            <select id="net-mode"></select>
-          </label>
-          <p id="net-desc" class="muted small"></p>
-          <label>Allowed addresses
-            <textarea id="net-allow" rows="4" placeholder="One per line, for example:&#10;192.168.0.50:5432&#10;nas.local&#10;192.168.0.0/24"></textarea>
-          </label>
-          <p class="muted small">Used in Internet only and Agent only mode, on top of the internet (or the agent's own service) and your git servers. A host name, an address or a range, optionally with a port. A chat's git servers are always allowed.</p>
-          <button class="primary" type="submit" id="net-submit">Save</button>
-        </form>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="icon-tile sm" data-icon="layers"></span>
+            <div class="grow"><h2>Add-ons</h2><p class="muted">Extra tool sets for the sandbox. Tick any mix: Unire builds one image with all of them on this server, and tells the agent how to use them.</p></div>
+          </div>
+          <form id="addon-form" autocomplete="off">
+            <div id="addon-list" class="setting-rows"></div>
+            <pre id="addon-log" class="addon-log" hidden></pre>
+            <div class="setting-form-actions">
+              <p id="addon-image" class="muted small"></p>
+              <button class="primary" type="submit" id="addon-submit">Save</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="icon-tile sm" data-icon="clock"></span>
+            <div class="grow"><h2>Limits</h2><p class="muted">Stop runaway runs and keep the database and disk from growing for ever.</p></div>
+          </div>
+          <form id="lim-form" autocomplete="off">
+            <div class="grid limits-grid">
+              <label>Longest a run may take (minutes)
+                <input id="lim-run" type="number" min="0" max="10080" placeholder="0 = no limit">
+              </label>
+              <label>Keep activity lines (days)
+                <input id="lim-logs" type="number" min="0" max="3650" placeholder="0 = keep for ever">
+              </label>
+              <label>Remove idle workspaces after (days)
+                <input id="lim-ws" type="number" min="0" max="3650" placeholder="0 = keep for ever">
+              </label>
+            </div>
+            <div class="setting-form-actions">
+              <p class="muted small">A run that goes over its time is stopped and marked failed. Answers, questions and what was pushed are always kept; a removed workspace is cloned again from its pushed branch when you reply.</p>
+              <button class="primary" type="submit" id="lim-submit">Save</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="icon-tile sm" data-icon="shield"></span>
+            <div class="grow"><h2>Network access</h2><p class="muted">What a sandbox can reach.</p></div>
+          </div>
+          <p id="net-status" class="muted"></p>
+          <form id="net-form" autocomplete="off">
+            <div class="grid">
+              <div>
+                <label>Default for new chats
+                  <select id="net-mode"></select>
+                </label>
+                <p id="net-desc" class="muted small setting-field-note"></p>
+              </div>
+              <div>
+                <label>Allowed addresses
+                  <textarea id="net-allow" rows="4" placeholder="One per line, for example:&#10;192.168.0.50:5432&#10;nas.local&#10;192.168.0.0/24"></textarea>
+                </label>
+                <p class="muted small setting-field-note">Used in Internet only and Agent only mode, on top of the internet (or the agent's own service) and your git servers. A host name, an address or a range, optionally with a port. A chat's git servers are always allowed.</p>
+              </div>
+            </div>
+            <div class="setting-form-actions">
+              <p class="muted small">Applies to new sessions.</p>
+              <button class="primary" type="submit" id="net-submit">Save</button>
+            </div>
+          </form>
+        </div>
       </div>
 
-      <div class="card">
-        <div class="card-head">
-          <span class="icon-tile sm" data-icon="layers"></span>
-          <div class="grow"><h2>Saved workspaces</h2><p class="muted">Sets of repos you start chats from.</p></div>
+      <div id="settings-pane-account" class="settings-pane" role="tabpanel" aria-labelledby="settings-tab-account" hidden>
+        <div class="card">
+          <div class="card-head card-head-wrap">
+            <span class="icon-tile sm" data-icon="monitor"></span>
+            <div class="grow"><h2>Logged-in devices</h2><p class="muted">Logins last 30 days and renew while you use them. They survive restarts.</p></div>
+            <button id="revoke-all" class="danger" type="button">Log out everywhere</button>
+          </div>
+          <div id="login-list" class="stack"></div>
         </div>
-        <div id="ws-list" class="stack"></div>
-      </div>
 
-      <div class="card">
-        <div class="card-head">
-          <span class="icon-tile sm" data-icon="bell"></span>
-          <div class="grow"><h2>Notifications</h2><p class="muted">Hear about questions while you are in another tab.</p></div>
-        </div>
-        <p id="notif-status" class="muted"></p>
-        <button id="notif-enable" type="button">Turn on notifications</button>
-      </div>
+        <div class="settings-grid">
+          <div class="card">
+            <div class="card-head">
+              <span class="icon-tile sm" data-icon="key"></span>
+              <div class="grow"><h2>Change password</h2><p class="muted">Changing it logs out every other device.</p></div>
+            </div>
+            <form id="pw-form" class="setting-form-grow" autocomplete="off">
+              <label>Current password
+                <input id="pw-current" type="password" required autocomplete="current-password">
+              </label>
+              <label>New password (at least 10 characters)
+                <input id="pw-new" type="password" required minlength="10" autocomplete="new-password">
+              </label>
+              <div class="setting-form-actions setting-form-actions-end">
+                <button class="primary" type="submit" id="pw-submit">Change password</button>
+              </div>
+            </form>
+          </div>
 
-      <div class="card full">
-        <div class="card-head">
-          <span class="icon-tile sm" data-icon="monitor"></span>
-          <div class="grow"><h2>Logged-in devices</h2><p class="muted">Logins last 30 days and renew while you use them. They survive restarts.</p></div>
+          <div class="card">
+            <div class="card-head">
+              <span class="icon-tile sm" data-icon="download"></span>
+              <div class="grow"><h2>Backup</h2><p class="muted">Everything needed to restore Unire.</p></div>
+            </div>
+            <p class="muted small setting-card-copy">Downloads a zip with the database and the key that decrypts your saved tokens. Anyone with this file can read those tokens, so store it somewhere private. If you supply the key through the <code>UNIRE_MASTER_KEY</code> environment variable, it is not included and you must keep it yourself.</p>
+            <div class="setting-form-actions setting-form-actions-end">
+              <a class="button" href="/api/backup" download>Download backup</a>
+            </div>
+          </div>
         </div>
-        <div id="login-list" class="stack"></div>
-        <div class="item-actions"><button id="revoke-all" class="danger">Log out everywhere</button></div>
-      </div>
-
-      <div class="card">
-        <div class="card-head">
-          <span class="icon-tile sm" data-icon="key"></span>
-          <div class="grow"><h2>Change password</h2><p class="muted">Changing it logs out every other device.</p></div>
-        </div>
-        <form id="pw-form" autocomplete="off">
-          <label>Current password
-            <input id="pw-current" type="password" required autocomplete="current-password">
-          </label>
-          <label>New password (at least 10 characters)
-            <input id="pw-new" type="password" required minlength="10" autocomplete="new-password">
-          </label>
-          <button class="primary" type="submit" id="pw-submit">Change password</button>
-        </form>
-      </div>
-
-      <div class="card">
-        <div class="card-head">
-          <span class="icon-tile sm" data-icon="download"></span>
-          <div class="grow"><h2>Backup</h2><p class="muted">Everything needed to restore Unire.</p></div>
-        </div>
-        <p class="muted small">Downloads a zip with the database and the key that decrypts your saved tokens. Anyone with this file can read those tokens, so store it somewhere private. If you supply the key through the <code>UNIRE_MASTER_KEY</code> environment variable, it is not included and you must keep it yourself.</p>
-        <a class="button" href="/api/backup" download>Download backup</a>
       </div>
     </div>
   </section>
+  </div>
+  </div>
+
+  <div id="image-modal" class="image-modal" hidden role="dialog" aria-modal="true" aria-label="Image preview">
+    <div id="image-modal-backdrop" class="image-modal-backdrop"></div>
+    <div class="image-modal-dialog">
+      <div class="image-modal-bar">
+        <div id="image-modal-title" class="image-modal-title"></div>
+        <div class="image-modal-actions">
+          <button type="button" id="image-modal-share" class="icon-btn" title="Share image" aria-label="Share image" hidden>
+            <svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+          </button>
+          <button type="button" id="image-modal-zoom" class="icon-btn" title="Toggle actual size (Z)" aria-label="Toggle actual size">
+            <svg viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+          </button>
+          <button type="button" id="image-modal-download" class="icon-btn" title="Download image" aria-label="Download image">
+            <svg viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>
+          </button>
+          <button type="button" id="image-modal-close" class="icon-btn" title="Close (Esc)" aria-label="Close">
+            <svg viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>
+      <div id="image-modal-viewport" class="image-modal-viewport">
+        <img id="image-modal-img" class="image-modal-img" alt="">
+      </div>
+    </div>
+  </div>
 </main>
 <script src="/vendor/xterm.js" defer></script>
 <script src="/vendor/addon-fit.js" defer></script>
 <script src="/vendor/addon-web-links.js" defer></script>
 <script src="/app.js" defer></script>
+<script src="/attach.js" defer></script>
 <script src="/sessions.js" defer></script>
 <script src="/chat.js" defer></script>
 <script src="/pulls.js" defer></script>
+<script src="/previews.js" defer></script>
 <script src="/attention.js" defer></script>
 <script src="/memory.js" defer></script>
 <script src="/agents.js" defer></script>
 <script src="/health.js" defer></script>
+<script src="/usage.js" defer></script>
+<script src="/automations.js" defer></script>
 </body>
 </html>

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -37,6 +38,20 @@ func liveOf(t *testing.T, name string, o LiveOptions) ([]string, LiveDriver) {
 	return argv, d
 }
 
+// liveWithModel is liveOf for an adapter set to run model (see Adapter.WithModel).
+func liveWithModel(t *testing.T, name, model string, o LiveOptions) ([]string, LiveDriver) {
+	t.Helper()
+	a, err := Get(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	argv, d, err := a.WithModel(model).(Live).StartLive(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return argv, d
+}
+
 func TestEveryAgentCanBeSteered(t *testing.T) {
 	for _, id := range []string{"claude", "codex", "antigravity"} {
 		if !CanSteer(id) {
@@ -61,6 +76,12 @@ func TestClaudeSteeringUsesPriorityAndTracksMessages(t *testing.T) {
 	want := []string{"claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions", "--session-id", "ref-1"}
 	if strings.Join(argv, " ") != strings.Join(want, " ") {
 		t.Errorf("argv = %v", argv)
+	}
+	// With a model.
+	argvModel, _ := liveWithModel(t, "claude", "sonnet", LiveOptions{Prompt: "do it", Mode: HandsOff, Ref: "ref-1"})
+	wantModel := []string{"claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions", "--model", "sonnet", "--session-id", "ref-1"}
+	if strings.Join(argvModel, " ") != strings.Join(wantModel, " ") {
+		t.Errorf("argvModel = %v, want %v", argvModel, wantModel)
 	}
 	var in bytes.Buffer
 	if err := d.Begin(&in, "do it"); err != nil {
@@ -150,6 +171,12 @@ func TestAntigravityQueuesAMessageUntilTheTurnEnds(t *testing.T) {
 	want := []string{"agy", "--dangerously-skip-permissions", "--print=", "--input-format=stream-json", "--output-format=stream-json"}
 	if strings.Join(argv, " ") != strings.Join(want, " ") {
 		t.Errorf("argv = %v", argv)
+	}
+	// With a model.
+	argvModel, _ := liveWithModel(t, "antigravity", "gemini-3.8-flash-high", LiveOptions{Mode: HandsOff})
+	wantModel := []string{"agy", "--dangerously-skip-permissions", "--print=", "--input-format=stream-json", "--output-format=stream-json", "--model", "gemini-3.8-flash-high"}
+	if strings.Join(argvModel, " ") != strings.Join(wantModel, " ") {
+		t.Errorf("argvModel = %v, want %v", argvModel, wantModel)
 	}
 	var in bytes.Buffer
 	d.Begin(&in, "the task")
@@ -288,8 +315,8 @@ func startCodex(t *testing.T) *codexScript {
 		t.Fatalf("after initialize = %v", m)
 	}
 	p := m[1]["params"].(map[string]any)
-	if p["cwd"] != "/workspace" || p["approvalPolicy"] != "never" || p["sandbox"] != "danger-full-access" {
-		t.Errorf("thread/start params = %v", p)
+	if _, has := p["model"]; has || p["cwd"] != "/workspace" || p["approvalPolicy"] != "never" || p["sandbox"] != "danger-full-access" {
+		t.Errorf("thread/start params = %v", p) // no model chosen: none is sent
 	}
 	s.feed(`{"id":2,"result":{"thread":{"id":"thr-1"}}}`)
 	m = s.next()
@@ -298,7 +325,7 @@ func startCodex(t *testing.T) *codexScript {
 	}
 	ts := m[0]["params"].(map[string]any)
 	in0 := ts["input"].([]any)[0].(map[string]any)
-	if ts["threadId"] != "thr-1" || in0["type"] != "text" || in0["text"] != "the task" {
+	if _, has := ts["model"]; has || ts["threadId"] != "thr-1" || in0["type"] != "text" || in0["text"] != "the task" {
 		t.Errorf("turn/start params = %v", ts)
 	}
 	s.feed(`{"id":3,"result":{"turn":{"id":"turn-1","status":"inProgress"}}}`)
@@ -433,5 +460,182 @@ func TestCodexSendsEveryWaitingMessageTogetherAfterAnInterrupt(t *testing.T) {
 	}
 	if text := m[0]["params"].(map[string]any)["input"].([]any)[0].(map[string]any)["text"]; text != "first\n\nsecond" {
 		t.Errorf("the turn carries both: %q", text)
+	}
+}
+
+func TestCodexCarriesOnItsSavedThreadOrStartsAfreshWithTheFallback(t *testing.T) {
+	for _, lost := range []bool{false, true} {
+		_, d := liveOf(t, "codex", LiveOptions{Mode: HandsOff, Dir: "/workspace", Resume: "thr-old", Fallback: "the whole story"})
+		s := &codexScript{t: t, d: d}
+		if err := d.Begin(&s.in, "just the new part"); err != nil {
+			t.Fatal(err)
+		}
+		s.next()
+		s.feed(`{"id":1,"result":{}}`)
+		m := s.next()
+		if len(m) != 2 || m[1]["method"] != "thread/resume" {
+			t.Fatalf("after initialize = %v", m)
+		}
+		if p := m[1]["params"].(map[string]any); p["threadId"] != "thr-old" || p["cwd"] != "/workspace" {
+			t.Errorf("thread/resume params = %v", p)
+		}
+		want, thread := "just the new part", "thr-old"
+		if lost {
+			ev := s.feed(`{"id":2,"error":{"message":"no rollout found for thread id thr-old"}}`)
+			if ev.Progress == "" {
+				t.Error("losing the thread is reported")
+			}
+			m = s.next()
+			if len(m) != 1 || m[0]["method"] != "thread/start" {
+				t.Fatalf("a lost thread starts a new one: %v", m)
+			}
+			s.feed(`{"id":3,"result":{"thread":{"id":"thr-new"}}}`)
+			want, thread = "the whole story", "thr-new"
+		} else {
+			s.feed(`{"id":2,"result":{"thread":{"id":"thr-old"}}}`)
+		}
+		m = s.next()
+		if len(m) != 1 || m[0]["method"] != "turn/start" {
+			t.Fatalf("then a turn: %v", m)
+		}
+		if text := m[0]["params"].(map[string]any)["input"].([]any)[0].(map[string]any)["text"]; text != want {
+			t.Errorf("lost=%v: the turn is told %q, want %q", lost, text, want)
+		}
+		if d.Resume() != thread {
+			t.Errorf("lost=%v: carries on %q next time, want %q", lost, d.Resume(), thread)
+		}
+	}
+}
+
+func TestClaudeResumesItsSavedConversation(t *testing.T) {
+	argv, d := liveOf(t, "claude", LiveOptions{Mode: HandsOff, Ref: "new-id", Resume: "old-id"})
+	if !slices.Contains(argv, "--resume") || slices.Contains(argv, "--session-id") {
+		t.Errorf("argv = %v", argv)
+	}
+	if d.Resume() != "old-id" {
+		t.Errorf("carries on %q", d.Resume())
+	}
+}
+
+func TestCodexStartLiveAndResumeWithModel(t *testing.T) {
+	argv, d := liveWithModel(t, "codex", "gpt-6-luna", LiveOptions{Mode: HandsOff, Dir: "/workspace"})
+	if strings.Join(argv, " ") != "codex app-server" {
+		t.Errorf("argv = %v; want codex app-server", argv)
+	}
+	s := &codexScript{t: t, d: d}
+	if err := d.Begin(&s.in, "the task"); err != nil {
+		t.Fatal(err)
+	}
+	s.next()
+	s.feed(`{"id":1,"result":{"userAgent":"x"}}`)
+	m := s.next()
+	if len(m) != 2 || m[1]["method"] != "thread/start" {
+		t.Fatalf("after initialize = %v", m)
+	}
+	p := m[1]["params"].(map[string]any)
+	if p["model"] != "gpt-6-luna" {
+		t.Errorf("thread/start model = %v; want gpt-6-luna", p["model"])
+	}
+	s.feed(`{"id":2,"result":{"thread":{"id":"thr-1"}}}`)
+	m = s.next()
+	if len(m) != 1 || m[0]["method"] != "turn/start" {
+		t.Fatalf("after thread/start = %v", m)
+	}
+	ts := m[0]["params"].(map[string]any)
+	if ts["model"] != "gpt-6-luna" {
+		t.Errorf("turn/start model = %v; want gpt-6-luna", ts["model"])
+	}
+
+	// Resuming a thread with another model.
+	_, d2 := liveWithModel(t, "codex", "gpt-5.6-terra", LiveOptions{Mode: HandsOff, Dir: "/workspace", Resume: "thr-1"})
+	s2 := &codexScript{t: t, d: d2}
+	if err := d2.Begin(&s2.in, "carry on"); err != nil {
+		t.Fatal(err)
+	}
+	s2.next()
+	s2.feed(`{"id":1,"result":{}}`)
+	m2 := s2.next()
+	if len(m2) != 2 || m2[1]["method"] != "thread/resume" {
+		t.Fatalf("after initialize = %v", m2)
+	}
+	p2 := m2[1]["params"].(map[string]any)
+	if p2["model"] != "gpt-5.6-terra" {
+		t.Errorf("thread/resume model = %v; want gpt-5.6-terra", p2["model"])
+	}
+}
+
+func TestCodexLiveFatalErrorFailsPendingSteersAndMarksDone(t *testing.T) {
+	_, d := liveOf(t, "codex", LiveOptions{Mode: HandsOff, Dir: "/workspace"})
+	s := &codexScript{t: t, d: d}
+	if err := d.Begin(&s.in, "do work"); err != nil {
+		t.Fatal(err)
+	}
+	s.next() // initialize
+
+	if err := d.Send(Steer{ID: "m1", Text: "first note"}); err != nil {
+		t.Fatalf("Send while waiting on init = %v; want nil", err)
+	}
+	if len(d.Pending()) != 1 {
+		t.Fatalf("Pending = %v; want 1 queued message", d.Pending())
+	}
+
+	ev := d.Line(`{"id":1,"error":{"message":"auth expired"}}`)
+	if !d.Done() {
+		t.Fatal("expected Done() == true after fatal initialize error")
+	}
+	if !strings.Contains(ev.Progress, "auth expired") {
+		t.Errorf("Progress = %q; want auth expired", ev.Progress)
+	}
+	if !slices.Equal(ev.Msgs, []MsgState{{ID: "m1", State: MsgFailed}}) {
+		t.Errorf("Msgs = %+v; want m1 failed", ev.Msgs)
+	}
+	if len(d.Pending()) != 0 {
+		t.Errorf("Pending after draining on fatal error = %v; want empty", d.Pending())
+	}
+	if err := d.Send(Steer{ID: "m2", Text: "late note"}); err == nil {
+		t.Errorf("Send after fatal error = nil; want error")
+	}
+}
+
+// The shapes here are what `claude -p --output-format stream-json` really
+// prints: the session id appears first on the system/init event, and a failed
+// turn sets is_error while subtype stays "success" and the message stays in
+// result, so the answer must be kept and the failure noted beside it.
+func TestClaudeParseEventCapturesConversationAndError(t *testing.T) {
+	a, err := Get("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := a.(Streamer)
+
+	if ev := st.ParseEvent(`{"type":"system","subtype":"init","session_id":"c-99"}`); ev.Conversation != "c-99" {
+		t.Errorf("init Conversation = %q; want c-99", ev.Conversation)
+	}
+
+	ev := st.ParseEvent(`{"type":"result","subtype":"success","is_error":true,"session_id":"c-99",` +
+		`"result":"There's an issue with the selected model (nope).","terminal_reason":"api_error","api_error_type":"unrecognized_model"}`)
+	if ev.Conversation != "c-99" {
+		t.Errorf("Conversation = %q; want c-99", ev.Conversation)
+	}
+	if ev.Answer != "There's an issue with the selected model (nope)." {
+		t.Errorf("Answer = %q; want the result text kept", ev.Answer)
+	}
+	if !strings.Contains(ev.Progress, "unrecognized_model") {
+		t.Errorf("Progress = %q; want the error type", ev.Progress)
+	}
+
+	// A plain failure with nothing but is_error still says something went wrong.
+	ev = st.ParseEvent(`{"type":"result","subtype":"error_during_execution","is_error":true,"session_id":"c-1"}`)
+	if !strings.Contains(ev.Progress, "agent error") {
+		t.Errorf("Progress = %q; want an agent error note", ev.Progress)
+	}
+
+	// A good turn is not marked as an error.
+	ev = st.ParseEvent(`{"type":"result","subtype":"success","is_error":false,"session_id":"c-2","result":"ok","terminal_reason":"completed"}`)
+	if ev.Progress != "" {
+		t.Errorf("Progress on success = %q; want empty", ev.Progress)
+	}
+	if ev.Answer != "ok" {
+		t.Errorf("Answer = %q; want ok", ev.Answer)
 	}
 }

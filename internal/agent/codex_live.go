@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"strconv"
 	"strings"
@@ -17,7 +18,7 @@ import (
 // generate-json-schema` prints; see also developers.openai.com/codex/app-server.
 
 // StartLive implements Live.
-func (codex) StartLive(o LiveOptions) ([]string, LiveDriver, error) {
+func (c codex) StartLive(o LiveOptions) ([]string, LiveDriver, error) {
 	if o.Mode != HandsOff {
 		return nil, nil, errNotUnattended
 	}
@@ -25,11 +26,16 @@ func (codex) StartLive(o LiveOptions) ([]string, LiveDriver, error) {
 	if dir == "" {
 		dir = "/workspace"
 	}
-	return []string{"codex", "app-server"}, &codexLive{dir: dir, kinds: map[int]string{}}, nil
+	// app-server takes no --model: the model goes in thread/start, thread/resume
+	// and turn/start (see their params in generate-json-schema).
+	return []string{"codex", "app-server"}, &codexLive{dir: dir, model: c.Model, resume: o.Resume, fallback: o.Fallback, kinds: map[int]string{}}, nil
 }
 
 type codexLive struct {
-	dir string
+	dir      string
+	model    string
+	resume   string // a thread to carry on (thread/resume) instead of starting one
+	fallback string // the prompt to use instead if that thread cannot be carried on
 
 	writeMu sync.Mutex
 	in      io.Writer
@@ -45,6 +51,7 @@ type codexLive struct {
 	queue       []Steer // messages to start as a turn once the current one ends
 	afterStop   []Steer // messages to start, together, once an interrupt has finished the turn
 	wantStop    bool    // interrupt as soon as the turn id is known
+	failed      bool    // initialize, thread, or turn failed fatally
 	lastMessage string  // the agent's latest message in this turn: its answer
 }
 
@@ -81,7 +88,11 @@ func textInput(text string) []any {
 // startTurn adds a turn/start. The caller holds mu.
 func (d *codexLive) startTurn(o *out, text string) {
 	d.active, d.turnID, d.lastMessage = true, "", ""
-	d.request(o, "turn/start", "turn", map[string]any{"threadId": d.threadID, "input": textInput(text)})
+	params := map[string]any{"threadId": d.threadID, "input": textInput(text)}
+	if d.model != "" {
+		params["model"] = d.model
+	}
+	d.request(o, "turn/start", "turn", params)
 }
 
 func (d *codexLive) Begin(in io.Writer, prompt string) error {
@@ -96,6 +107,10 @@ func (d *codexLive) Begin(in io.Writer, prompt string) error {
 
 func (d *codexLive) Send(s Steer) error {
 	d.mu.Lock()
+	if d.failed {
+		d.mu.Unlock()
+		return errors.New("codex session has failed")
+	}
 	var o out
 	switch {
 	case d.threadID == "":
@@ -146,8 +161,33 @@ func (d *codexLive) Line(line string) Event {
 		switch {
 		case kind == "initialize" && failure == "":
 			o.add(map[string]any{"method": "initialized"})
-			d.request(&o, "thread/start", "thread", map[string]any{"cwd": d.dir, "approvalPolicy": "never", "sandbox": "danger-full-access"})
-		case kind == "thread" && failure == "":
+			if d.resume != "" {
+				// Carry on the agent's own saved thread: it remembers the whole conversation.
+				params := map[string]any{"threadId": d.resume, "cwd": d.dir, "approvalPolicy": "never", "sandbox": "danger-full-access", "excludeTurns": true}
+				if d.model != "" {
+					params["model"] = d.model
+				}
+				d.request(&o, "thread/resume", "resume", params)
+			} else {
+				params := map[string]any{"cwd": d.dir, "approvalPolicy": "never", "sandbox": "danger-full-access"}
+				if d.model != "" {
+					params["model"] = d.model
+				}
+				d.request(&o, "thread/start", "thread", params)
+			}
+		case kind == "resume" && failure != "":
+			// The saved thread is gone (or unreadable): start a new one, with the prompt that
+			// tells the agent what happened so far.
+			ev.Progress = "could not carry on the earlier conversation (" + failure + "): starting a new one with a summary of it"
+			if d.fallback != "" {
+				d.prompt = d.fallback
+			}
+			params := map[string]any{"cwd": d.dir, "approvalPolicy": "never", "sandbox": "danger-full-access"}
+			if d.model != "" {
+				params["model"] = d.model
+			}
+			d.request(&o, "thread/start", "thread", params)
+		case (kind == "thread" || kind == "resume") && failure == "":
 			if th, ok := result["thread"].(map[string]any); ok {
 				d.threadID, _ = th["id"].(string)
 			}
@@ -171,7 +211,11 @@ func (d *codexLive) Line(line string) Event {
 		}
 		if failure != "" && (kind == "initialize" || kind == "thread" || kind == "turn") {
 			ev.Progress = "codex error: " + failure
-			d.active, d.sawTurn = false, true // nothing more will happen
+			d.active, d.sawTurn, d.failed = false, true, true // nothing more will happen
+			for _, s := range append(append([]Steer(nil), d.afterStop...), d.queue...) {
+				ev.Msgs = append(ev.Msgs, MsgState{ID: s.ID, State: MsgFailed})
+			}
+			d.afterStop, d.queue = nil, nil
 		}
 	case hasID && method != "": // a request from the server that Unire does not handle
 		o.add(map[string]any{"id": idf, "error": map[string]any{"code": -32601, "message": "Unire does not handle " + method}})
@@ -179,6 +223,10 @@ func (d *codexLive) Line(line string) Event {
 	default:
 		p, _ := m["params"].(map[string]any)
 		switch method {
+		case "account/rateLimits/updated":
+			if u := ParseCodexUsage(p); u != nil {
+				ev.Usage = u
+			}
 		case "turn/started":
 			if t, ok := p["turn"].(map[string]any); ok {
 				if id, _ := t["id"].(string); id != "" {
@@ -264,7 +312,7 @@ func (d *codexLive) describeItem(done bool, item map[string]any) (progress, text
 func (d *codexLive) Done() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.sawTurn && !d.active && len(d.queue) == 0 && len(d.afterStop) == 0
+	return d.failed || (d.sawTurn && !d.active && len(d.queue) == 0 && len(d.afterStop) == 0)
 }
 
 func (d *codexLive) Resume() string {
@@ -273,7 +321,17 @@ func (d *codexLive) Resume() string {
 	return d.threadID
 }
 
-func (d *codexLive) Pending() []Steer { return nil }
+func (d *codexLive) Pending() []Steer {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.afterStop) == 0 && len(d.queue) == 0 {
+		return nil
+	}
+	out := make([]Steer, 0, len(d.afterStop)+len(d.queue))
+	out = append(out, d.afterStop...)
+	out = append(out, d.queue...)
+	return out
+}
 
 // Promote takes a message that is waiting and interrupts the turn so it is read
 // now (together with anything else that waits).

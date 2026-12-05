@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/mistergregg/unire/internal/gitprovider"
 	"github.com/mistergregg/unire/internal/store"
@@ -262,5 +263,216 @@ func TestTheAgentCanCloseAndReopenItsPullRequest(t *testing.T) {
 	}
 	if !svc.HasAny(ctx, "s1") {
 		t.Error("a closed pull request keeps the tools, so it can be reopened")
+	}
+}
+
+// A later turn that pushes the same branch updates the same pull request, and its text is
+// written from that turn, not copied from the first turn's description.
+func TestTheDescriptionComesFromTheTurnThatPushedNotAnEarlierOne(t *testing.T) {
+	svc, thread, _ := setup(t)
+	st := svc.Store
+	st.AddEvent("s1", "prbody", "Description of the FIRST piece of work.")
+	second := store.Session{ID: "s2", Task: "Fix the login", Agent: "antigravity", Mode: "hands-off", Prompt: "now also add tests", Branch: "agent/x", ParentID: "s1", Repos: thread[0].Repos}
+	if err := st.CreateSession(second); err != nil {
+		t.Fatal(err)
+	}
+	st.AddEvent("s2", "out", "I added the tests for the redirect.")
+	st.AddEvent("s2", "log", "r: pushed agent/x")
+	st.MarkFinished("s2", store.StatusDone, "")
+	thread = append(thread, second)
+
+	props, err := svc.Proposals(thread)
+	if err != nil || len(props) != 1 {
+		t.Fatalf("one branch, one proposal: %+v %v", props, err)
+	}
+	if strings.Contains(props[0].Body, "FIRST piece") || !strings.Contains(props[0].Body, "I added the tests for the redirect.") {
+		t.Errorf("the offered description describes the turn that pushed: %q", props[0].Body)
+	}
+	if props[0].Title == "" || strings.Contains(props[0].Title, "FIRST") {
+		t.Errorf("title = %q", props[0].Title)
+	}
+}
+
+func TestALaterTurnOffersToUpdateThePullRequestsText(t *testing.T) {
+	svc, thread, api := setup(t)
+	ctx := context.Background()
+	st := svc.Store
+	props, _ := svc.Proposals(thread)
+	if _, err := svc.Open(ctx, thread, Proposal{ServerID: props[0].ServerID, Repo: "o/r", Branch: "agent/x"}); err != nil {
+		t.Fatal(err)
+	}
+	if ups, _ := svc.Updates(thread); len(ups) != 0 {
+		t.Fatalf("nothing has changed since it was opened: %+v", ups)
+	}
+
+	time.Sleep(1200 * time.Millisecond) // the next turn finishes after the pull request's text was set
+	second := store.Session{ID: "s2", Task: "Fix the login", Agent: "antigravity", Mode: "hands-off", Prompt: "also tests", Branch: "agent/x", ParentID: "s1", Repos: thread[0].Repos}
+	if err := st.CreateSession(second); err != nil {
+		t.Fatal(err)
+	}
+	st.AddEvent("s2", "prtitle", "Fix the login redirect and add tests")
+	st.AddEvent("s2", "prbody", "Adds tests for the redirect.")
+	st.AddEvent("s2", "log", "r: pushed agent/x")
+	st.MarkFinished("s2", store.StatusDone, "")
+	second, _, _ = st.Session("s2") // as the server loads it: with the time it finished
+	thread = append(thread, second)
+
+	ups, err := svc.Updates(thread)
+	if err != nil || len(ups) != 1 {
+		t.Fatalf("the branch was pushed again, so its text can be updated: %+v %v", ups, err)
+	}
+	u := ups[0]
+	if u.Number != 4 || u.Title != "Fix the login redirect and add tests" || !strings.Contains(u.Body, "Adds tests for the redirect.") {
+		t.Errorf("update = %+v", u)
+	}
+	if _, err := svc.SetText(ctx, "s1", u.ServerID, u.Repo, u.Number, u.Title, u.Body); err != nil {
+		t.Fatal(err)
+	}
+	sent := api.sent["PATCH /api/v1/repos/o/r/pulls/4"]
+	if !strings.Contains(sent, "Fix the login redirect and add tests") || !strings.Contains(sent, "Adds tests for the redirect.") {
+		t.Errorf("the server was sent %q", sent)
+	}
+	if ups, _ := svc.Updates(thread); len(ups) != 0 {
+		t.Errorf("once updated, nothing more is offered: %+v", ups)
+	}
+	if _, err := svc.SetText(ctx, "s1", u.ServerID, u.Repo, 99, "x", "y"); err == nil {
+		t.Error("a pull request this conversation did not open must not be changed")
+	}
+	if _, err := svc.SetText(ctx, "s1", u.ServerID, u.Repo, 4, " ", "y"); err == nil {
+		t.Error("a title is required")
+	}
+}
+
+func TestALaterTurnUpdatesThePullRequestOnlyWhenItWroteANewDescription(t *testing.T) {
+	svc, thread, api := setup(t)
+	ctx := context.Background()
+	st := svc.Store
+	props, _ := svc.Proposals(thread)
+	if _, err := svc.Open(ctx, thread, Proposal{ServerID: props[0].ServerID, Repo: "o/r", Branch: "agent/x"}); err != nil {
+		t.Fatal(err)
+	}
+	turn := func(id, parent string, events ...string) {
+		time.Sleep(1200 * time.Millisecond) // the turn finishes after the pull request's text was set
+		x := store.Session{ID: id, Task: "Fix the login", Agent: "claude", Mode: "hands-off", Prompt: "p", Branch: "agent/x", ParentID: parent, Repos: thread[0].Repos}
+		if err := st.CreateSession(x); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i+1 < len(events); i += 2 {
+			st.AddEvent(id, events[i], events[i+1])
+		}
+		st.AddEvent(id, "log", "r: pushed agent/x")
+		st.MarkFinished(id, store.StatusDone, "")
+	}
+
+	// A fix for a failing check writes no description: the pull request keeps its text.
+	turn("s2", "s1", "out", "Fixed the lint error.")
+	if log := svc.SyncText(ctx, "s1"); len(log) != 0 {
+		t.Errorf("nothing to update: %v", log)
+	}
+	if _, sent := api.sent["PATCH /api/v1/repos/o/r/pulls/4"]; sent {
+		t.Error("a small fix must not rewrite the pull request")
+	}
+
+	// A turn that changes what it does writes a new description (and title).
+	turn("s3", "s2", "prtitle", "Fix the login redirect and add SSO", "prbody", "Fixes the redirect and adds SSO.")
+	log := svc.SyncText(ctx, "s1")
+	if len(log) != 1 || !strings.Contains(log[0], "updated") {
+		t.Fatalf("log = %v", log)
+	}
+	sent := api.sent["PATCH /api/v1/repos/o/r/pulls/4"]
+	if !strings.Contains(sent, "add SSO") || !strings.Contains(sent, "Fixes the redirect and adds SSO.") {
+		t.Errorf("the server was sent %q", sent)
+	}
+	if log := svc.SyncText(ctx, "s1"); len(log) != 0 {
+		t.Errorf("once updated, nothing more happens: %v", log)
+	}
+}
+
+// As Unire runs it: when the turn's work is pushed, before the turn is marked finished.
+func TestATurnStillEndingUpdatesItsPullRequest(t *testing.T) {
+	svc, thread, api := setup(t)
+	ctx := context.Background()
+	st := svc.Store
+	props, _ := svc.Proposals(thread)
+	if _, err := svc.Open(ctx, thread, Proposal{ServerID: props[0].ServerID, Repo: "o/r", Branch: "agent/x"}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1200 * time.Millisecond)
+	if err := st.CreateSession(store.Session{ID: "s2", Task: "Fix the login", Agent: "antigravity", Mode: "hands-off", Prompt: "p", Branch: "agent/x", ParentID: "s1", Repos: thread[0].Repos}); err != nil {
+		t.Fatal(err)
+	}
+	st.AddEvent("s2", "prbody", "Waits for the right thing now.")
+	st.AddEvent("s2", "log", "r: pushed agent/x")
+	// Not marked finished yet.
+	log := svc.SyncText(ctx, "s1")
+	if len(log) != 1 || !strings.Contains(log[0], "updated") {
+		t.Fatalf("log = %v", log)
+	}
+	if sent := api.sent["PATCH /api/v1/repos/o/r/pulls/4"]; !strings.Contains(sent, "Waits for the right thing now.") {
+		t.Errorf("the server was sent %q", sent)
+	}
+}
+
+// A last turn that reviews the work and pushes nothing may write the pull request's
+// title and description: those are offered, not the pushing turn's. A turn before the
+// push still never counts.
+func TestALaterReviewTurnWritesThePullRequestText(t *testing.T) {
+	svc, thread, _ := setup(t)
+	st := svc.Store
+	review := store.Session{ID: "s2", ParentID: "s1", Task: "Fix the login", Agent: "codex", Mode: "hands-off", Prompt: "review it", Branch: "agent/x", Repos: thread[0].Repos}
+	if err := st.CreateSession(review); err != nil {
+		t.Fatal(err)
+	}
+	st.AddEvent("s2", "out", "No defects found.")
+	st.AddEvent("s2", "prtitle", "Fix the login redirect, reviewed")
+	st.AddEvent("s2", "prbody", "Fixes the redirect. Reviewed and checked with real runs.")
+	thread, _ = st.Thread("s1")
+	props, err := svc.Proposals(thread)
+	if err != nil || len(props) != 1 {
+		t.Fatalf("proposals = %+v, %v", props, err)
+	}
+	if props[0].Title != "Fix the login redirect, reviewed" || !strings.HasPrefix(props[0].Body, "Fixes the redirect. Reviewed") {
+		t.Errorf("the review turn's text is offered: %+v", props[0])
+	}
+
+	// Text written before the turn that pushed describes earlier work.
+	svc2, thread2, _ := setup(t)
+	st2 := svc2.Store
+	st2.AddEvent("s1", "prbody", "Old description.")
+	push := store.Session{ID: "s2", ParentID: "s1", Task: "Fix the login", Agent: "claude", Mode: "hands-off", Prompt: "more", Branch: "agent/x", Repos: thread2[0].Repos}
+	if err := st2.CreateSession(push); err != nil {
+		t.Fatal(err)
+	}
+	st2.AddEvent("s2", "out", "Added SSO too.")
+	st2.AddEvent("s2", "log", "r: pushed agent/x")
+	thread2, _ = st2.Thread("s1")
+	props, _ = svc2.Proposals(thread2)
+	if len(props) != 1 || strings.Contains(props[0].Body, "Old description.") || !strings.Contains(props[0].Body, "Added SSO too.") {
+		t.Errorf("an earlier turn's text must not describe later work: %+v", props)
+	}
+}
+
+func TestFallbackDescriptionStripsConversationalPreamble(t *testing.T) {
+	svc, thread, _ := setup(t)
+	st := svc.Store
+	push := store.Session{ID: "s2", ParentID: "s1", Task: "Add preview", Agent: "claude", Mode: "hands-off", Prompt: "more", Branch: "agent/x-run", Repos: thread[0].Repos}
+	if err := st.CreateSession(push); err != nil {
+		t.Fatal(err)
+	}
+	chat := "PR 2 is committed on its own branch, `agent/x-run`. I can't open the pull request myself, so Unire will offer it to you when this turn ends. It starts from the PR #45 branch, so it should show up as a PR into that branch with only the new commit. #45 itself is untouched.\n\n" +
+		"What PR 2 adds (still no UI, no proxy, no API):\n\n- A manager that starts a preview container in the background."
+	st.AddEvent("s2", "out", chat)
+	st.AddEvent("s2", "log", "r: also pushed agent/x-run (into agent/x)")
+	thread2, _ := st.Thread("s1")
+	props, err := svc.Proposals(thread2)
+	if err != nil || len(props) != 2 {
+		t.Fatalf("proposals = %+v, %v", props, err)
+	}
+	p := props[1]
+	if strings.Contains(p.Body, "I can't open the pull request myself") || strings.Contains(p.Body, "Unire will offer it to you") {
+		t.Errorf("preamble was not stripped from body: %q", p.Body)
+	}
+	if !strings.Contains(p.Body, "What PR 2 adds") || !strings.Contains(p.Body, "A manager that starts") {
+		t.Errorf("actual content missing from body: %q", p.Body)
 	}
 }

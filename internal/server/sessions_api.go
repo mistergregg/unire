@@ -1,11 +1,13 @@
 package server
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -79,14 +81,22 @@ func (s *Server) sandbox() Sandbox {
 
 func (s *Server) sessionConfig() sessions.Config {
 	sb := s.sandbox()
-	allow, _ := egress.ParseEntries(s.allowList()) // saved entries were validated when saved
+	// Add-ons that are turned on: sandboxes start in an image that has them,
+	// and the agent is told about their tools.
+	rn, guide := s.sessionRunner(sb)
+	allow := allowedEntries(s.allowList())
 	return sessions.Config{
-		Runner: s.runnerFactory(sb), Memory: sb.EffectiveMemory(), CPUs: sb.CPUs,
-		Egress:   sessions.Egress{Proxy: s.egressProxy, Info: s.egressInfo, Allow: allow},
-		Pulls:    s.pulls,
-		Upstream: s,
-		Repos:    s,
-		MaxRun:   time.Duration(s.limits().MaxRunMinutes) * time.Minute,
+		Runner: rn, Memory: sb.EffectiveMemory(), CPUs: sb.CPUs,
+		Guide:       guide,
+		Egress:      sessions.Egress{Proxy: s.egressProxy, Info: s.egressInfo, Allow: allow},
+		Pulls:       s.pulls,
+		Upstream:    s,
+		Repos:       s,
+		MaxRun:      time.Duration(s.limits().MaxRunMinutes) * time.Minute,
+		Attachments: s.attachmentsDir(),
+		AutoPR:      s.autoOpenPulls(),
+		AfterTurn:   s.afterTurn,
+		Automations: automationTools{s},
 	}
 }
 
@@ -127,6 +137,9 @@ func cleanAllowList(in []string) ([]string, error) {
 		}
 		e, err := egress.ParseEntry(l)
 		if err != nil {
+			return nil, err
+		}
+		if err := e.Refusal(); err != nil {
 			return nil, err
 		}
 		if !seen[e.String()] {
@@ -192,7 +205,19 @@ func (s *Server) allowAddress(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	list, err := cleanAllowList(append(s.allowList(), req.Address))
+	// Check the new address on its own, so an entry saved earlier that is no longer
+	// allowed (for example a loopback one) cannot make every later Allow fail.
+	if _, err := cleanAllowList([]string{req.Address}); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var kept []string
+	for _, l := range s.allowList() {
+		if _, err := cleanAllowList([]string{l}); err == nil {
+			kept = append(kept, l)
+		}
+	}
+	list, err := cleanAllowList(append(kept, req.Address))
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -255,8 +280,8 @@ func serverHost(g store.GitServer) string {
 // is sent wherever git is told to clone from, so it must never be possible to
 // point it at another host.
 func (s *Server) resolveRepos(refs []store.RepoRef) ([]sessions.Repo, error) {
-	if len(refs) == 0 || len(refs) > 10 {
-		return nil, fmt.Errorf("choose between 1 and 10 repos")
+	if len(refs) > 10 {
+		return nil, fmt.Errorf("choose at most 10 repos")
 	}
 	out := make([]sessions.Repo, 0, len(refs))
 	for _, ref := range refs {
@@ -323,6 +348,10 @@ func (s *Server) saveWorkspace(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "name is required (60 characters max)")
 		return
 	}
+	if len(req.Repos) == 0 {
+		writeErr(w, http.StatusBadRequest, "choose at least one repo")
+		return
+	}
 	// Same checks as launching, so a saved workspace can always be launched.
 	if _, err := s.resolveRepos(req.Repos); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -350,10 +379,22 @@ func (s *Server) deleteWorkspace(w http.ResponseWriter, r *http.Request) {
 
 // ---- sessions ----
 
+type SessionPR struct {
+	ServerID string `json:"serverId"`
+	Repo     string `json:"repo"`
+	Number   int    `json:"number"`
+	Title    string `json:"title"`
+	URL      string `json:"url"`
+	State    string `json:"state"` // "open", "merged", "closed"
+	Branch   string `json:"branch"`
+	Base     string `json:"base,omitempty"`
+}
+
 type sessionView struct {
 	ID           string          `json:"id"`
 	Task         string          `json:"task"`
 	Agent        string          `json:"agent"`
+	Model        string          `json:"model"`
 	Mode         string          `json:"mode"`
 	Prompt       string          `json:"prompt"`
 	Branch       string          `json:"branch"`
@@ -366,7 +407,10 @@ type sessionView struct {
 	Latest       string          `json:"latest,omitempty"`       // list only: the newest turn of this conversation
 	LatestStatus string          `json:"latestStatus,omitempty"` // list only
 	Waiting      int             `json:"waiting,omitempty"`      // list only: questions the agent is waiting on you for
+	LastActive   int64           `json:"lastActive,omitempty"`   // list only: when the owner last acted on the conversation, or its agent last finished
 	Pushed       []string        `json:"pushed,omitempty"`       // repos this session pushed a branch to (session detail only)
+	Pulls        []SessionPR     `json:"pulls,omitempty"`        // pull requests opened by this conversation
+	Automation   string          `json:"automation,omitempty"`   // list only: the name of the automation whose chat this is
 	Repos        []store.RepoRef `json:"repos"`
 	CreatedAt    int64           `json:"createdAt"`
 	StartedAt    int64           `json:"startedAt"`
@@ -374,9 +418,12 @@ type sessionView struct {
 }
 
 func toView(x store.Session) sessionView {
-	v := sessionView{ID: x.ID, Task: x.Task, Agent: x.Agent, Mode: x.Mode, Prompt: x.Prompt, Branch: x.Branch, Status: x.Status, Error: x.Error,
+	v := sessionView{ID: x.ID, Task: x.Task, Agent: x.Agent, Model: x.Model, Mode: x.Mode, Prompt: x.Prompt, Branch: x.Branch, Status: x.Status, Error: x.Error,
 		Network: x.Network, Memory: x.Memory, Parent: x.ParentID, Repos: x.Repos, CreatedAt: x.CreatedAt.Unix(),
 		CanSteer: x.Mode == agent.HandsOff && agent.CanSteer(x.Agent)}
+	if v.Repos == nil {
+		v.Repos = []store.RepoRef{} // a chat without repos; the page expects a list
+	}
 	if !x.StartedAt.IsZero() {
 		v.StartedAt = x.StartedAt.Unix()
 	}
@@ -387,28 +434,107 @@ func toView(x store.Session) sessionView {
 }
 
 func (s *Server) listSessions(w http.ResponseWriter, _ *http.Request) {
-	list, err := s.store.Sessions(100)
+	all, err := s.store.Sessions(100000)
 	if err != nil {
 		serverError(w)
 		return
 	}
-	// One row per conversation: its first turn, with the newest turn's status.
-	out := []sessionView{}
-	for _, x := range list {
+	byID := make(map[string]store.Session, len(all))
+	childOf := make(map[string]store.Session, len(all))
+	for _, x := range all {
+		byID[x.ID] = x
 		if x.ParentID != "" {
-			if _, has, _ := s.store.Session(x.ParentID); has {
+			// Sessions come back newest first and a reply is newer than its
+			// parent, so the last write wins and holds the oldest child: the
+			// same turn store.ChildOf would pick.
+			childOf[x.ParentID] = x
+		}
+	}
+	type conv struct {
+		root   store.Session
+		newest store.Session
+	}
+	var convs []conv
+	newestIDs := make([]string, 0)
+	for _, x := range all {
+		if x.ParentID != "" {
+			if _, ok := byID[x.ParentID]; ok {
 				continue // a reply: shown inside its conversation
 			}
+			if _, ok, _ := s.store.Session(x.ParentID); ok {
+				continue
+			}
 		}
-		v := toView(x)
 		newest := x
-		if thread, err := s.threadOf(x.ID); err == nil && len(thread) > 1 {
-			newest = thread[len(thread)-1]
-			v.Latest, v.LatestStatus = newest.ID, newest.Status
+		seen := map[string]bool{x.ID: true}
+		for {
+			ch, ok := childOf[newest.ID]
+			if !ok || seen[ch.ID] {
+				break
+			}
+			seen[ch.ID] = true
+			newest = ch
 		}
-		v.Waiting = s.sessions.Waiting(newest.ID)
+		convs = append(convs, conv{root: x, newest: newest})
+		newestIDs = append(newestIDs, newest.ID)
+	}
+	lastOwners, err := s.store.LastOwnerEvents(newestIDs)
+	if err != nil {
+		lastOwners = nil
+	}
+	allPRs, _ := s.store.AllPullRequests()
+	prsByRoot := map[string][]SessionPR{}
+	for _, pr := range allPRs {
+		state := pr.State
+		if state == "" {
+			state = "open"
+		}
+		prsByRoot[pr.RootID] = append(prsByRoot[pr.RootID], SessionPR{
+			ServerID: pr.ServerID,
+			Repo:     pr.Repo,
+			Number:   pr.Number,
+			Title:    pr.Title,
+			URL:      pr.URL,
+			State:    state,
+			Branch:   pr.Branch,
+			Base:     pr.Base,
+		})
+	}
+	automationOf := map[string]string{} // chat root -> automation name
+	if autos, err := s.store.Automations(); err == nil {
+		for _, a := range autos {
+			if a.RootID != "" {
+				automationOf[a.RootID] = a.Name
+			}
+		}
+	}
+	// One row per conversation: its first turn, with the newest turn's status.
+	out := make([]sessionView, 0, len(convs))
+	for _, c := range convs {
+		v := toView(c.root)
+		if c.newest.ID != c.root.ID {
+			v.Latest, v.LatestStatus = c.newest.ID, c.newest.Status
+		}
+		v.Waiting = s.sessions.Waiting(c.newest.ID)
+		v.Automation = automationOf[c.root.ID]
+		var owner time.Time
+		if lastOwners != nil {
+			owner = lastOwners[c.newest.ID]
+		} else {
+			owner, _ = s.store.LastOwnerEvent(c.newest.ID)
+		}
+		v.LastActive = lastActive(c.newest, owner)
+		if prs, ok := prsByRoot[c.root.ID]; ok {
+			v.Pulls = prs
+		}
 		out = append(out, v)
 	}
+	slices.SortFunc(out, func(a, b sessionView) int {
+		if a.LastActive != b.LastActive {
+			return cmp.Compare(b.LastActive, a.LastActive)
+		}
+		return cmp.Compare(b.CreatedAt, a.CreatedAt)
+	})
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -416,15 +542,32 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Task     string          `json:"task"`
 		Agent    string          `json:"agent"`
+		Model    *string         `json:"model"` // omitted or empty: the agent's saved default, else the CLI's own
 		Prompt   string          `json:"prompt"`
 		Network  string          `json:"network"` // empty means the saved default
 		Memory   *bool           `json:"memory"`  // omitted means on
 		Repos    []store.RepoRef `json:"repos"`
 		ForkFrom string          `json:"forkFrom"` // start from this conversation: it is told what happened there
 		Parent   string          `json:"parent"`   // follow this conversation: it is told what happens there
+		Images   []imageIn       `json:"images"`   // attached to the prompt
 	}
-	if !readJSON(w, r, &req) {
+	if !readMessage(w, r, &req) {
 		return
+	}
+	images, err := decodeImages(req.Images)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var chosenModel string
+	if req.Model != nil {
+		chosenModel = strings.TrimSpace(*req.Model)
+		if chosenModel != "" {
+			if err := agent.ValidateModel(chosenModel); err != nil {
+				writeErr(w, http.StatusBadRequest, err.Error())
+				return
+			}
+		}
 	}
 	req.Task, req.Prompt = strings.TrimSpace(req.Task), strings.TrimSpace(req.Prompt)
 	if req.Task == "" {
@@ -442,6 +585,11 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	// No model named for this session: use the one saved for the agent, which is
+	// empty until the Agents page sets one, leaving the CLI's own default.
+	if chosenModel == "" {
+		chosenModel = s.agentDefaultModel(ad.Info().ID)
 	}
 	// Fail fast, with a way forward, when the agent is known not to be signed in.
 	// Only for agents whose sign-in check has been verified: a guess must never
@@ -469,7 +617,7 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {
 		if len(req.Repos) == 0 {
 			req.Repos = repos0
 		}
-		preamble = handoffPreamble(thread[0].Task, thread, s.lastAnswer, where)
+		preamble = handoffPreamble(thread[0].Task, thread, s.turnDigestText, where)
 	}
 	// Following a parent chat: it is told what the parent has done so far.
 	var upstreamID string
@@ -491,25 +639,18 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var picked []repopick.Candidate
+	var notes []string
 	if len(req.Repos) == 0 {
 		// The owner chose no repos: use the ones the message is clearly about, and
 		// those usually used with them.
 		ranked := s.rankRepos(r.Context(), req.Prompt, nil)
 		picked = repopick.Auto(ranked)
 		if len(picked) == 0 {
-			msg := "I could not tell which repos this needs from your message. Name one (like its repo name) or add it with the box under the message."
-			if len(ranked) > 0 {
-				var near []string
-				for i, c := range ranked {
-					if i >= 3 {
-						break
-					}
-					near = append(near, c.FullName)
-				}
-				msg += " Closest: " + strings.Join(near, ", ") + "."
-			}
-			writeErr(w, http.StatusBadRequest, msg)
-			return
+			// Nothing in the message points to a repo: start without one. The
+			// agent hears the closest ones, so it can bring one in (the owner is
+			// asked first) if the task turns out to need it.
+			notes = append(notes, "no repo picked: the message does not name one")
+			preamble = noRepoNote(ranked) + preamble
 		}
 		for _, c := range picked {
 			req.Repos = append(req.Repos, refOf(c))
@@ -530,7 +671,7 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {
 	}
 	// Only unattended sessions exist so far; interactive ones need a terminal.
 	useMemory := req.Memory == nil || *req.Memory
-	x, err := s.sessions.Start(sessions.Request{Task: req.Task, Agent: req.Agent, Prompt: req.Prompt, Mode: agent.HandsOff, Network: mode, Memory: useMemory, Repos: repos, Notes: pickNotes(picked), Preamble: preamble, ForkedFrom: forkedFrom, UpstreamID: upstreamID})
+	x, err := s.sessions.Start(sessions.Request{Task: req.Task, Agent: req.Agent, Model: chosenModel, Prompt: req.Prompt, Mode: agent.HandsOff, Network: mode, Memory: useMemory, Repos: repos, Notes: append(pickNotes(picked), notes...), Preamble: preamble, ForkedFrom: forkedFrom, UpstreamID: upstreamID, Attachments: images})
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -539,6 +680,25 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {
 		_ = s.store.SetUpstreamSeen(x.ID, upstreamSeen)
 	}
 	writeJSON(w, http.StatusCreated, toView(x))
+}
+
+// noRepoNote tells the agent of a chat started without repos which of the owner's
+// repos come closest to the message, so it can tell whether one is meant.
+func noRepoNote(ranked []repopick.Candidate) string {
+	var b strings.Builder
+	b.WriteString("No repo was chosen for this chat and the owner's message does not clearly name one, so it started without a repo. ")
+	b.WriteString("Many tasks need none; do them in /workspace. If this one needs code from one of the owner's repos, or they ask for a pull request, bring the repo in with the repo tool (Unire asks the owner first unless they named it). If you cannot tell which repo they mean, ask them.")
+	var near []string
+	for i, c := range ranked {
+		if i >= 5 {
+			break
+		}
+		near = append(near, c.FullName)
+	}
+	if len(near) > 0 {
+		b.WriteString(" Closest matches among their repos: " + strings.Join(near, ", ") + ".")
+	}
+	return b.String() + "\n\n"
 }
 
 func (s *Server) lookupSession(w http.ResponseWriter, r *http.Request) (store.Session, bool) {
@@ -640,6 +800,7 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 	case !ok:
 		writeErr(w, http.StatusConflict, "only a finished session can be deleted")
 	default:
+		sessions.RemoveAttachments(s.attachmentsDir(), id)
 		if found && x.ParentID == "" {
 			// The first message of a conversation owns its workspace (the cloned repos).
 			safe.Go("remove a workspace", func() { s.sessions.ForgetWorkspace(id) })
@@ -685,4 +846,32 @@ func (sb Sandbox) EffectiveMemory() string {
 		return ""
 	}
 	return sb.Memory
+}
+
+// allowedEntries are the saved allowed addresses the proxy may honour. An entry that
+// names loopback or a metadata address is dropped: older versions let the owner press
+// "Allow" on one, which could only ever open the proxy's own services.
+func allowedEntries(saved []string) []egress.Entry {
+	var out []egress.Entry
+	for _, l := range saved {
+		e, err := egress.ParseEntry(l)
+		if err != nil || e.Refusal() != nil {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// lastActive is when a conversation was last acted on, from its newest turn: when it was
+// sent, started or finished, or when the owner last said something to it while it ran.
+// The chat list is ordered by it, so the chat you touched last comes first.
+func lastActive(newest store.Session, ownerEvent time.Time) int64 {
+	last := newest.CreatedAt
+	for _, t := range []time.Time{newest.StartedAt, newest.FinishedAt, ownerEvent} {
+		if t.After(last) {
+			last = t
+		}
+	}
+	return last.Unix()
 }

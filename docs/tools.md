@@ -18,19 +18,39 @@ Which tools a session gets depends on the situation (`internal/tools`):
 
 | Situation | Tools |
 |---|---|
-| First message of a conversation | `name`, `ask`, `pr`, `pr-body`, `branches`, `repo`, `memory` (with memory on), `parent` (if it follows a parent chat) |
-| A reply in a conversation | `ask`, `pr` (the conversation keeps its name) |
-| A reply, in a conversation with a pull request | `ask`, `pr-status`, `pr-logs`, `pr-comments`, `pr-reply`, `pr-close`, `pr-reopen` |
+| First message of a conversation | `name`, `ask`, `pr`, `pr-body`, `share`, `branches`, `repo`, `memory` (with memory on), `parent` (if it follows a parent chat) |
+| A reply in a conversation | `ask`, `pr`, `pr-body`, `share` (the conversation keeps its name) |
+| A reply, in a conversation with a pull request | `ask`, `pr`, `pr-body`, `share`, `pr-status`, `pr-logs`, `pr-comments`, `pr-reply`, `pr-close`, `pr-reopen` |
 
 ## `name`
 
-Gives the conversation a short title. Only the title changes; the branch was
-named when the session started and keeps its name. The last request wins and is
-cleaned up (one line, at most 80 characters) before it is shown.
+Gives the conversation a short title based on what the task is. It is answered
+live while the agent runs, so the chat's title in the sidebar and header updates
+immediately. If the agent does not use `name`, Unire automatically derives a title
+from the agent's pull request title, commit message, or summary. Only the title
+changes; the branch was named when the session started and keeps its name. The last
+request wins and is cleaned up (one line, at most 80 characters) before it is shown.
+
+## `share`
+
+`unire share <file>` puts a file in the chat so you can read it where you
+already are: a plan, a report, notes or a screenshot. The sandbox is not
+somewhere you can open files, so without this the agent can only summarise
+them.
+
+When the turn ends, each shared file appears under the reply as a card. Open
+it to read it (markdown is rendered, other text is shown as written, images
+are shown as images); **Copy** and **Download** are on the card. Limits: text
+files up to 200 KB and images (png, jpg, gif, webp) up to 1 MB, at most 10 per
+turn. The sandbox command copies the file at once, so changing it afterwards
+changes nothing, and Unire checks the copies again before showing them (a
+binary file, a wrong type or a bad image is dropped). Agents are told to keep
+shared files outside the repo, for example in `/tmp`, so they are not
+committed.
 
 ## Pull requests
 
-Unire opens pull requests only when you say so, and follows them afterwards.
+Unire opens pull requests only when you say so, and follows them afterwards. By default it asks each time; with **Settings, Pull requests, Open pull requests without asking** turned on, it opens them as soon as the agent is done (see below).
 
 - When a turn pushes a branch, the chat asks "Open a pull request for this repo?"
   with the title (editable) and a description made from the agent's final answer.
@@ -42,11 +62,26 @@ Unire opens pull requests only when you say so, and follows them afterwards.
   its checks and its comments, refreshed every 30 seconds while you look. A
   failing check or a comment offers a button that sends it to the agent as a
   reply; the agent pushes to the same branch, so the pull request updates.
+- **Without asking** (off by default): when a turn pushes a branch and the agent
+  asked for a pull request with `unire pr`, Unire opens it when the turn's work is
+  pushed, with the agent's title and description, and says so in the activity
+  (`opened pull request #N`). A turn whose agent did not run `unire pr` is still
+  offered to you, and so is a branch an earlier turn pushed. The agent is told
+  that its pull request will be opened for it, so it only asks when the work is
+  ready for review. It still never has the token.
 
 ### `pr`
 
-`unire pr "<title>"` suggests the title Unire offers when it asks. The agent
-cannot open the pull request; the last suggestion wins.
+`unire pr "<title>"` suggests the title Unire offers when it asks (or opens the
+pull request with, when it opens them without asking). The agent cannot open the
+pull request itself; the last suggestion wins.
+
+Once a pull request is open, a later turn writes a title and description with
+`pr` and `pr-body` for any new branch it pushed (such as a stacked pull request),
+or a new title and description for the open pull request if the turn changes
+what it does. A small fix (a failing check, a review nit) writes neither, so
+the open pull request keeps its text; the chat still offers to update it if you
+want.
 
 ### `pr-body`
 
@@ -87,7 +122,7 @@ The agent cannot merge. You can do the same with the **Close pull request** and
 When a pull request a chat opened has checks that have finished and failed, Unire starts a turn in that chat on its own: it reads why from the CI log and tells the agent (the same text the pr-logs tool shows), and the agent fixes the cause and pushes to the same branch, which updates the pull request. The turn's message starts "Unire is starting this turn by itself" and says which try it is, so it is never a surprise.
 
 - It waits until every check has finished (the logs would be incomplete otherwise), only starts when the chat is idle and its last turn finished normally, and never tries the same commit twice.
-- It stops after **3 tries per pull request**, so a failure the agent cannot fix (a missing secret, a service that is down) does not loop. The agent is told to say so plainly in that case.
+- It stops after **4 tries per pull request**, so a failure the agent cannot fix (a missing secret, a service that is down) does not loop. The agent is told to say so plainly in that case. When you reply in the conversation yourself, the count starts over. Once the tries are used up, the pull request card shows **Reset auto-fix and try again**, which gives the tries back and starts a fix on the current commit right away.
 - It is **on by default** for each chat and can be turned off with **Fix failing checks automatically** above the pull request cards. **Ask the agent to fix the checks** on a card does the same once, whenever you press it, with the log included.
 - It looks every minute, so a fix starts within a minute or two of the checks finishing.
 
@@ -171,12 +206,23 @@ In a chat that follows a parent chat, `unire parent` shows where the parent stan
 
 ## Checking tools in the sandbox
 
-Separate from the `unire` tools above, the sandbox image carries programs an agent can run to check its work. The agent is told about them in its prompt (`checkingTools` in `internal/tools`).
+Separate from the `unire` tools above, the sandbox image carries programs an agent can run to check its work. The agent is told about them in its prompt (`checkingTools` in `internal/tools`). Add-ons turned on in Settings bring more tools and add their own guide to the prompt: see [addons.md](addons.md).
 
 | Command | What it does |
 |---|---|
+| `unire-diff [path]` | Self-review before `unire pr`: diff stat against the base branch, untracked and uncommitted files, then checks added lines for conflict markers and secret-like text (exit 1, values never printed), and changed files for scratch files (`.orig`, `.swp`, `~`) and `gofmt -l` (warnings only). Ends with PASS, WARN or FAIL. |
 | `unire-shot <url> [out.png] [WxH]` | Screenshot of a page served inside the sandbox (headless Chromium). Only `localhost`, `127.0.0.1` and `file:///` are accepted, and the browser cannot resolve any other name. |
 | `unire-lsp refs\|def\|symbols` | References, definition and symbol list from `gopls` (Go) or `typescript-language-server` (TS/JS). |
 | `go`, `golangci-lint`, `gosec`, `semgrep` | Build, lint and scan. `semgrep` needs rules in a local file because the sandbox cannot reach its rule registry. |
 
 All versions are pinned in `docker/sandbox/Dockerfile`, and the `sandbox-smoke` CI job runs each one.
+
+## Keep what works
+
+Every agent is also given one working rule (`keepWhatWorks` in `internal/tools`): fix what it was asked about without taking away anything that works. Removing or changing a feature, setting, option or behaviour is not a fix unless the owner asked for it. If every fix it can find would take something away, it asks first (`unire ask`) and says what would be lost; before it finishes it reads its diff for anything deleted besides the fix; and any change to existing behaviour is stated plainly in its reply and pull request description. It was added after an agent "fixed" messages showing above the pinned chat title by removing the pinning.
+
+### One conversation, one branch, one pull request
+
+A conversation works on one branch. A reply continues it, whichever agent answers (a different agent used to get a branch of its own, which produced a second pull request repeating the first one's changes). Commits pushed by a later turn therefore update the same pull request on their own.
+
+What can go stale is its **title and description**. The text offered for a pull request is always written from the turn that pushed the branch (that turn's `unire pr`/`unire pr-body`, else the end of its answer), never from an earlier turn. When a later turn pushes to a branch that already has a pull request, its card shows **Later work was added to this branch. Update the title and description to match?** with the new text for you to edit and apply. Nothing changes until you press the button.

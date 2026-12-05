@@ -16,6 +16,13 @@ const isFinished = (status) => status !== "queued" && status !== "running";
 let sideList = [];       // the last list from the server
 let selectedRoot = null; // the conversation open on the right
 
+function clearSelectedSession() {
+  if (selectedRoot === null) return;
+  selectedRoot = null;
+  setHash("");
+  if (sideList.length) renderSidebar(sideList);
+}
+
 async function openSessions() {
   stopPolling();
   selectedRoot = null;
@@ -28,51 +35,189 @@ async function refreshSidebar() {
   try { renderSidebar(await api("GET", "/api/sessions")); } catch (e) { banner(e.message, true); }
 }
 
-// Waiting on you first, then running, then the rest, newest first.
-function sidebarRank(s) {
-  const st = s.latestStatus || s.status;
-  return s.waiting ? 0 : (st === "running" || st === "queued") ? 1 : 2;
+// One list, the chat you acted on last first. The server says when that was (lastActive:
+// a message you sent or an answer you gave, a reply, or its agent finishing). A chat whose
+// agent is working has the pulsing blue dot, and one that waits for you says so, wherever
+// it is in the list.
+const lastTouched = (s) => s.lastActive || s.startedAt || s.createdAt;
+
+
+const SIDE_BATCH = 50;
+let sideSignature = "";
+let sideFilter = "all"; // "all", "active", or "prs"
+let sideVisibleCount = SIDE_BATCH;
+let sideTotalFiltered = 0;
+let sideObserver = null;
+
+function loadNextSidebarBatch() {
+  if (sideVisibleCount >= sideTotalFiltered) return;
+  sideVisibleCount += SIDE_BATCH;
+  renderSidebar(sideList);
 }
 
+function initSideFilters() {
+  const btns = { all: $("side-filter-all"), active: $("side-filter-active"), prs: $("side-filter-prs") };
+  for (const [mode, btn] of Object.entries(btns)) {
+    if (!btn) continue;
+    btn.addEventListener("click", () => {
+      if (sideFilter === mode) return;
+      sideFilter = mode;
+      sideVisibleCount = SIDE_BATCH;
+      for (const [m, b] of Object.entries(btns)) {
+        if (!b) continue;
+        b.classList.toggle("active", m === mode);
+        b.setAttribute("aria-selected", String(m === mode));
+      }
+      sideSignature = "";
+      renderSidebar(sideList);
+    });
+  }
+}
+initSideFilters();
 
-let sideSignature = "";
+const isOpenPR = (p) => (p.state || "open") === "open";
+const hasOpenPR = (s) => (s.pulls || []).some(isOpenPR);
+const isActiveSession = (s) => {
+  const st = s.latestStatus || s.status;
+  return Boolean(s.waiting || st === "running" || st === "queued");
+};
 
 function renderSidebar(list) {
   sideList = list;
   const q = ($("side-search").value || "").trim().toLowerCase();
-  const shown = !q ? list : list.filter((s) =>
+
+  const openPRsTotal = list.reduce((acc, s) => acc + (s.pulls || []).filter(isOpenPR).length, 0);
+  const filterBadge = $("side-filter-prs-count");
+  if (filterBadge) {
+    filterBadge.textContent = openPRsTotal;
+    filterBadge.hidden = openPRsTotal === 0;
+  }
+  const navPrsBadge = $("nav-prs-count");
+  if (navPrsBadge) {
+    navPrsBadge.textContent = openPRsTotal;
+    navPrsBadge.hidden = openPRsTotal === 0;
+  }
+
+  const activeTotal = list.filter(isActiveSession).length;
+  const activeBadge = $("side-filter-active-count");
+  if (activeBadge) {
+    activeBadge.textContent = activeTotal;
+    activeBadge.hidden = activeTotal === 0;
+  }
+
+  let filtered = list;
+  if (sideFilter === "prs") {
+    filtered = list.filter((s) => (s.pulls || []).length > 0); // every pull request, merged and closed too
+  } else if (sideFilter === "active") {
+    filtered = list.filter(isActiveSession);
+  }
+
+  const shown = !q ? filtered : filtered.filter((s) =>
     (s.task + " " + s.agent + " " + s.repos.map((r) => r.fullName).join(" ")).toLowerCase().includes(q));
-  const sorted = [...shown].sort((a, b) => sidebarRank(a) - sidebarRank(b) || (b.createdAt - a.createdAt));
+  const sorted = [...shown].sort((a, b) =>
+    (sideFilter === "prs" ? Number(hasOpenPR(b)) - Number(hasOpenPR(a)) : 0) ||
+    lastTouched(b) - lastTouched(a) || b.createdAt - a.createdAt);
+  sideTotalFiltered = sorted.length;
+  const visible = sorted.slice(0, sideVisibleCount);
   // Draw again only when something changed, so the little lights keep pulsing
   // instead of starting over every few seconds.
-  const sig = q + "|" + selectedRoot + "|" + Math.floor(Date.now() / 60000) + "|" +
-    sorted.map((s) => [s.id, s.task, s.status, s.latestStatus, s.waiting].join(":")).join(",");
+  const sig = q + "|" + sideFilter + "|" + selectedRoot + "|" + visible.length + "|" + sorted.length + "|" + Math.floor(Date.now() / 60000) + "|" +
+    visible.map((s) => [s.id, s.task, s.status, s.latestStatus, s.waiting, s.lastActive, (s.pulls || []).map((p) => p.number + ":" + p.state).join("-")].join(":")).join(",");
   if (sig === sideSignature) return;
   sideSignature = sig;
-  const out = [];
-  for (const [rank, label] of [[0, "Needs you"], [1, "Running"], [2, "Earlier"]]) {
-    const rows = sorted.filter((s) => sidebarRank(s) === rank);
-    if (rows.length) out.push(el("div", { class: "side-group" }, label), ...rows.map(sessionRow));
+  const emptyText = q ? "No chats match."
+    : sideFilter === "prs" ? "No chats with pull requests."
+    : sideFilter === "active" ? "No active or waiting chats."
+    : "No chats yet. Add a git server, then press New chat.";
+  const listEl = $("session-list");
+  const prevScroll = listEl.scrollTop;
+  if (sideObserver) { sideObserver.disconnect(); sideObserver = null; }
+  if (!visible.length) {
+    listEl.replaceChildren(el("p", { class: "muted" }, emptyText));
+    return;
   }
-  $("session-list").replaceChildren(...(out.length ? out
-    : [el("p", { class: "muted" }, q ? "No chats match." : "No chats yet. Add a git server, then press New chat.")]));
+  const nodes = visible.map(sessionRow);
+  const remaining = sorted.length - visible.length;
+  if (remaining > 0) {
+    const moreBtn = el("button", { type: "button", class: "ghost compact side-more" },
+      "Load more (" + remaining + " more)");
+    moreBtn.addEventListener("click", loadNextSidebarBatch);
+    nodes.push(moreBtn);
+    if ("IntersectionObserver" in window) {
+      sideObserver = new IntersectionObserver((entries) => {
+        if (entries.some((e) => e.isIntersecting)) loadNextSidebarBatch();
+      }, { rootMargin: "80px" });
+      sideObserver.observe(moreBtn);
+    }
+  }
+  listEl.replaceChildren(...nodes);
+  if (prevScroll > 0) listEl.scrollTop = prevScroll;
 }
-$("side-search").addEventListener("input", () => { sideSignature = ""; renderSidebar(sideList); });
+$("session-list").addEventListener("scroll", () => {
+  const listEl = $("session-list");
+  if (listEl.scrollTop + listEl.clientHeight >= listEl.scrollHeight - 40) loadNextSidebarBatch();
+});
+$("side-search").addEventListener("input", () => { sideVisibleCount = SIDE_BATCH; sideSignature = ""; renderSidebar(sideList); });
 
 function sessionRow(s) {
   const open = () => guarded(null, () => openSession(s.id));
   const status = s.latestStatus || s.status;
   const light = s.waiting ? "needs" : (status === "running" || status === "queued") ? "live"
     : status === "done" ? "done" : (status === "failed" || status === "interrupted") ? "failed" : "";
+
+  const rawPulls = s.pulls || [];
+  const pulls = sideFilter === "prs"
+    ? [...rawPulls].sort((a, b) => Number(isOpenPR(b)) - Number(isOpenPR(a)))
+    : rawPulls;
+  let pullsRow = "";
+  if (pulls.length > 0) {
+    const pills = pulls.map((p) => {
+      const state = p.state || "open";
+      const stateText = state === "merged" ? "merged" : state === "closed" ? "closed" : "open";
+      const tooltipText = p.repo + " #" + p.number + ": " + p.title + " (" + stateText + ")";
+      const prIcon = el("span", { class: "pr-icon", "aria-hidden": "true" });
+      prIcon.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="6" r="1.5"/><path d="M4.5 5v6M11.5 7.5c0 2.5-3.5 2-7 3.5"/></svg>';
+      const pill = el("span", {
+        class: "pr-pill " + state,
+        title: tooltipText,
+        tabindex: "0",
+        role: "button",
+        "aria-label": tooltipText
+      },
+        prIcon,
+        el("span", { class: "pr-num" }, "#" + p.number),
+        el("span", { class: "pr-state-label" }, stateText)
+      );
+      pill.addEventListener("click", (e) => {
+        e.stopPropagation();
+        guarded(null, async () => {
+          await openSession(s.id);
+          if (typeof setSidePanelOpen === "function") setSidePanelOpen(true);
+          if (typeof selectSideTab === "function") selectSideTab("prs");
+        });
+      });
+      return pill;
+    });
+    pullsRow = el("div", { class: "item-pulls" }, ...pills);
+  }
+
   const row = el("div", { class: "side-item " + light + (s.id === selectedRoot ? " selected" : ""), role: "button", tabindex: "0" },
     el("span", { class: "dot" }),
-    el("div", {},
-      el("div", { class: "item-head" }, el("span", { class: "name", title: s.task }, s.task), el("span", { class: "when" }, ago(s.startedAt || s.createdAt))),
+    el("div", { class: "side-item-content" },
+      el("div", { class: "item-head" }, s.automation ? automationMark(s.automation) : "", el("span", { class: "name", title: s.task }, s.task), el("span", { class: "when" }, ago(lastTouched(s)))),
       el("div", { class: "muted small-line" }, s.agent + " · " + s.repos.map((r) => r.fullName.split("/").pop()).join(", ")),
+      pullsRow,
       s.waiting ? el("span", { class: "badge st-attention" }, "needs you") : ""));
   row.addEventListener("click", open);
   row.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
   return row;
+}
+
+// A small clock before the name of an automation's chat.
+function automationMark(name) {
+  const m = el("span", { class: "auto-mark", title: "Automation: " + name, "aria-label": "Automation" });
+  m.innerHTML = iconSvg("clock");
+  return m;
 }
 
 // The address shows which chat is open, so a refresh or a link comes back to it.
@@ -84,6 +229,7 @@ $("new-session").addEventListener("click", () => guarded(null, openNew));
 $("empty-new").addEventListener("click", () => guarded(null, openNew));
 $("new-back").addEventListener("click", () => guarded(null, openSessions));
 $("s-back").addEventListener("click", () => guarded(null, openSessions));
+document.querySelectorAll(".page-back").forEach((b) => b.addEventListener("click", () => guarded(null, openSessions)));
 
 // ---- new session ----
 let selected = []; // { serverId, fullName, cloneUrl, base, defaultBranch }
@@ -92,44 +238,110 @@ let workspaceList = [];
 let lastResults = [];
 let forkFrom = ""; // the conversation the New chat form starts from, if any
 
+let newLoadToken = null;
+
 // prefill (optional): { task, repos, note } for continuing an earlier session.
 async function openNew(prefill) {
   stopPolling();
+  const token = (newLoadToken = {});
   selectedRoot = null;
   setHash("");
   $("n-submit").disabled = false;
-  show("new");
-  refreshSidebar();
+  $("new-form").reset();
+  newAttach.clear();
+  $("n-prompt").style.height = "";
+  selected = [];
+  lastResults = [];
   $("n-note").hidden = true;
   forkFrom = (prefill && prefill.forkFrom) || "";
-  const [servers, agents, workspaces, net] = await Promise.all([
-    api("GET", "/api/servers"), api("GET", "/api/agents"), api("GET", "/api/workspaces"), api("GET", "/api/network")]);
-  serverList = servers; workspaceList = workspaces; selected = []; lastResults = []; networkInfo = net;
-  $("new-form").reset();
-  const def = net.modes.find((m) => m.id === net.mode);
-  $("n-network").replaceChildren(
-    el("option", { value: "" }, "Default: " + (def ? def.label : net.mode)),
-    ...net.modes.map((m) => el("option", { value: m.id }, m.label)));
-  updateNetworkDesc();
-  $("n-agent").replaceChildren(...agents.map((a) => el("option", { value: a.id },
-    a.label + (a.loggedIn === false ? " (not signed in)" : ""))));
-  $("n-server").replaceChildren(...servers.map((s) => el("option", { value: s.id }, s.name)));
-  $("n-server").hidden = servers.length < 2; // nothing to choose with one server
-  fillWorkspaceSelect();
   $("n-results").replaceChildren(); $("n-results").hidden = true;
-  $("n-query").disabled = !servers.length;
   $("n-parent").replaceChildren(el("option", { value: "" }, "None"), ...sideList.map((c) => el("option", { value: c.id }, c.task)));
-  $("n-query").placeholder = servers.length ? "Add a repo: search your git servers" : "Add a git server first (Git servers tab)";
+  $("n-suggest").hidden = true;
   if (prefill) {
     $("n-task").value = prefill.task;
     selected = prefill.repos;
     if (prefill.note) { $("n-note").textContent = prefill.note; $("n-note").hidden = false; }
+  } else {
+    try {
+      const draft = localStorage.getItem("unire_draft_new");
+      if (draft) $("n-prompt").value = draft;
+    } catch (_) {}
   }
+  autoGrowPrompt();
+  updateNewPromptCount();
   renderSelected();
-  $("n-suggest").hidden = true;
+
+  // Fill from any cached lists immediately so workspaces and models do not wait on /api/agents.
+  const cachedAgents = newAgents.length ? newAgents : (typeof agentChoices !== "undefined" ? agentChoices : []);
+  if (cachedAgents.length) {
+    $("n-agent").replaceChildren(...cachedAgents.map((a) => el("option", { value: a.id },
+      a.label + (a.loggedIn === false ? " (not signed in)" : ""))));
+    newModel.fill(cachedAgents.find((a) => a.id === $("n-agent").value), "");
+  }
+  if (workspaceList.length) fillWorkspaceSelect();
+  if (serverList.length) {
+    $("n-server").replaceChildren(...serverList.map((s) => el("option", { value: s.id }, s.name)));
+    $("n-server").hidden = serverList.length < 2;
+    $("n-query").disabled = false;
+    $("n-query").placeholder = "Add a repo: search your git servers";
+  }
+  if (networkInfo) {
+    const def = networkInfo.modes.find((m) => m.id === networkInfo.mode);
+    $("n-network").replaceChildren(
+      el("option", { value: "" }, "Default: " + (def ? def.label : networkInfo.mode)),
+      ...networkInfo.modes.map((m) => el("option", { value: m.id }, m.label)));
+    updateNetworkDesc();
+  }
+
+  show("new");
+  if (sideList.length) renderSidebar(sideList);
+  refreshSidebar();
+
+  const active = () => newLoadToken === token && currentView === "new";
+  await Promise.all([
+    api("GET", "/api/servers").then((servers) => {
+      if (!active()) return;
+      const prevServer = $("n-server").value;
+      serverList = servers;
+      $("n-server").replaceChildren(...servers.map((s) => el("option", { value: s.id }, s.name)));
+      if (prevServer && servers.some((s) => s.id === prevServer)) $("n-server").value = prevServer;
+      $("n-server").hidden = servers.length < 2; // nothing to choose with one server
+      $("n-query").disabled = !servers.length;
+      $("n-query").placeholder = servers.length ? "Add a repo: search your git servers" : "Add a git server first (Git servers tab)";
+    }),
+    api("GET", "/api/workspaces").then((workspaces) => {
+      if (!active()) return;
+      const prevWs = $("n-workspace").value;
+      workspaceList = workspaces;
+      fillWorkspaceSelect();
+      if (prevWs && workspaces.some((w) => w.id === prevWs)) $("n-workspace").value = prevWs;
+    }),
+    api("GET", "/api/network").then((net) => {
+      if (!active()) return;
+      const prevNet = $("n-network").value;
+      networkInfo = net;
+      const def = net.modes.find((m) => m.id === net.mode);
+      $("n-network").replaceChildren(
+        el("option", { value: "" }, "Default: " + (def ? def.label : net.mode)),
+        ...net.modes.map((m) => el("option", { value: m.id }, m.label)));
+      if (prevNet && net.modes.some((m) => m.id === prevNet)) $("n-network").value = prevNet;
+      updateNetworkDesc();
+    }),
+    api("GET", "/api/agents").then((agents) => {
+      if (!active()) return;
+      const prevAgent = $("n-agent").value;
+      const prevModel = newModel.value();
+      newAgents = agents;
+      $("n-agent").replaceChildren(...agents.map((a) => el("option", { value: a.id },
+        a.label + (a.loggedIn === false ? " (not signed in)" : ""))));
+      if (prevAgent && agents.some((a) => a.id === prevAgent)) $("n-agent").value = prevAgent;
+      newModel.fill(agents.find((a) => a.id === $("n-agent").value), prevModel);
+    }),
+  ]);
 }
 
 function updateNetworkDesc() {
+  if (!networkInfo) return;
   const id = $("n-network").value || networkInfo.mode;
   const warn = id === "full" ? " Use this only for repos you trust." : "";
   const off = !networkInfo.protection.available && id !== "full" ? " Not available right now: " + networkInfo.protection.reason + "." : "";
@@ -223,16 +435,46 @@ $("n-ws-save").addEventListener("click", () => guarded($("n-ws-save"), async () 
   banner("Workspace saved.");
 }));
 
+// The model for the first message follows the agent picked for it.
+let newAgents = [];
+const newModel = modelPicker($("n-model"), $("n-model-name"));
+$("n-agent").addEventListener("change", () => newModel.fill(newAgents.find((a) => a.id === $("n-agent").value), ""));
+
+// Files attached to the first message.
+const newAttach = attachPicker($("n-files"), $("n-attach"), $("n-prompt"), $("n-previews"));
+
 $("new-form").addEventListener("submit", (e) => {
   e.preventDefault();
   guarded($("n-submit"), async () => {
     const s = await api("POST", "/api/sessions", {
-      task: $("n-task").value, agent: $("n-agent").value, prompt: $("n-prompt").value,
+      task: $("n-task").value, agent: $("n-agent").value, model: newModel.value(), prompt: $("n-prompt").value,
       network: $("n-network").value, memory: $("n-memory").checked, repos: refsOf(),
-      forkFrom, parent: $("n-parent").value,
+      forkFrom, parent: $("n-parent").value, images: newAttach.list(),
     });
+    newAttach.clear();
+    try { localStorage.removeItem("unire_draft_new"); } catch (_) {}
     await openSession(s.id);
   });
+});
+
+const NEW_PROMPT_MAX = 20000;
+function updateNewPromptCount() {
+  const elCount = $("n-prompt-count");
+  if (!elCount) return;
+  const len = $("n-prompt").value.length;
+  elCount.hidden = len < 15000;
+  if (!elCount.hidden) {
+    elCount.textContent = len.toLocaleString() + " / " + NEW_PROMPT_MAX.toLocaleString() + " characters";
+    elCount.className = "char-count small " + (len >= NEW_PROMPT_MAX ? "limit" : "warn");
+  }
+}
+$("n-prompt").addEventListener("input", () => {
+  updateNewPromptCount();
+  try {
+    const v = $("n-prompt").value;
+    if (v) localStorage.setItem("unire_draft_new", v);
+    else localStorage.removeItem("unire_draft_new");
+  } catch (_) {}
 });
 
 // ---- repo suggestions for what you are writing ----
@@ -245,6 +487,20 @@ function suggestSoon() {
   suggestTimer = setTimeout(suggestRepos, 600);
 }
 $("n-prompt").addEventListener("input", suggestSoon);
+
+// Grow the prompt box with its text, up to a limit; it scrolls after that.
+function autoGrowPrompt() {
+  const box = $("n-prompt");
+  box.style.height = "auto";
+  box.style.height = Math.min(Math.max(box.scrollHeight, 132), 360) + "px";
+}
+$("n-prompt").addEventListener("input", autoGrowPrompt);
+$("n-prompt").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+    e.preventDefault();
+    $("new-form").requestSubmit();
+  }
+});
 
 async function suggestRepos() {
   const box = $("n-suggest");

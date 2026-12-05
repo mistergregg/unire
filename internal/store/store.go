@@ -13,8 +13,10 @@ import (
 	_ "modernc.org/sqlite" // pure-Go SQLite driver
 )
 
-// migrations are applied in order, once each. Never edit an existing entry:
-// add a new one, so upgrading never loses data.
+// migrations are applied in order, once each, and a database records how many it
+// has. Never edit, remove or insert between existing entries: add new ones at the
+// end, or databases that already ran the old list skip or repeat migrations
+// (TestMigrationsOnlyGrowAtTheEnd checks this against testdata/migrations.sum).
 var migrations = []string{
 	// 1: foundation
 	`CREATE TABLE settings (
@@ -133,6 +135,61 @@ var migrations = []string{
 	`ALTER TABLE sessions ADD COLUMN auto_fix INTEGER NOT NULL DEFAULT 1;
 	ALTER TABLE pull_requests ADD COLUMN fix_attempts INTEGER NOT NULL DEFAULT 0;
 	ALTER TABLE pull_requests ADD COLUMN fix_sha TEXT NOT NULL DEFAULT '';`,
+	// 11: when a pull request's title and description were last set (0: when it was opened), so a later turn that
+	// pushes to its branch can offer to update them
+	`ALTER TABLE pull_requests ADD COLUMN described_at INTEGER NOT NULL DEFAULT 0;`,
+	// 12: the agent's own conversation id for each turn (its session or thread), so a reply by the same agent
+	// carries that conversation on and remembers everything said and done in it
+	`ALTER TABLE sessions ADD COLUMN agent_conv TEXT NOT NULL DEFAULT '';`,
+	// 13: the model chosen for the turn (empty: the agent's default)
+	`ALTER TABLE sessions ADD COLUMN model TEXT NOT NULL DEFAULT '';`,
+	// 14: latest usage limits reported by each agent
+	`CREATE TABLE agent_usage (
+		agent_id   TEXT PRIMARY KEY,
+		reported   INTEGER NOT NULL DEFAULT 1,
+		status     TEXT NOT NULL DEFAULT '',
+		plan       TEXT NOT NULL DEFAULT '',
+		windows    TEXT NOT NULL DEFAULT '[]',
+		updated_at INTEGER NOT NULL
+	);`,
+	// 15: latest model lists discovered from each agent CLI
+	`CREATE TABLE agent_models (
+		agent_id   TEXT PRIMARY KEY,
+		models     TEXT NOT NULL DEFAULT '[]',
+		updated_at INTEGER NOT NULL
+	);`,
+	// 16: when a pull request was first seen merged, so pushes made while it was open are not offered again
+	`ALTER TABLE pull_requests ADD COLUMN merged_at INTEGER NOT NULL DEFAULT 0;`,
+	// 17: automations: a task that runs by itself on a schedule, in a chat of its own (root_id, empty until
+	// the first run), and a line for every time it ran or was skipped
+	`CREATE TABLE automations (
+		id             TEXT PRIMARY KEY,
+		name           TEXT NOT NULL,
+		prompt         TEXT NOT NULL,
+		agent          TEXT NOT NULL,
+		model          TEXT NOT NULL DEFAULT '',
+		repos          TEXT NOT NULL DEFAULT '[]', -- JSON list of repo references
+		every_minutes  INTEGER NOT NULL DEFAULT 0, -- 0: once a day at daily_at
+		daily_at       TEXT NOT NULL DEFAULT '',   -- "HH:MM" in the server's time zone
+		max_per_day    INTEGER NOT NULL DEFAULT 0, -- 0: no cap
+		max_usage      INTEGER NOT NULL DEFAULT 0, -- skip when the agent's usage is at this percent or more; 0: no cap
+		may_merge      INTEGER NOT NULL DEFAULT 0,
+		enabled        INTEGER NOT NULL DEFAULT 1,
+		root_id        TEXT NOT NULL DEFAULT '',
+		next_run       INTEGER NOT NULL DEFAULT 0,
+		created_at     INTEGER NOT NULL
+	);
+	CREATE TABLE automation_runs (
+		id            INTEGER PRIMARY KEY AUTOINCREMENT,
+		automation_id TEXT NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
+		at            INTEGER NOT NULL,
+		session_id    TEXT NOT NULL DEFAULT '', -- the turn it started; empty when skipped
+		note          TEXT NOT NULL DEFAULT ''  -- why it was skipped, or how it was started
+	);
+	CREATE INDEX automation_runs_by_automation ON automation_runs (automation_id, at);`,
+	// 18: the time zone an automation's daily time is in (an IANA name such as "America/New_York", taken from
+	// the owner's browser); empty means the server's own
+	`ALTER TABLE automations ADD COLUMN time_zone TEXT NOT NULL DEFAULT '';`,
 }
 
 // DBFileName is the database file inside the data directory.

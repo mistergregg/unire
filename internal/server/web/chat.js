@@ -353,11 +353,31 @@ function newSegment(running) {
   // Open while the agent works, so what it is doing is in view; folded away when it is done.
   const activity = el("details", { class: "activity" }, summary, steps);
   activity.open = running;
+  // Reasoning stays in its own box. It starts hidden and opens once some arrives.
+  const thinkBody = el("div", { class: "think-body md" });
+  const thinking = el("details", { class: "thinking" }, el("summary", {}, "Thinking"), thinkBody);
   const askBox = el("div", { class: "asks" });
   const shareBox = el("div", { class: "shares" });
   const answer = el("div", { class: "agent-text" });
-  const segRoot = el("div", { class: "seg" }, activity, askBox, answer, shareBox);
-  return { segRoot, spin, stepText, dots, summary, steps, activity, askBox, shareBox, answer, count: 0, text: "", lastStep: "", shown: "" };
+  const segRoot = el("div", { class: "seg" }, activity, thinking, askBox, answer, shareBox);
+  return { segRoot, spin, stepText, dots, summary, steps, activity, thinking, thinkBody, think: "", askBox, shareBox, answer, count: 0, text: "", lastStep: "", shown: "" };
+}
+
+// A line of reasoning, written by the server as "thinking-block:" plus the
+// text. Newlines are U+2028, and a trailing U+001F keeps a space the log
+// would otherwise trim. The pieces join into the thinking box.
+const THINK_PREFIX = "thinking-block:";
+
+function appendThink(t, raw) {
+  let piece = raw;
+  if (piece.endsWith("\u001f")) piece = piece.slice(0, -1);
+  piece = piece.split("\u2028").join("\n");
+  t.think += piece;
+  const first = !t.thinking.classList.contains("on");
+  t.thinking.classList.add("on");
+  if (first) t.thinking.open = !isFinished(t.s.status);
+  t.thinkBody.replaceChildren(renderMarkdown(t.think));
+  if (!isFinished(t.s.status)) t.thinkBody.scrollTop = t.thinkBody.scrollHeight;
 }
 
 // One turn: your message, then the agent's reply with what it is doing above it.
@@ -386,13 +406,14 @@ function splitTurn(t, card) {
   t.spin.hidden = t.dots.hidden = true;
   t.stepText.textContent = "Activity · " + t.count + " step" + (t.count === 1 ? "" : "s");
   if (!t.needsLook) t.activity.open = false;
+  if (t.thinking) t.thinking.open = false;
   if (t.text) {
     t.answer.replaceChildren(el("div", { class: "md" }, renderMarkdown(t.text)));
     t.replies.push(t.text);
   } else {
     t.answer.remove(); // nothing was said in this stretch: no skeleton, no "printed no reply"
   }
-  if (!t.count && !t.text && !t.askBox.children.length && !t.shareBox.children.length) t.segRoot.remove();
+  if (!t.count && !t.text && !t.think && !t.askBox.children.length && !t.shareBox.children.length) t.segRoot.remove();
   const seg = newSegment(!isFinished(t.s.status));
   t.body.insertBefore(card, t.foot);
   t.body.insertBefore(seg.segRoot, t.foot);
@@ -406,6 +427,7 @@ function splitTurn(t, card) {
 function renderSummary(t) {
   const running = !isFinished(t.s.status);
   t.activity.classList.toggle("running", running);
+  if (t.thinking) t.thinking.classList.toggle("running", running);
   t.avatar.classList.toggle("live", running);
   t.spin.hidden = t.dots.hidden = !running;
   t.stepText.textContent = running ? (t.lastStep || "Working") : "Activity · " + t.count + " step" + (t.count === 1 ? "" : "s");
@@ -438,6 +460,10 @@ function addEvents(t, events, skipRender) {
   };
   for (const e of events) {
     if (e.kind === "out") { t.text += (t.text ? "\n" : "") + formatLocalResets(e.text, e.ts); textChanged = true; continue; }
+    if (e.kind === "log" && typeof e.text === "string" && e.text.startsWith(THINK_PREFIX)) {
+      appendThink(t, e.text.slice(THINK_PREFIX.length));
+      continue;
+    }
     if (e.kind === "ask") { askCard(t, e); continue; }
     if (e.kind === "answer") { answerCard(t, e); continue; }
     if (e.kind === "share") { shareCard(t, e); continue; }
@@ -469,6 +495,8 @@ async function finishTurn(t, fromInitial) {
   t.shownDone = true;
   closeOpenAsks(t);
   if (!t.needsLook) t.activity.open = false;
+  if (t.thinking) t.thinking.classList.remove("running");
+  if (t.thinking && !t.needsLook) t.thinking.open = false;
   if (!fromInitial) {
     try { t.s = await api("GET", "/api/sessions/" + encodeURIComponent(t.s.id)); } catch (_) { /* keep what we have */ }
   }

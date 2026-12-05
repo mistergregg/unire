@@ -892,6 +892,55 @@ func TestStreamLinesSplitAcrossWritesAreJoined(t *testing.T) {
 	}
 }
 
+func TestGrokThinkingIsLoggedAndNotTheAnswer(t *testing.T) {
+	var out, log bytes.Buffer
+	a, _ := agent.Get("grok")
+	w := &streamWriter{s: a.(agent.Streamer), out: &out, log: &log}
+	for _, l := range []string{
+		`{"type":"system","subtype":"init","session_id":"sess-1"}`,
+		`{"type":"thinking","subtype":"delta","text":"The owner wants another try. ","session_id":"sess-1"}`,
+		`{"type":"thinking","subtype":"delta","text":"I'll check usage.","session_id":"sess-1"}`,
+		`{"type":"thinking","subtype":"completed","session_id":"sess-1"}`,
+		`{"type":"thinking","subtype":"delta","text":"The flag is new.","session_id":"sess-1"}`,
+		`{"type":"tool_call","subtype":"started","tool_call":{"shellToolCall":{"args":{"command":"grok usage --json"}}},"session_id":"sess-1"}`,
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Usage is not reported."}]},"session_id":"sess-1"}`,
+		`{"type":"result","subtype":"success","is_error":false,"result":"Usage is not reported.","session_id":"sess-1"}`,
+		`{"type":"plan","entries":[{"text":"not the reply"}]}`,
+	} {
+		if _, err := w.Write([]byte(l + "\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.Close()
+	if strings.TrimSpace(out.String()) != "Usage is not reported." {
+		t.Fatalf("answer = %q", out.String())
+	}
+	if strings.Contains(out.String(), "owner wants") || strings.Contains(out.String(), "flag is new") || strings.Contains(out.String(), "not the reply") {
+		t.Fatalf("thinking or a stream event leaked into the answer: %q", out.String())
+	}
+	got := decodeThink(log.String())
+	want := "The owner wants another try. I'll check usage.\n\nThe flag is new."
+	if got != want {
+		t.Fatalf("thinking = %q\nwant %q\nlog:\n%s", got, want, log.String())
+	}
+	if !strings.Contains(log.String(), "shell grok usage --json") || !strings.Contains(log.String(), "thinking\n") {
+		t.Fatalf("activity log missing thinking or the tool:\n%s", log.String())
+	}
+}
+
+// decodeThink joins thinking-box lines the way the chat does.
+func decodeThink(log string) string {
+	var b strings.Builder
+	for _, line := range strings.Split(log, "\n") {
+		if !strings.HasPrefix(line, thinkPrefix) {
+			continue
+		}
+		piece := strings.TrimSuffix(strings.TrimPrefix(line, thinkPrefix), "\x1f")
+		b.WriteString(strings.ReplaceAll(piece, "\u2028", "\n"))
+	}
+	return b.String()
+}
+
 func TestAReplyThatArrivesInPiecesIsTheAnswerWhenThereIsNoResult(t *testing.T) {
 	var out, log bytes.Buffer
 	a, _ := agent.Get("antigravity")

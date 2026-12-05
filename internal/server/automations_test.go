@@ -212,8 +212,11 @@ func hasEventText(events []store.Event, part string) bool {
 
 // A GitHub with three open pull requests: #7 passes, #8 fails, #9 has no checks.
 type fakeDependabot struct {
-	mu     sync.Mutex
-	merged []string // "number sha method"
+	mu       sync.Mutex
+	behindBy map[string]int // head sha -> behind_by
+	conflict map[int]bool   // pr number -> update-branch returns conflict
+	updated  []string       // "number expected_head_sha"
+	merged   []string       // "number sha method"
 }
 
 func (f *fakeDependabot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -231,6 +234,28 @@ func (f *fakeDependabot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(pr(8, "Bump b")))
 	case p == "/api/v3/repos/o/r/pulls/9":
 		w.Write([]byte(pr(9, "Bump c")))
+	case strings.HasPrefix(p, "/api/v3/repos/o/r/compare/main..."):
+		sha := strings.TrimPrefix(p, "/api/v3/repos/o/r/compare/main...")
+		f.mu.Lock()
+		n := f.behindBy[sha]
+		f.mu.Unlock()
+		w.Write([]byte(`{"behind_by":` + strconv.Itoa(n) + `}`))
+	case strings.HasSuffix(p, "/update-branch") && r.Method == "PUT":
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		numStr := strings.TrimSuffix(strings.TrimPrefix(p, "/api/v3/repos/o/r/pulls/"), "/update-branch")
+		num, _ := strconv.Atoi(numStr)
+		f.mu.Lock()
+		isConflict := f.conflict[num]
+		if !isConflict {
+			f.updated = append(f.updated, numStr+" "+body["expected_head_sha"])
+		}
+		f.mu.Unlock()
+		if isConflict {
+			http.Error(w, `{"message":"merge conflict between base and head"}`, http.StatusUnprocessableEntity)
+			return
+		}
+		w.Write([]byte(`{"message":"Updating pull request branch."}`))
 	case p == "/api/v3/repos/o/r/commits/s7/check-runs":
 		w.Write([]byte(`{"check_runs":[{"id":1,"name":"test","status":"completed","conclusion":"success"}]}`))
 	case p == "/api/v3/repos/o/r/commits/s8/check-runs":
@@ -244,6 +269,13 @@ func (f *fakeDependabot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		if body["merge_method"] == "merge" {
 			http.Error(w, `{"message":"Merge commits are not allowed on this repository."}`, http.StatusMethodNotAllowed)
+			return
+		}
+		f.mu.Lock()
+		behind := f.behindBy[body["sha"]]
+		f.mu.Unlock()
+		if behind > 0 {
+			http.Error(w, `{"message":"Required status check \"sandbox-smoke\" is expected."}`, http.StatusMethodNotAllowed)
 			return
 		}
 		f.mu.Lock()
@@ -271,8 +303,8 @@ func TestPRMergeOnlyMergesPullRequestsWhoseChecksAllPassed(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if got := e.srv.automationToolsFor(a.ID, ""); len(got) != 3 || got[2].Name != tools.PRMerge.Name {
-		t.Fatalf("an automation that may merge gets both pull request tools: %+v", got)
+	if got := e.srv.automationToolsFor(a.ID, ""); len(got) != 4 || got[2].Name != tools.PRUpdateBranch.Name || got[3].Name != tools.PRMerge.Name {
+		t.Fatalf("an automation that may merge gets all pull request tools: %+v", got)
 	}
 	if got := e.srv.automationToolsFor("", "some-other-chat"); len(got) != 1 || got[0].Name != tools.AutomationNew.Name {
 		t.Fatalf("an ordinary chat can only propose automations: %+v", got)
@@ -310,6 +342,56 @@ func TestPRMergeOnlyMergesPullRequestsWhoseChecksAllPassed(t *testing.T) {
 	}
 	if got := e.srv.automationCall(ctx, a.ID, "", tools.PRMerge.Name, "o/r#7"); !strings.Contains(got, "turned off") {
 		t.Errorf("merging off: %s", got)
+	}
+	if got := e.srv.automationCall(ctx, a.ID, "", tools.PRUpdateBranch.Name, "o/r#7"); !strings.Contains(got, "turned off") {
+		t.Errorf("updating off when merging off: %s", got)
+	}
+}
+
+func TestPRUpdateBringsBehindBranchUpToDate(t *testing.T) {
+	e := newEnv(t)
+	e.setup()
+	gh := &fakeDependabot{
+		behindBy: map[string]int{"s7": 4, "s9": 2},
+		conflict: map[int]bool{9: true},
+	}
+	srv := httptest.NewServer(gh)
+	t.Cleanup(srv.Close)
+	if code, body := e.do("POST", "/api/servers", map[string]any{"name": "G", "type": "github", "baseUrl": srv.URL, "token": "t"}); code != http.StatusCreated {
+		t.Fatalf("add server = %d %s", code, body)
+	}
+	servers, _ := e.srv.store.GitServers()
+	ref := store.RepoRef{ServerID: servers[0].ID, FullName: "o/r", CloneURL: srv.URL + "/o/r.git"}
+	a, err := e.srv.store.SaveAutomation(store.Automation{Name: "deps", Prompt: "p", Agent: "claude", DailyAt: "09:00", Repos: []store.RepoRef{ref}, MayMerge: true, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	detail := e.srv.automationCall(ctx, a.ID, "", tools.PRList.Name, "o/r#7")
+	if !strings.Contains(detail, "4 commit(s) behind main") {
+		t.Errorf("detail should report behind count:\n%s", detail)
+	}
+	if got := e.srv.automationCall(ctx, a.ID, "", tools.PRMerge.Name, "o/r#7"); !strings.Contains(got, `run unire pr-update "o/r#7"`) {
+		t.Errorf("merge blocked by behind branch should suggest pr-update: %s", got)
+	}
+	if got := e.srv.automationCall(ctx, a.ID, "", tools.PRUpdateBranch.Name, "o/r#7"); !strings.HasPrefix(got, "Updated o/r#7 from main (was 4 commit(s) behind)") {
+		t.Errorf("pr-update should update behind branch: %s", got)
+	}
+	if got := e.srv.automationCall(ctx, a.ID, "", tools.PRUpdateBranch.Name, "o/r#8"); !strings.Contains(got, "already up to date") {
+		t.Errorf("pr-update on current branch should say so: %s", got)
+	}
+	if got := e.srv.automationCall(ctx, a.ID, "", tools.PRUpdateBranch.Name, "o/r#9"); !strings.Contains(got, "merge conflicts") {
+		t.Errorf("pr-update on conflicting branch should report conflict: %s", got)
+	}
+	if got := e.srv.automationCall(ctx, a.ID, "", tools.PRUpdateBranch.Name, "o/r"); !strings.Contains(got, "name the pull request") {
+		t.Errorf("pr-update without number should ask for one: %s", got)
+	}
+	gh.mu.Lock()
+	updated := gh.updated
+	gh.mu.Unlock()
+	if len(updated) != 1 || updated[0] != "7 s7" {
+		t.Errorf("updated once on expected head sha: %v", updated)
 	}
 }
 

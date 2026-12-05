@@ -249,7 +249,7 @@ var (
 
 // CallTools are the tools whose answer comes from Unire while the agent runs.
 func CallTools() []Tool {
-	return []Tool{Name, PRStatus, PRLogs, PRComments, PRReply, PRClose, PRReopen, Memory, Repo, Parent, PRList, PRMerge, AutomationNew}
+	return []Tool{Name, PRStatus, PRLogs, PRComments, PRReply, PRClose, PRReopen, Memory, Repo, Parent, PRList, PRUpdateBranch, PRMerge, AutomationNew}
 }
 
 // PRTools are the call tools for a conversation with an open pull request.
@@ -333,15 +333,21 @@ var Branches = Tool{
 		"The same works for separate work in this conversation (a different task that should not share a pull request with the code on your branch): start a branch the same way from the target, with a suffix that names the task, and do only that work there.",
 }
 
-// PRList and PRMerge are for automations (tasks that run by themselves on a schedule):
+// PRList, PRUpdateBranch and PRMerge are for automations (tasks that run by themselves on a schedule):
 // the agent can see the open pull requests on the chat's repos, such as dependency
-// updates, and, when the owner allows it for the automation, merge one. Unire merges
-// only a pull request whose checks all passed, on the commit they ran on.
+// updates, and, when the owner allows it for the automation, update behind branches and
+// merge passing pull requests. Unire merges only a pull request whose checks all passed,
+// on the commit they ran on.
 var (
 	PRList = Tool{
 		Name: "pr-list",
 		Usage: `unire pr-list ["owner/repo"] - list the open pull requests on this chat's repos (or one of them): number, title, author, branch and the state of its checks. ` +
 			`Add the number to see one in detail: unire pr-list "owner/repo#12". To read its changes, fetch it with git (git fetch origin pull/12/head on GitHub).`,
+	}
+	PRUpdateBranch = Tool{
+		Name: "pr-update",
+		Usage: `unire pr-update "owner/repo#12" - update a pull request's branch from its base (like the Update branch button) when it has fallen behind, so checks run again on the new commit. ` +
+			`After updating, wait a moment and poll unire pr-list "owner/repo#12" until the re-triggered checks appear and pass before merging.`,
 	}
 	PRMerge = Tool{
 		Name: "pr-merge",

@@ -185,7 +185,7 @@ func automationPreamble(a store.Automation) string {
 	b.WriteString("Your reply is the run's report, read later in this chat: start with what you did and found, keep it short, and say plainly when there was nothing to do. ")
 	b.WriteString("To see open pull requests on the repos, use unire pr-list.")
 	if a.MayMerge {
-		b.WriteString(" The owner allows this automation to merge pull requests (unire pr-merge), only ones whose checks all passed; merge only what the task asks for.")
+		b.WriteString(" The owner allows this automation to update behind branches (unire pr-update) and merge pull requests (unire pr-merge), only ones whose checks all passed; if a merge is blocked because a branch is behind its base, update it, wait for checks to pass, and merge. Merge only what the task asks for.")
 	} else {
 		b.WriteString(" This automation may not merge pull requests: if the task asks for it, say what you would merge and that merging is turned off for it.")
 	}

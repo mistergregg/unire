@@ -31,13 +31,26 @@ func (r fakeRunner) RunOnline(_ context.Context, argv []string) (string, bool, e
 		r.box.claudeAsked++
 		return r.box.claudeUsageOut, true, nil
 	}
+	if grokUsageProbe(argv) {
+		r.box.grokAsked++
+		return r.box.grokUsageOut, true, nil
+	}
 	r.box.usageAsked++
 	return r.box.usageOut, true, nil
+}
+
+// grokUsageProbe is the credits billing read, not `grok models`. It must not be
+// counted as Codex's usage probe.
+func grokUsageProbe(argv []string) bool {
+	return len(argv) >= 3 && argv[0] == "python3" && argv[1] == "-c" && strings.Contains(argv[2], "billing?format=credits")
 }
 
 func modelsProbeAgent(argv []string) (string, bool) {
 	if len(argv) >= 2 && argv[0] == "agy" && argv[1] == "models" {
 		return "antigravity", true
+	}
+	if len(argv) >= 2 && argv[0] == "grok" && argv[1] == "models" {
+		return "grok", true
 	}
 	if len(argv) >= 3 && argv[0] == "sh" && argv[1] == "-c" {
 		if strings.Contains(argv[2], "model/list") {
@@ -218,6 +231,35 @@ func TestAntigravityUsageIsAskedInTheBackgroundAndStored(t *testing.T) {
 	}
 }
 
+// A real credits reading: creditUsagePercent 1.0 is 1% of the weekly limit.
+const grokUsageAnswer = `{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2026-12-05T15:52:47.510+00:00","end":"2026-12-12T15:52:47.510+00:00"},"creditUsagePercent":1,"productUsage":[{"product":"GrokBuild","usagePercent":1}]}}`
+
+// Grok is asked with the credits billing read (no model call), in the
+// background, and the weekly percent is what the chip shows.
+func TestGrokUsageIsAskedInTheBackgroundAndStored(t *testing.T) {
+	e := newEnv(t)
+	e.setup()
+	e.box.grokUsageOut = grokUsageAnswer
+	e.usage()
+	e.waitUsageProbes()
+	g := e.usage()["grok"]
+	reset, _ := time.Parse(time.RFC3339Nano, "2026-12-12T15:52:47.510+00:00")
+	if !g.Reported || g.UpdatedAt == 0 || g.Stale || g.Status != "allowed" || len(g.Windows) != 1 {
+		t.Fatalf("grok = %+v", g)
+	}
+	w := g.Windows[0]
+	if w.Name != "7-day" || w.DurationMins != 10080 || w.UsedPercent != 1 || w.ResetsAt != reset.Unix() {
+		t.Errorf("window = %+v", w)
+	}
+	e.waitUsageProbes()
+	e.box.mu.Lock()
+	asked := e.box.grokAsked
+	e.box.mu.Unlock()
+	if asked != 1 {
+		t.Errorf("grok asked %d times; a fresh reading must not be asked again", asked)
+	}
+}
+
 // An answer in a shape Unire does not know gives "no reading" and a note,
 // never a number.
 func TestAntigravityUsageWithAnUnknownShapeIsNoReading(t *testing.T) {
@@ -259,8 +301,8 @@ func TestUsageAPIDefaultsAndAntigravity(t *testing.T) {
 		byID[u.AgentID] = u
 	}
 
-	// Must include all three agents
-	for _, id := range []string{"antigravity", "claude", "codex"} {
+	// Must include every agent
+	for _, id := range []string{"antigravity", "claude", "codex", "grok"} {
 		if _, ok := byID[id]; !ok {
 			t.Errorf("missing agent %q in /api/usage", id)
 		}
@@ -283,6 +325,12 @@ func TestUsageAPIDefaultsAndAntigravity(t *testing.T) {
 	claude := byID["claude"]
 	if !claude.Reported || claude.Stale || claude.UpdatedAt != 0 {
 		t.Errorf("claude without reading = %+v", claude)
+	}
+
+	// Grok reports its weekly limit too; there is just no reading yet.
+	grok := byID["grok"]
+	if !grok.Reported || grok.Stale || grok.UpdatedAt != 0 || len(grok.Windows) != 0 {
+		t.Errorf("grok without a reading = %+v", grok)
 	}
 }
 

@@ -15,6 +15,7 @@ func TestFinalAnswer(t *testing.T) {
 		{"the last message ends the response", joined, []string{"Done: the backup now holds attachments."}, "Done: the backup now holds attachments."},
 		{"the longest message that ends it wins", joined, []string{"attachments.", "Done: the backup now holds attachments."}, "Done: the backup now holds attachments."},
 		{"a message that does not end it is ignored", joined, []string{"I have run them."}, joined},
+		{"the end of a message is not a message", joined, []string{"the backup now holds attachments."}, joined},
 		{"one message: kept as it is", "All good.", []string{"All good."}, "All good."},
 		{"nothing known", joined, []string{"", "  "}, joined},
 	} {

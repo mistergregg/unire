@@ -77,7 +77,9 @@ progress line (shown live in the conversation's Activity) and, on the last
 event, the final answer. A line that is not part of the stream is passed
 through unchanged, and if the stream has no final answer the last thing the
 agent wrote is used, so a parser that misses something never hides the answer.
-Claude Code and Antigravity do this today.
+Claude Code, Antigravity and Grok do this today. Grok's reasoning is a
+separate event, shown in the conversation's Thinking box rather than in the
+reply.
 
 ## Usage limits (optional)
 

@@ -2,47 +2,10 @@
    Crisp surfaces, refined typography, high text space, and purposeful elevation. */
 
 :root {
-  --accent-2: #3b82f6;
   --r: 6px;
-  --glow: rgba(37, 99, 235, 0.15);
-  --ring: rgba(37, 99, 235, 0.2);
   --glass: var(--panel);
   --hair: var(--line);
-  --shadow: 0 1px 3px 0 rgba(15, 23, 42, 0.06), 0 1px 2px -1px rgba(15, 23, 42, 0.04);
-  --shadow-md: 0 4px 6px -1px rgba(15, 23, 42, 0.08), 0 2px 4px -2px rgba(15, 23, 42, 0.04);
   --live: var(--accent);
-  --pr-merged: #8b5cf6;
-  --btn-bg: #ffffff;
-  --btn-border: #d0d7de;
-  --btn-border-hover: #8c959f;
-  --btn-bg-hover: #f6f8fa;
-  --btn-bg-active: #eaeef2;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --accent-2: #60a5fa;
-    --pr-merged: #a855f7;
-    --ring: rgba(59, 130, 246, 0.3);
-    --shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.4), 0 1px 2px -1px rgba(0, 0, 0, 0.25);
-    --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.4), 0 2px 4px -2px rgba(0, 0, 0, 0.3);
-    --btn-bg: rgba(255, 255, 255, 0.045);
-    --btn-border: rgba(255, 255, 255, 0.11);
-    --btn-border-hover: rgba(255, 255, 255, 0.22);
-    --btn-bg-hover: rgba(255, 255, 255, 0.08);
-    --btn-bg-active: rgba(255, 255, 255, 0.12);
-  }
-}
-:root[data-theme="dark"] {
-  --accent-2: #60a5fa;
-  --pr-merged: #a855f7;
-  --ring: rgba(59, 130, 246, 0.3);
-  --shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.4), 0 1px 2px -1px rgba(0, 0, 0, 0.25);
-  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.4), 0 2px 4px -2px rgba(0, 0, 0, 0.3);
-  --btn-bg: rgba(255, 255, 255, 0.045);
-  --btn-border: rgba(255, 255, 255, 0.11);
-  --btn-border-hover: rgba(255, 255, 255, 0.22);
-  --btn-bg-hover: rgba(255, 255, 255, 0.08);
-  --btn-bg-active: rgba(255, 255, 255, 0.12);
 }
 
 body {
@@ -101,11 +64,11 @@ button, a.button {
 button:hover:not(:disabled), a.button:hover { border-color: var(--btn-border-hover); background: var(--btn-bg-hover); color: var(--text); }
 button:active:not(:disabled) { background: var(--btn-bg-active); transform: translateY(1px); }
 button.primary {
-  background: var(--accent); border-color: var(--accent); color: var(--accent-text);
+  background: var(--primary-bg); border-color: var(--primary-border); color: var(--primary-text);
   font-weight: 550; box-shadow: 0 1px 2px rgba(0, 0, 0, .15), inset 0 1px 0 rgba(255, 255, 255, .15);
 }
 button.primary:hover:not(:disabled) {
-  background: var(--accent-hover); border-color: var(--accent-hover); filter: none;
+  background: var(--primary-bg-hover); border-color: var(--primary-border-hover); filter: none;
   box-shadow: 0 1px 3px rgba(0, 0, 0, .2), inset 0 1px 0 rgba(255, 255, 255, .2);
 }
 button.ghost { background: transparent; border-color: transparent; box-shadow: none; color: var(--muted); }
@@ -127,7 +90,7 @@ input, select, textarea { border-radius: 6px; border-color: var(--line); }
 .badge.st-running, .badge.st-queued { background: color-mix(in srgb, var(--accent) 10%, transparent); border-color: color-mix(in srgb, var(--accent) 30%, transparent); }
 .badge.st-done { background: color-mix(in srgb, var(--ok) 8%, transparent); border-color: color-mix(in srgb, var(--ok) 30%, transparent); }
 .badge.st-failed, .badge.st-interrupted { background: color-mix(in srgb, var(--danger) 9%, transparent); border-color: color-mix(in srgb, var(--danger) 30%, transparent); }
-.badge.st-attention { background: color-mix(in srgb, #d97706 10%, transparent); border-color: color-mix(in srgb, #d97706 35%, transparent); }
+.badge.st-attention { background: color-mix(in srgb, var(--warn) 10%, transparent); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
 
 /* ---- chats: the list ---- */
 .side { gap: 10px; }
@@ -145,7 +108,7 @@ input, select, textarea { border-radius: 6px; border-color: var(--line); }
 }
 .side-item .dot { width: 7px; height: 7px; border-radius: 50%; margin-top: 6px; background: var(--muted); opacity: .5; }
 .side-item.live .dot { background: var(--accent); opacity: 1; animation: pulse 1.6s ease-out infinite; }
-.side-item.needs .dot { background: #d97706; opacity: 1; animation: pulse 1.2s ease-out infinite; }
+.side-item.needs .dot { background: var(--warn); opacity: 1; animation: pulse 1.2s ease-out infinite; }
 .side-item.done .dot { background: var(--ok); opacity: .85; }
 .side-item.failed .dot { background: var(--danger); opacity: 1; }
 .side-item.live::before { display: none; }
@@ -384,6 +347,23 @@ input, select, textarea { border-radius: 6px; border-color: var(--line); }
 .activity.running > summary { color: var(--text); }
 .activity.running { border-color: var(--accent); box-shadow: 0 0 0 1px var(--ring); }
 .activity > summary .step-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* Reasoning, in its own box under the activity. Hidden until some arrives. */
+.thinking { display: none; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); overflow: hidden; }
+.thinking.on { display: block; }
+.thinking > summary {
+  list-style: none; display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-size: 12.5px; font-weight: 500; color: var(--muted);
+  cursor: pointer; user-select: none;
+}
+.thinking > summary::-webkit-details-marker { display: none; }
+.thinking > summary::after {
+  content: ""; flex: none; margin-left: auto; width: 6px; height: 6px; margin-right: 2px;
+  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+  opacity: .6; transform: rotate(45deg); transition: transform .15s;
+}
+.thinking:not([open]) > summary::after { transform: rotate(-45deg); }
+.thinking.running > summary { color: var(--text); }
+.thinking.running { border-color: var(--accent); box-shadow: 0 0 0 1px var(--ring); }
+.thinking > .think-body { margin: 0; padding: 8px 12px 10px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13.5px; line-height: 1.55; max-height: 32vh; overflow: auto; }
 .spin {
   flex: none; width: 12px; height: 12px; border-radius: 50%;
   border: 2px solid var(--line); border-top-color: var(--accent);
@@ -423,8 +403,8 @@ button.tiny:hover { color: var(--text); border-color: var(--muted); }
 
 /* questions the agent asks */
 .bubble.ask {
-  border: 1px solid color-mix(in srgb, #d97706 45%, transparent); border-radius: 8px;
-  background: color-mix(in srgb, #d97706 6%, var(--panel)); box-shadow: var(--shadow);
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); border-radius: 8px;
+  background: color-mix(in srgb, var(--warn) 6%, var(--panel)); box-shadow: var(--shadow);
   animation: rise .2s ease both;
 }
 
@@ -474,8 +454,8 @@ button.tiny:hover { color: var(--text); border-color: var(--muted); }
   transition: background .15s, color .15s, border-color .15s;
 }
 .icon-btn:hover:not(:disabled) { background: var(--panel-subtle); border-color: var(--line); color: var(--text); }
-.icon-btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
-.icon-btn.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--accent-text); }
+.icon-btn.primary { background: var(--primary-bg); border-color: var(--primary-border); color: var(--primary-text); }
+.icon-btn.primary:hover:not(:disabled) { background: var(--primary-bg-hover); border-color: var(--primary-border-hover); color: var(--primary-text); }
 .icon-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .icon-btn.stop { color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); border-color: color-mix(in srgb, var(--danger) 30%, transparent); }
 .icon-btn.stop svg { fill: currentColor; stroke: none; }
@@ -528,7 +508,7 @@ button.tiny:hover { color: var(--text); border-color: var(--muted); }
 .jump-bottom:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
 .jump-bottom svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .char-count { text-align: right; margin: 2px 0 4px; font-variant-numeric: tabular-nums; }
-.char-count.warn { color: #d97706; }
+.char-count.warn { color: var(--warn); }
 .char-count.limit { color: var(--danger); font-weight: 600; }
 
 /* ---- segmented control ---- */
@@ -853,7 +833,7 @@ button.tiny:hover { color: var(--text); border-color: var(--muted); }
 .usage-agent:hover, .usage-agent.active { border-color: var(--muted); background: var(--panel-subtle); }
 .usage-name { font-weight: 600; }
 .usage-win { display: inline-flex; align-items: center; gap: 3px; --lvl: var(--ok); }
-.usage-win.low { --lvl: #d97706; }
+.usage-win.low { --lvl: var(--warn); }
 .usage-win.out { --lvl: var(--danger); }
 .usage-wname { color: var(--muted); font-size: 11px; }
 .usage-strip .short { display: none; }
@@ -909,7 +889,7 @@ body.modal-open {
 .image-modal-backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(10, 15, 25, 0.85);
+  background: var(--overlay-bg);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   cursor: pointer;
@@ -930,7 +910,7 @@ body.modal-open {
   justify-content: space-between;
   padding: 10px 16px;
   gap: 12px;
-  background: rgba(15, 23, 42, 0.85);
+  background: var(--overlay-bar);
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
   color: #f1f5f9;
   backdrop-filter: blur(12px);
@@ -1051,8 +1031,6 @@ body.modal-open {
 /* ---- Polish pass: quieter, flatter, more consistent (appended last so it wins) ---- */
 :root {
   --r: 8px;
-  --shadow: 0 1px 2px rgba(15, 23, 42, .05);
-  --shadow-md: 0 4px 12px -2px rgba(15, 23, 42, .10);
 }
 
 /* Sidebar workspace nav: the global button rule centred everything. Left-align, and mark the current page with a slim accent bar. */
@@ -1118,7 +1096,7 @@ body { font-size: 14px; line-height: 1.5; }
 .md h4 { margin: 10px 0 4px; }
 .md pre.code { padding: 9px 12px; margin: 0 0 8px; }
 .md th, .md td { padding: 6px 10px; }
-.activity > summary { padding: 5px 10px; }
+.activity > summary, .thinking > summary { padding: 5px 10px; }
 .turn-foot { gap: 2px 10px; }
 
 .composer { padding-top: 6px; padding-bottom: 8px; }

@@ -41,6 +41,7 @@ type fakeSandbox struct {
 	fixHook      func(f *fakeSandbox) // runs when the agent is asked to fix something (it may change the fake)
 	rebaseErr    string               // if set, a rebase fails (a conflict)
 	mergeErr     string               // if set, a merge fails (a conflict)
+	emptyRepo    bool                 // the repo has no commits yet: HEAD does not exist
 
 	files     map[string]string // files the workflow wrote
 	outFiles  map[string]string // files the follow-up agent "writes"
@@ -130,6 +131,9 @@ func (f *fakeSandbox) Exec(ctx context.Context, o runner.ExecOpts) error {
 			return errors.New("exit status 2")
 		}
 	case "git":
+		if f.emptyRepo && contains(o.Argv, "rev-parse") && contains(o.Argv, "HEAD") && !contains(o.Argv, "--abbrev-ref") {
+			return errors.New("exit status 128: fatal: ambiguous argument 'HEAD': unknown revision or path not in the working tree.")
+		}
 		switch {
 		case f.noIdentity && len(o.Argv) == 4 && o.Argv[1] == "config" && strings.HasPrefix(o.Argv[3], "user."):
 			return errors.New("exit status 1") // asked for a value that is not set
@@ -168,6 +172,10 @@ func (f *fakeSandbox) Exec(ctx context.Context, o runner.ExecOpts) error {
 			return errors.New(f.mergeErr)
 		case contains(o.Argv, "push") && f.pushErr != "":
 			return errors.New(f.pushErr)
+		}
+		if contains(o.Argv, "rev-parse") && contains(o.Argv, "--git-dir") {
+			io.WriteString(o.Stdout, ".git\n")
+			return nil
 		}
 		if contains(o.Argv, "rev-parse") {
 			f.heads++
@@ -324,6 +332,20 @@ func TestNoPushSkipsPush(t *testing.T) {
 	for _, c := range sb.calls {
 		if contains(c.Argv, "push") {
 			t.Error("--no-push must not push")
+		}
+	}
+}
+
+// A repo that was just created on the git server has no commits. That must not fail
+// the chat: there is simply nothing to push yet.
+func TestEmptyRepoDoesNotFailTheTurn(t *testing.T) {
+	sb := &fakeSandbox{emptyRepo: true}
+	if _, err := run(t, sb, baseSpec(), opts(nil)); err != nil {
+		t.Fatalf("a repo with no commits failed the turn: %v", err)
+	}
+	for _, c := range sb.calls {
+		if contains(c.Argv, "push") {
+			t.Error("nothing was committed, so nothing should be pushed")
 		}
 	}
 }
@@ -868,6 +890,55 @@ func TestStreamLinesSplitAcrossWritesAreJoined(t *testing.T) {
 	if strings.TrimSpace(out.String()) != "whole answer" {
 		t.Errorf("answer = %q", out.String())
 	}
+}
+
+func TestGrokThinkingIsLoggedAndNotTheAnswer(t *testing.T) {
+	var out, log bytes.Buffer
+	a, _ := agent.Get("grok")
+	w := &streamWriter{s: a.(agent.Streamer), out: &out, log: &log}
+	for _, l := range []string{
+		`{"type":"system","subtype":"init","session_id":"sess-1"}`,
+		`{"type":"thinking","subtype":"delta","text":"The owner wants another try. ","session_id":"sess-1"}`,
+		`{"type":"thinking","subtype":"delta","text":"I'll check usage.","session_id":"sess-1"}`,
+		`{"type":"thinking","subtype":"completed","session_id":"sess-1"}`,
+		`{"type":"thinking","subtype":"delta","text":"The flag is new.","session_id":"sess-1"}`,
+		`{"type":"tool_call","subtype":"started","tool_call":{"shellToolCall":{"args":{"command":"grok usage --json"}}},"session_id":"sess-1"}`,
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Usage is not reported."}]},"session_id":"sess-1"}`,
+		`{"type":"result","subtype":"success","is_error":false,"result":"Usage is not reported.","session_id":"sess-1"}`,
+		`{"type":"plan","entries":[{"text":"not the reply"}]}`,
+	} {
+		if _, err := w.Write([]byte(l + "\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.Close()
+	if strings.TrimSpace(out.String()) != "Usage is not reported." {
+		t.Fatalf("answer = %q", out.String())
+	}
+	if strings.Contains(out.String(), "owner wants") || strings.Contains(out.String(), "flag is new") || strings.Contains(out.String(), "not the reply") {
+		t.Fatalf("thinking or a stream event leaked into the answer: %q", out.String())
+	}
+	got := decodeThink(log.String())
+	want := "The owner wants another try. I'll check usage.\n\nThe flag is new."
+	if got != want {
+		t.Fatalf("thinking = %q\nwant %q\nlog:\n%s", got, want, log.String())
+	}
+	if !strings.Contains(log.String(), "shell grok usage --json") || !strings.Contains(log.String(), "thinking\n") {
+		t.Fatalf("activity log missing thinking or the tool:\n%s", log.String())
+	}
+}
+
+// decodeThink joins thinking-box lines the way the chat does.
+func decodeThink(log string) string {
+	var b strings.Builder
+	for _, line := range strings.Split(log, "\n") {
+		if !strings.HasPrefix(line, thinkPrefix) {
+			continue
+		}
+		piece := strings.TrimSuffix(strings.TrimPrefix(line, thinkPrefix), "\x1f")
+		b.WriteString(strings.ReplaceAll(piece, "\u2028", "\n"))
+	}
+	return b.String()
 }
 
 func TestAReplyThatArrivesInPiecesIsTheAnswerWhenThereIsNoResult(t *testing.T) {

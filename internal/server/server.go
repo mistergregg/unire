@@ -116,6 +116,7 @@ func New(dataDir string) (*Server, error) {
 			if s.bgCtx.Err() != nil {
 				return
 			}
+			s.warmAgentStatuses()
 			s.refreshAllModels(true)
 		})
 	}
@@ -172,6 +173,7 @@ func (s *Server) Close() error {
 	s.previews.shutdown()
 	s.usage.wg.Wait()
 	s.models.wg.Wait()
+	s.signins.wg.Wait()
 	s.bgWG.Wait()
 	return s.store.Close()
 }
@@ -227,6 +229,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/pulls/settings", s.auth(s.putPullSettings))
 	mux.HandleFunc("GET /api/limits", s.auth(s.getLimits))
 	mux.HandleFunc("PUT /api/limits", s.auth(s.putLimits))
+	mux.HandleFunc("GET /api/appearance", s.auth(s.getAppearance))
+	mux.HandleFunc("PUT /api/appearance", s.auth(s.putAppearance))
 	mux.HandleFunc("GET /api/automations", s.auth(s.listAutomations))
 	mux.HandleFunc("POST /api/automations", s.auth(s.createAutomation))
 	mux.HandleFunc("PUT /api/automations/{id}", s.auth(s.updateAutomation))

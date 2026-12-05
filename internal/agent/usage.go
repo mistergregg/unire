@@ -49,11 +49,11 @@ func WindowName(mins int, fallback string) string {
 }
 
 // DefaultUsage is the reading for an agent before anything was read: Claude,
-// Codex and Antigravity report their limits, the others do not.
+// Codex, Antigravity and Grok report their limits, the others do not.
 func DefaultUsage(agentID string) AgentUsage {
 	u := AgentUsage{AgentID: agentID, Windows: []UsageWindow{}}
 	switch agentID {
-	case "claude", "codex", "antigravity":
+	case "claude", "codex", "antigravity", "grok":
 		u.Reported = true
 	default:
 		u.Status = "not reported"
@@ -396,4 +396,175 @@ func parseClaudeUsageOutput(out string, now time.Time) (*AgentUsage, error) {
 		return nil, errors.New("claude's usage answer has an unexpected shape")
 	}
 	return &AgentUsage{AgentID: "claude", Reported: true, Status: "allowed", Windows: windows}, nil
+}
+
+// grokUsageArgv reads the weekly limit that Grok's own /usage screen shows.
+// `grok usage` (including --json) exits without reading the account and says to
+// run /usage inside the TUI, so this asks the credits billing endpoint that
+// screen uses. It sends the saved login and prints only the JSON body: no model
+// call and none of the limit. This is not a documented API, so the shape may
+// change; ParseGrokUsageOutput then shows "no reading" rather than a guess.
+var grokUsageArgv = []string{"python3", "-c", grokUsageScript}
+
+// grokUsageScript prints the credits billing JSON, or one JSON error line.
+// The access token stays in this process: it is never written to stdout or stderr.
+const grokUsageScript = `
+import json, os, sys, urllib.request, urllib.error
+def fail(msg):
+    sys.stdout.write(json.dumps({"error": msg}) + "\n")
+    raise SystemExit(1)
+path = os.path.join(os.path.expanduser("~"), ".grok", "auth.json")
+try:
+    data = json.load(open(path))
+except Exception:
+    fail("grok: not signed in")
+token = ""
+if isinstance(data, dict):
+    entries = [v for v in data.values() if isinstance(v, dict) and isinstance(v.get("key"), str) and v.get("key")]
+    for v in entries:
+        if v.get("refresh_token"):
+            token = v["key"]
+            break
+    if not token and entries:
+        token = entries[0]["key"]
+if not token:
+    fail("grok: not signed in")
+req = urllib.request.Request(
+    "https://cli-chat-proxy.grok.com/v1/billing?format=credits",
+    headers={
+        "Authorization": "Bearer " + token,
+        "Accept": "application/json",
+        "X-XAI-Token-Auth": "xai-grok-cli",
+    },
+)
+try:
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        sys.stdout.write(resp.read().decode("utf-8", "replace"))
+except urllib.error.HTTPError as e:
+    fail("grok: billing request failed (%s)" % e.code)
+except Exception:
+    fail("grok: could not reach billing")
+`
+
+// grokCreditsConfig is the body of GET .../billing?format=credits (wrapped in
+// "config", or the object itself). creditUsagePercent and usagePercent are
+// 0 to 100, as in a reading of 8.0 for 8% used. A missing percent is not 0%.
+type grokCreditsConfig struct {
+	CurrentPeriod struct {
+		Type  string `json:"type"`
+		Start string `json:"start"`
+		End   string `json:"end"`
+	} `json:"currentPeriod"`
+	CreditUsagePercent *float64 `json:"creditUsagePercent"`
+	ProductUsage       []struct {
+		Product      string   `json:"product"`
+		UsagePercent *float64 `json:"usagePercent"`
+	} `json:"productUsage"`
+	BillingPeriodEnd string `json:"billingPeriodEnd"`
+}
+
+// ParseGrokUsageOutput reads the credits billing JSON. The weekly pool is one
+// window. When that percent is absent but per-product percents are present,
+// each product is its own window. Anything else is an error, not a guess.
+func ParseGrokUsageOutput(out string) (*AgentUsage, error) {
+	raw := firstJSONObject(out)
+	if raw == nil {
+		return nil, errors.New("grok gave no JSON answer about its usage")
+	}
+	var env struct {
+		Error  string            `json:"error"`
+		Config grokCreditsConfig `json:"config"`
+	}
+	if json.Unmarshal(raw, &env) != nil {
+		return nil, errors.New("grok gave no JSON answer about its usage")
+	}
+	cfg := env.Config
+	if cfg.CreditUsagePercent == nil && len(cfg.ProductUsage) == 0 && cfg.CurrentPeriod.End == "" && cfg.BillingPeriodEnd == "" {
+		var top grokCreditsConfig
+		if json.Unmarshal(raw, &top) == nil {
+			cfg = top
+		}
+	}
+	if env.Error != "" && cfg.CreditUsagePercent == nil && len(cfg.ProductUsage) == 0 {
+		return nil, errors.New(clip(env.Error, 200))
+	}
+	end := cfg.CurrentPeriod.End
+	if end == "" {
+		end = cfg.BillingPeriodEnd
+	}
+	name, mins, resets := grokWindow(cfg.CurrentPeriod.Type, end)
+	var windows []UsageWindow
+	if cfg.CreditUsagePercent != nil {
+		pct, ok := grokPercent(cfg.CreditUsagePercent)
+		if !ok {
+			return nil, errors.New("grok's usage answer has an unexpected shape")
+		}
+		windows = append(windows, UsageWindow{Name: name, DurationMins: mins, UsedPercent: pct, ResetsAt: resets})
+	} else if len(cfg.ProductUsage) > 0 {
+		for _, p := range cfg.ProductUsage {
+			pct, ok := grokPercent(p.UsagePercent)
+			if !ok || strings.TrimSpace(p.Product) == "" {
+				return nil, errors.New("grok's usage answer has an unexpected shape")
+			}
+			w := UsageWindow{Name: name, DurationMins: mins, UsedPercent: pct, ResetsAt: resets}
+			if len(cfg.ProductUsage) > 1 {
+				w.Group = p.Product
+			}
+			windows = append(windows, w)
+		}
+	}
+	if len(windows) == 0 {
+		return nil, errors.New("grok reported no usage percentage")
+	}
+	status := "allowed"
+	for _, w := range windows {
+		if w.UsedPercent >= 100 {
+			status = "limit reached"
+		}
+	}
+	return &AgentUsage{AgentID: "grok", Reported: true, Status: status, Windows: windows}, nil
+}
+
+// grokPercent accepts a 0 to 100 usage percent. It rejects a missing number and
+// anything outside that range, so a fraction or a junk value cannot become a bar.
+func grokPercent(p *float64) (float64, bool) {
+	if p == nil || *p < 0 || *p > 100 {
+		return 0, false
+	}
+	return *p, true
+}
+
+// grokWindow names the billing period. Weekly is the 7-day bar the other agents
+// use; monthly keeps that name because a calendar month is not 30 days.
+func grokWindow(periodType, end string) (name string, mins int, resets int64) {
+	if t, err := time.Parse(time.RFC3339Nano, end); err == nil {
+		resets = t.Unix()
+	} else if t, err := time.Parse(time.RFC3339, end); err == nil {
+		resets = t.Unix()
+	}
+	switch {
+	case strings.Contains(periodType, "WEEKLY"):
+		return "7-day", 7 * 24 * 60, resets
+	case strings.Contains(periodType, "MONTHLY"):
+		return "monthly", 0, resets
+	default:
+		return "limit", 0, resets
+	}
+}
+
+// firstJSONObject returns the first JSON object in out, skipping any other text.
+func firstJSONObject(out string) []byte {
+	s := out
+	for {
+		i := strings.IndexByte(s, '{')
+		if i < 0 {
+			return nil
+		}
+		dec := json.NewDecoder(strings.NewReader(s[i:]))
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err == nil {
+			return raw
+		}
+		s = s[i+1:]
+	}
 }

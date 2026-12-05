@@ -238,38 +238,25 @@ let workspaceList = [];
 let lastResults = [];
 let forkFrom = ""; // the conversation the New chat form starts from, if any
 
+let newLoadToken = null;
+
 // prefill (optional): { task, repos, note } for continuing an earlier session.
 async function openNew(prefill) {
   stopPolling();
+  const token = (newLoadToken = {});
   selectedRoot = null;
   setHash("");
   $("n-submit").disabled = false;
-  show("new");
-  refreshSidebar();
-  $("n-note").hidden = true;
-  forkFrom = (prefill && prefill.forkFrom) || "";
-  const [servers, agents, workspaces, net] = await Promise.all([
-    api("GET", "/api/servers"), api("GET", "/api/agents"), api("GET", "/api/workspaces"), api("GET", "/api/network")]);
-  serverList = servers; workspaceList = workspaces; selected = []; lastResults = []; networkInfo = net;
   $("new-form").reset();
   newAttach.clear();
   $("n-prompt").style.height = "";
-  const def = net.modes.find((m) => m.id === net.mode);
-  $("n-network").replaceChildren(
-    el("option", { value: "" }, "Default: " + (def ? def.label : net.mode)),
-    ...net.modes.map((m) => el("option", { value: m.id }, m.label)));
-  updateNetworkDesc();
-  $("n-agent").replaceChildren(...agents.map((a) => el("option", { value: a.id },
-    a.label + (a.loggedIn === false ? " (not signed in)" : ""))));
-  newAgents = agents;
-  newModel.fill(agents.find((a) => a.id === $("n-agent").value), "");
-  $("n-server").replaceChildren(...servers.map((s) => el("option", { value: s.id }, s.name)));
-  $("n-server").hidden = servers.length < 2; // nothing to choose with one server
-  fillWorkspaceSelect();
+  selected = [];
+  lastResults = [];
+  $("n-note").hidden = true;
+  forkFrom = (prefill && prefill.forkFrom) || "";
   $("n-results").replaceChildren(); $("n-results").hidden = true;
-  $("n-query").disabled = !servers.length;
   $("n-parent").replaceChildren(el("option", { value: "" }, "None"), ...sideList.map((c) => el("option", { value: c.id }, c.task)));
-  $("n-query").placeholder = servers.length ? "Add a repo: search your git servers" : "Add a git server first (Git servers tab)";
+  $("n-suggest").hidden = true;
   if (prefill) {
     $("n-task").value = prefill.task;
     selected = prefill.repos;
@@ -283,10 +270,78 @@ async function openNew(prefill) {
   autoGrowPrompt();
   updateNewPromptCount();
   renderSelected();
-  $("n-suggest").hidden = true;
+
+  // Fill from any cached lists immediately so workspaces and models do not wait on /api/agents.
+  const cachedAgents = newAgents.length ? newAgents : (typeof agentChoices !== "undefined" ? agentChoices : []);
+  if (cachedAgents.length) {
+    $("n-agent").replaceChildren(...cachedAgents.map((a) => el("option", { value: a.id },
+      a.label + (a.loggedIn === false ? " (not signed in)" : ""))));
+    newModel.fill(cachedAgents.find((a) => a.id === $("n-agent").value), "");
+  }
+  if (workspaceList.length) fillWorkspaceSelect();
+  if (serverList.length) {
+    $("n-server").replaceChildren(...serverList.map((s) => el("option", { value: s.id }, s.name)));
+    $("n-server").hidden = serverList.length < 2;
+    $("n-query").disabled = false;
+    $("n-query").placeholder = "Add a repo: search your git servers";
+  }
+  if (networkInfo) {
+    const def = networkInfo.modes.find((m) => m.id === networkInfo.mode);
+    $("n-network").replaceChildren(
+      el("option", { value: "" }, "Default: " + (def ? def.label : networkInfo.mode)),
+      ...networkInfo.modes.map((m) => el("option", { value: m.id }, m.label)));
+    updateNetworkDesc();
+  }
+
+  show("new");
+  if (sideList.length) renderSidebar(sideList);
+  refreshSidebar();
+
+  const active = () => newLoadToken === token && currentView === "new";
+  await Promise.all([
+    api("GET", "/api/servers").then((servers) => {
+      if (!active()) return;
+      const prevServer = $("n-server").value;
+      serverList = servers;
+      $("n-server").replaceChildren(...servers.map((s) => el("option", { value: s.id }, s.name)));
+      if (prevServer && servers.some((s) => s.id === prevServer)) $("n-server").value = prevServer;
+      $("n-server").hidden = servers.length < 2; // nothing to choose with one server
+      $("n-query").disabled = !servers.length;
+      $("n-query").placeholder = servers.length ? "Add a repo: search your git servers" : "Add a git server first (Git servers tab)";
+    }),
+    api("GET", "/api/workspaces").then((workspaces) => {
+      if (!active()) return;
+      const prevWs = $("n-workspace").value;
+      workspaceList = workspaces;
+      fillWorkspaceSelect();
+      if (prevWs && workspaces.some((w) => w.id === prevWs)) $("n-workspace").value = prevWs;
+    }),
+    api("GET", "/api/network").then((net) => {
+      if (!active()) return;
+      const prevNet = $("n-network").value;
+      networkInfo = net;
+      const def = net.modes.find((m) => m.id === net.mode);
+      $("n-network").replaceChildren(
+        el("option", { value: "" }, "Default: " + (def ? def.label : net.mode)),
+        ...net.modes.map((m) => el("option", { value: m.id }, m.label)));
+      if (prevNet && net.modes.some((m) => m.id === prevNet)) $("n-network").value = prevNet;
+      updateNetworkDesc();
+    }),
+    api("GET", "/api/agents").then((agents) => {
+      if (!active()) return;
+      const prevAgent = $("n-agent").value;
+      const prevModel = newModel.value();
+      newAgents = agents;
+      $("n-agent").replaceChildren(...agents.map((a) => el("option", { value: a.id },
+        a.label + (a.loggedIn === false ? " (not signed in)" : ""))));
+      if (prevAgent && agents.some((a) => a.id === prevAgent)) $("n-agent").value = prevAgent;
+      newModel.fill(agents.find((a) => a.id === $("n-agent").value), prevModel);
+    }),
+  ]);
 }
 
 function updateNetworkDesc() {
+  if (!networkInfo) return;
   const id = $("n-network").value || networkInfo.mode;
   const warn = id === "full" ? " Use this only for repos you trust." : "";
   const off = !networkInfo.protection.available && id !== "full" ? " Not available right now: " + networkInfo.protection.reason + "." : "";

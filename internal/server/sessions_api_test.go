@@ -42,6 +42,8 @@ type fakeBox struct {
 	claudeAsked    int
 	agyUsageOut    string // what `agy --print=/usage` prints (RunOnline)
 	agyAsked       int
+	grokUsageOut   string // what the Grok credits billing probe prints (RunOnline)
+	grokAsked      int
 	modelsOut      map[string]string // answers to model discovery commands (RunOnline)
 	modelsAsked    map[string]int
 }

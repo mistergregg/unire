@@ -12,10 +12,10 @@ import (
 )
 
 // The tools of an automation's chat: the agent can list the open pull requests on the
-// chat's repos (dependency updates and the like), and merge one when the owner allows
-// it for the automation. Only Unire holds the tokens, so it does both; it merges only a
-// pull request that is open, not a draft, has checks that all passed, and still has the
-// commit those checks ran on.
+// chat's repos (dependency updates and the like), and update or merge one when the owner
+// allows it for the automation. Only Unire holds the tokens, so it does those; it merges
+// only a pull request that is open, not a draft, has checks that all passed, and still
+// has the commit those checks ran on.
 
 const prListMax = 30 // pull requests shown per repo
 
@@ -40,7 +40,7 @@ func (t automationTools) ToolsFor(automationID, rootID string) []tools.Tool {
 	return t.s.automationToolsFor(automationID, rootID)
 }
 
-// Call answers pr-list and pr-merge.
+// Call answers pr-list, pr-update and pr-merge.
 func (t automationTools) Call(ctx context.Context, automationID, rootID, tool, args string) string {
 	return t.s.automationCall(ctx, automationID, rootID, tool, args)
 }
@@ -54,7 +54,7 @@ func (s *Server) automationToolsFor(automationID, rootID string) []tools.Tool {
 		return out
 	}
 	if a.MayMerge {
-		return append(out, tools.PRList, tools.PRMerge)
+		return append(out, tools.PRList, tools.PRUpdateBranch, tools.PRMerge)
 	}
 	return append(out, tools.PRList)
 }
@@ -75,6 +75,11 @@ func (s *Server) automationCall(ctx context.Context, automationID, rootID, tool,
 	switch tool {
 	case tools.PRList.Name:
 		return s.prList(ctx, repos, args)
+	case tools.PRUpdateBranch.Name:
+		if !a.MayMerge {
+			return "Merging is turned off for this automation, so updating pull request branches is turned off too. The owner can allow it on the Automations page."
+		}
+		return s.prUpdate(ctx, repos, rootID, args)
 	case tools.PRMerge.Name:
 		if !a.MayMerge {
 			return "Merging is turned off for this automation. Say what you would merge; the owner can allow it on the Automations page."
@@ -150,25 +155,25 @@ func parsePRRef(s string) (repo string, number int, ok bool) {
 	return repo, n, true
 }
 
-// prAPI returns the pull request and merge support for a repo's server.
-func (s *Server) prAPI(ref store.RepoRef) (gitprovider.PullRequests, gitprovider.Merger, error) {
+// prAPI returns the provider, pull request, and merge support for a repo's server.
+func (s *Server) prAPI(ref store.RepoRef) (gitprovider.Provider, gitprovider.PullRequests, gitprovider.Merger, error) {
 	g, ok, err := s.store.GitServer(ref.ServerID)
 	if err != nil || !ok {
-		return nil, nil, fmt.Errorf("the git server of %s is no longer set up", ref.FullName)
+		return nil, nil, nil, fmt.Errorf("the git server of %s is no longer set up", ref.FullName)
 	}
 	p, err := s.provider(g)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	prs, err := gitprovider.AsPullRequests(p)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	m, err := gitprovider.AsMerger(p)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return prs, m, nil
+	return p, prs, m, nil
 }
 
 // checksSummary boils checks down to one word and counts.
@@ -219,7 +224,7 @@ func (s *Server) prList(ctx context.Context, repos []store.RepoRef, args string)
 	}
 	var b strings.Builder
 	for _, ref := range targets {
-		prs, m, err := s.prAPI(ref)
+		_, prs, m, err := s.prAPI(ref)
 		if err != nil {
 			fmt.Fprintf(&b, "%s: %v\n\n", ref.FullName, err)
 			continue
@@ -269,7 +274,7 @@ func authorOr(s string) string {
 }
 
 func (s *Server) prDetail(ctx context.Context, ref store.RepoRef, number int) string {
-	prs, _, err := s.prAPI(ref)
+	prov, prs, _, err := s.prAPI(ref)
 	if err != nil {
 		return err.Error()
 	}
@@ -279,6 +284,13 @@ func (s *Server) prDetail(ctx context.Context, ref store.RepoRef, number int) st
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s#%d %s\nstate: %s, draft: %v, by %s\nbranch: %s -> %s\n%s\n", ref.FullName, p.Number, p.Title, p.State, p.Draft, authorOr(p.Author), p.Branch, p.Base, p.URL)
+	if p.State == gitprovider.PROpen {
+		if up, ok := gitprovider.AsBranchUpdater(prov); ok {
+			if behind, err := up.BehindBy(ctx, ref.FullName, p); err == nil && behind > 0 {
+				fmt.Fprintf(&b, "behind: %d commit(s) behind %s\n", behind, p.Base)
+			}
+		}
+	}
 	checks, err := prs.Checks(ctx, ref.FullName, p)
 	if err != nil {
 		fmt.Fprintf(&b, "checks: could not read them: %v\n", err)
@@ -292,35 +304,90 @@ func (s *Server) prDetail(ctx context.Context, ref store.RepoRef, number int) st
 	return b.String()
 }
 
-func (s *Server) prMerge(ctx context.Context, repos []store.RepoRef, rootID, args string) string {
+type resolvedPR struct {
+	ref   store.RepoRef
+	label string
+	prov  gitprovider.Provider
+	prs   gitprovider.PullRequests
+	m     gitprovider.Merger
+	pr    gitprovider.PullRequest
+}
+
+func (s *Server) resolvePR(ctx context.Context, repos []store.RepoRef, toolName, args string) (resolvedPR, string) {
 	name, number, ok := parsePRRef(args)
 	if !ok || number == 0 {
-		return `unire pr-merge: name the pull request, like "owner/repo#12".`
+		return resolvedPR{}, fmt.Sprintf(`unire %s: name the pull request, like "owner/repo#12".`, toolName)
 	}
 	ref, msg := pickRepo(repos, name)
 	if msg != "" {
-		return msg
+		return resolvedPR{}, msg
 	}
-	prs, m, err := s.prAPI(ref)
+	prov, prs, m, err := s.prAPI(ref)
 	if err != nil {
-		return err.Error()
+		return resolvedPR{}, err.Error()
 	}
 	p, err := prs.GetPR(ctx, ref.FullName, number)
 	if err != nil {
-		return fmt.Sprintf("could not read %s#%d: %v", ref.FullName, number, err)
+		return resolvedPR{}, fmt.Sprintf("could not read %s#%d: %v", ref.FullName, number, err)
 	}
-	label := fmt.Sprintf("%s#%d", ref.FullName, number)
+	return resolvedPR{ref: ref, label: fmt.Sprintf("%s#%d", ref.FullName, number), prov: prov, prs: prs, m: m, pr: p}, ""
+}
+
+func (s *Server) logAutomationEvent(rootID, text string) {
+	if thread, err := s.threadOf(rootID); err == nil && len(thread) > 0 {
+		_ = s.store.AddEvent(thread[len(thread)-1].ID, "log", text)
+	}
+}
+
+func (s *Server) prUpdate(ctx context.Context, repos []store.RepoRef, rootID, args string) string {
+	r, msg := s.resolvePR(ctx, repos, tools.PRUpdateBranch.Name, args)
+	if msg != "" {
+		return msg
+	}
+	up, ok := gitprovider.AsBranchUpdater(r.prov)
+	if !ok {
+		return fmt.Sprintf("Not updated: %s's git server does not support updating pull request branches.", r.ref.FullName)
+	}
 	switch {
-	case p.State != gitprovider.PROpen:
-		return fmt.Sprintf("Not merged: %s is %s.", label, p.State)
-	case p.Draft:
-		return fmt.Sprintf("Not merged: %s is a draft.", label)
-	case p.HeadSHA == "":
-		return fmt.Sprintf("Not merged: could not tell which commit %s is on.", label)
+	case r.pr.State != gitprovider.PROpen:
+		return fmt.Sprintf("Not updated: %s is %s.", r.label, r.pr.State)
+	case r.pr.HeadSHA == "":
+		return fmt.Sprintf("Not updated: could not tell which commit %s is on.", r.label)
 	}
-	checks, err := prs.Checks(ctx, ref.FullName, p)
+	behind, err := up.BehindBy(ctx, r.ref.FullName, r.pr)
 	if err != nil {
-		return fmt.Sprintf("Not merged: could not read the checks of %s: %v", label, err)
+		return fmt.Sprintf("Not updated: could not check whether %s is behind %s: %v", r.label, r.pr.Base, err)
+	}
+	if behind == 0 {
+		return fmt.Sprintf("%s is already up to date with %s.", r.label, r.pr.Base)
+	}
+	conflict, err := up.UpdateBranch(ctx, r.ref.FullName, r.pr)
+	switch {
+	case conflict:
+		return fmt.Sprintf("Not updated: %s has merge conflicts with %s that must be resolved manually.", r.label, r.pr.Base)
+	case err != nil:
+		return fmt.Sprintf("Not updated: the git server said no for %s: %v", r.label, err)
+	}
+	s.logAutomationEvent(rootID, fmt.Sprintf("updated %s from %s (%d behind): %s", r.label, r.pr.Base, behind, r.pr.Title))
+	return fmt.Sprintf("Updated %s from %s (was %d commit(s) behind); checks will run again on the new commit. Poll unire pr-list %q until they appear and pass before merging.", r.label, r.pr.Base, behind, r.label)
+}
+
+func (s *Server) prMerge(ctx context.Context, repos []store.RepoRef, rootID, args string) string {
+	r, msg := s.resolvePR(ctx, repos, tools.PRMerge.Name, args)
+	if msg != "" {
+		return msg
+	}
+	switch {
+	case r.pr.State != gitprovider.PROpen:
+		return fmt.Sprintf("Not merged: %s is %s.", r.label, r.pr.State)
+	case r.pr.Draft:
+		return fmt.Sprintf("Not merged: %s is a draft.", r.label)
+	case r.pr.HeadSHA == "":
+		return fmt.Sprintf("Not merged: could not tell which commit %s is on.", r.label)
+	}
+	checks, err := r.prs.Checks(ctx, r.ref.FullName, r.pr)
+	if err != nil {
+		return fmt.Sprintf("Not merged: could not read the checks of %s: %v", r.label, err)
 	}
 	state, sum := checksSummary(checks)
 	if state != gitprovider.CheckSuccess {
@@ -328,13 +395,16 @@ func (s *Server) prMerge(ctx context.Context, repos []store.RepoRef, rootID, arg
 		if state == "none" {
 			reason = "it has no checks, so Unire cannot tell that it works (the owner can merge it by hand)"
 		}
-		return fmt.Sprintf("Not merged: %s: %s.", label, reason)
+		return fmt.Sprintf("Not merged: %s: %s.", r.label, reason)
 	}
-	if err := m.MergePR(ctx, ref.FullName, number, p.HeadSHA); err != nil {
-		return fmt.Sprintf("Not merged: the git server said no for %s: %v", label, err)
+	if err := r.m.MergePR(ctx, r.ref.FullName, r.pr.Number, r.pr.HeadSHA); err != nil {
+		if up, ok := gitprovider.AsBranchUpdater(r.prov); ok {
+			if behind, berr := up.BehindBy(ctx, r.ref.FullName, r.pr); berr == nil && behind > 0 {
+				return fmt.Sprintf("Not merged: the git server said no for %s (%d commit(s) behind %s — run unire pr-update %q, wait for checks to finish, then merge): %v", r.label, behind, r.pr.Base, r.label, err)
+			}
+		}
+		return fmt.Sprintf("Not merged: the git server said no for %s: %v", r.label, err)
 	}
-	if thread, err := s.threadOf(rootID); err == nil && len(thread) > 0 {
-		_ = s.store.AddEvent(thread[len(thread)-1].ID, "log", fmt.Sprintf("merged %s (%s): %s", label, sum, p.Title))
-	}
-	return fmt.Sprintf("Merged %s: %s (%s).", label, p.Title, sum)
+	s.logAutomationEvent(rootID, fmt.Sprintf("merged %s (%s): %s", r.label, sum, r.pr.Title))
+	return fmt.Sprintf("Merged %s: %s (%s).", r.label, r.pr.Title, sum)
 }

@@ -4,26 +4,26 @@ This prototype shows what an agent can generate and inspect from a Debian comman
 
 ## Run it
 
-From the repository root, with Python packages installed and CuraEngine on `PATH`:
+From the repository root, with [unire-addons](https://github.com/mistergregg/unire-addons) cloned next to this repo, Python packages installed and CuraEngine on `PATH`:
 
 ```sh
-python3 addons/3d-print/gen_enclosure.py experiments/hardware-pipeline/examples/esp32/esp32.json experiments/hardware-pipeline/examples/esp32
+python3 ../unire-addons/3d-print/gen_enclosure.py experiments/hardware-pipeline/examples/esp32/esp32.json experiments/hardware-pipeline/examples/esp32
 python3 experiments/hardware-pipeline/check_enclosure.py --test
 ```
 
 To generate G-code and a slice summary:
 
 ```sh
-addons/3d-print/bin/unire-slice experiments/hardware-pipeline/examples/esp32/base.stl /tmp/esp32.gcode
+../unire-addons/3d-print/bin/unire-slice experiments/hardware-pipeline/examples/esp32/base.stl /tmp/esp32.gcode
 ```
 
 `unire-slice` uses the bundled CuraEngine 4.x definition files and `profiles/petg_0.2mm.json`. The printer geometry and temperatures are generic example settings; set them for the actual printer before using the G-code. The script reports time, layer count, and material volume from CuraEngine's slice output. It does not treat the G-code header's summary fields as authoritative.
 
-The Cura definition files' source, LGPL-3.0 license, retrieval date, and checksums are recorded in [`addons/3d-print/profiles/NOTICE.md`](../../addons/3d-print/profiles/NOTICE.md). The PETG profile is project-authored.
+The Cura definition files' source, LGPL-3.0 license, retrieval date, and checksums are recorded in `3d-print/profiles/NOTICE.md` in [mistergregg/unire-addons](https://github.com/mistergregg/unire-addons). The PETG profile is project-authored.
 
 ## Using it in Unire
 
-The tools now ship as add-ons: `addons/3d-print/` (generators, `unire-3d`, `unire-slice`, profiles) and `addons/cad/` (KiCad, FreeCAD). Turn them on in Settings, alone or together (see [`docs/addons.md`](../../docs/addons.md)); Unire builds one image with them and tells the agent about the commands. This folder keeps the examples, `check_enclosure.py`, the add-on checks in `ci/`, and the write-up.
+The tools now ship as add-ons in [mistergregg/unire-addons](https://github.com/mistergregg/unire-addons): `3d-print/` (generators, `unire-3d`, `unire-slice`, profiles) and `cad/` (KiCad, FreeCAD). Add that repo as a source in Settings and turn them on, alone or together (see [`docs/addons.md`](../../docs/addons.md)); Unire builds one image with them and gives the agent their skills. This folder keeps the examples, `check_enclosure.py`, the add-on checks in `ci/`, and the write-up.
 
 ## Other 3D & hardware scenarios (drones, gadgets, CNC plates)
 

@@ -47,9 +47,13 @@ type Options struct {
 	MemoryTimeout time.Duration
 	// Tools are what the agent may ask Unire to do (see package tools). Empty means none.
 	Tools []tools.Tool
-	// Guide describes extra tools in the sandbox image (add-ons). It is added
-	// after the tool list; empty adds nothing.
+	// Guide describes extra tools in the sandbox image. It is added after the
+	// tool list; empty adds nothing.
 	Guide string
+	// Skills are the add-ons' skills, installed in the agents' skills folders
+	// before the agent starts (see skills.go). Nothing about them is added to
+	// the prompt.
+	Skills []Skill
 	// Ask shows the agent's questions to the owner (the ask tool). AskPoll is how
 	// often the sandbox is checked for new ones; zero means two seconds.
 	Ask     AskFunc
@@ -292,6 +296,7 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 	if opt.Guide != "" && prompt != "" {
 		prompt += "\n\n---\n\n" + opt.Guide
 	}
+	w.installSkills(ctx, opt.Skills)
 	// The prompt for a fresh conversation, if the saved one cannot be carried on, gets the
 	// same memory, tools and note on where the code is.
 	if fb := opt.Fallback; fb != "" {

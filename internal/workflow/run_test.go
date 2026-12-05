@@ -449,6 +449,7 @@ func TestMemoryOffMeansNoMemoryWork(t *testing.T) {
 	if res.Summary != "" || len(res.Briefs) != 0 {
 		t.Errorf("memory is off but got %+v", res)
 	}
+	delete(sb.files, SkillDirs[len(SkillDirs)-1]) // the add-on skills step (skills.go), not memory
 	if len(sb.files) != 0 {
 		t.Errorf("nothing should be written when memory is off: %v", sb.files)
 	}

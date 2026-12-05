@@ -17,11 +17,14 @@ func init() {
 		if cfg.BaseURL != "" {
 			base = cfg.BaseURL + "/api/v3"
 		}
-		return github{newClient(cfg, base, http.Header{
-			"Authorization":        {"Bearer " + cfg.Token},
+		h := http.Header{
 			"Accept":               {"application/vnd.github+json"},
 			"X-GitHub-Api-Version": {"2022-11-28"},
-		})}, nil
+		}
+		if cfg.Token != "" { // no token: public repos only (the default add-on source)
+			h["Authorization"] = []string{"Bearer " + cfg.Token}
+		}
+		return github{newClient(cfg, base, h)}, nil
 	})
 }
 

@@ -53,7 +53,7 @@ func liveWithModel(t *testing.T, name, model string, o LiveOptions) ([]string, L
 }
 
 func TestEveryAgentCanBeSteered(t *testing.T) {
-	for _, id := range []string{"claude", "codex", "antigravity"} {
+	for _, id := range []string{"claude", "codex", "antigravity", "grok"} {
 		if !CanSteer(id) {
 			t.Errorf("%s should take messages while it works", id)
 		}
@@ -61,7 +61,7 @@ func TestEveryAgentCanBeSteered(t *testing.T) {
 	if CanSteer("nope") {
 		t.Error("an unknown agent cannot be steered")
 	}
-	for _, id := range []string{"claude", "codex", "antigravity"} {
+	for _, id := range []string{"claude", "codex", "antigravity", "grok"} {
 		a, _ := Get(id)
 		if _, _, err := a.(Live).StartLive(LiveOptions{Mode: AskFirst}); err == nil {
 			t.Errorf("%s: only unattended runs can be steered", id)

@@ -19,10 +19,10 @@ func TestRealCLIs(t *testing.T) {
 	if os.Getenv("UNIRE_REAL_CLIS") != "1" {
 		t.Skip("set UNIRE_REAL_CLIS=1 to run against the real CLIs")
 	}
-	for _, id := range []string{"claude", "antigravity", "codex"} {
+	for _, id := range []string{"claude", "antigravity", "codex", "grok"} {
 		t.Run(id, func(t *testing.T) {
 			a, _ := Get(id)
-			bin := map[string]string{"claude": "claude", "antigravity": "agy", "codex": "codex"}[id]
+			bin := map[string]string{"claude": "claude", "antigravity": "agy", "codex": "codex", "grok": "grok"}[id]
 			if _, err := exec.LookPath(bin); err != nil {
 				t.Skipf("%s is not installed", bin)
 			}

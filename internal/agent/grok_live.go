@@ -30,8 +30,9 @@ func (g grok) StartLive(o LiveOptions) ([]string, LiveDriver, error) {
 	}
 	// --no-leader keeps this run off a shared leader, including one already
 	// serving another grok in the same home. --no-auto-update is global, so it
-	// has to come before the subcommand; the agent flags come before stdio.
-	argv := []string{"grok", "--no-auto-update", "agent", "--always-approve", "--no-leader"}
+	// has to come before the subcommand, like --trust (see Command); the agent
+	// flags come before stdio.
+	argv := []string{"grok", "--no-auto-update", "--trust", "agent", "--always-approve", "--no-leader"}
 	if g.Model != "" {
 		argv = append(argv, "--model", g.Model)
 	}

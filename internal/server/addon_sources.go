@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -22,9 +23,8 @@ import (
 
 // Add-on sources are repos the owner adds in Settings. Each is pinned to the
 // commit it was fetched at (an update is the owner's choice) and kept, unpacked,
-// under <data>/addon-sources. Their add-ons are listed with the built-in ones;
-// one with a built-in add-on's id replaces it (the add-on repo carries newer
-// copies of the built-in ones).
+// under <data>/addon-sources. Unire has no add-ons of its own: every add-on
+// comes from a source.
 
 // addonSource is one source, as kept in the "addon_sources" setting (a JSON list).
 type addonSource struct {
@@ -100,7 +100,7 @@ func (s *Server) fetchAddonSource(ctx context.Context, src addonSource) (addonSo
 	}
 	sha, err := ar.Head(ctx, src.Repo, "")
 	if err != nil {
-		return src, fmt.Errorf("could not read %s: %w", src.Repo, err)
+		return src, sourceError("could not read", src.Repo, g.Name, err)
 	}
 	src.SHA = sha
 	dir := s.sourceDir(src)
@@ -110,7 +110,7 @@ func (s *Server) fetchAddonSource(ctx context.Context, src addonSource) (addonSo
 	}
 	body, err := ar.Archive(ctx, src.Repo, sha)
 	if err != nil {
-		return src, fmt.Errorf("could not download %s: %w", src.Repo, err)
+		return src, sourceError("could not download", src.Repo, g.Name, err)
 	}
 	defer body.Close()
 	if err := os.MkdirAll(s.addonSourcesDir(), 0o755); err != nil {
@@ -129,6 +129,19 @@ func (s *Server) fetchAddonSource(ctx context.Context, src addonSource) (addonSo
 	}
 	src.FetchedAt = time.Now().UTC()
 	return src, nil
+}
+
+// sourceError says what went wrong reading a source. A refusal or "not found"
+// almost always means the token cannot see the repo (a GitHub fine-grained
+// token only sees the repos picked for it), so it says how to check that.
+func sourceError(what, repo, server string, err error) error {
+	switch gitprovider.HTTPStatus(err) {
+	case http.StatusNotFound, http.StatusUnauthorized, http.StatusForbidden:
+		return fmt.Errorf("%s %s: either the name is wrong or the token saved for %s cannot read this repo. "+
+			"Check the name, then the token's access in Git servers (a GitHub fine-grained token needs this repo under "+
+			"Repository access, with Contents set to read). The server said: %v", what, repo, server, err)
+	}
+	return fmt.Errorf("%s %s: %w", what, repo, err)
 }
 
 func dirExists(dir string) bool {
@@ -237,16 +250,11 @@ type sourceView struct {
 	Error string `json:"error"`
 }
 
-// addonCatalog is every add-on the owner can turn on: the built-in ones, then
-// each source's, in the order the sources were added. A source's add-on with a
-// built-in id takes the built-in one's place; one whose id an earlier source
-// already has is skipped (and said so).
+// addonCatalog is every add-on the owner can turn on: each source's, in the
+// order the sources were added. One whose id an earlier source already has is
+// skipped (and said so).
 func (s *Server) addonCatalog() ([]addons.Addon, []sourceView) {
-	list := append([]addons.Addon(nil), addons.All...)
-	index := map[string]int{}
-	for i, a := range list {
-		index[a.ID] = i
-	}
+	var list []addons.Addon
 	fromSource := map[string]string{}
 	var views []sourceView
 	for _, src := range s.addonSources() {
@@ -259,12 +267,7 @@ func (s *Server) addonCatalog() ([]addons.Addon, []sourceView) {
 				continue
 			}
 			fromSource[a.ID] = src.Repo
-			if i, ok := index[a.ID]; ok {
-				list[i] = a
-			} else {
-				index[a.ID] = len(list)
-				list = append(list, a)
-			}
+			list = append(list, a)
 			v.Count++
 		}
 		v.Error = strings.Join(problems, "; ")

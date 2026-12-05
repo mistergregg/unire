@@ -500,11 +500,10 @@ $("sb-form").addEventListener("submit", (e) => {
   });
 });
 
-// Add-ons: optional tool sets (see addons/). Tick any mix: Unire builds one
-// sandbox image with all of them on this host and tells the agent about them.
-// Add-ons come built in or from sources (git repos the owner adds); the list
-// is grouped by source, built-in first. Older servers send no sources or
-// servers, and then everything is shown under Built-in.
+// Add-ons: tools for the sandbox and skills for the agent (see docs/addons.md).
+// They all come from sources, git repos the owner adds; the list is grouped by
+// source. Tick any mix: Unire builds one sandbox image with their tools on this
+// host and gives the agent their skills.
 let addonPoll = null;
 let addonServers = [];
 // keep: re-render without losing ticks the owner has not saved yet.
@@ -512,17 +511,17 @@ function fillAddons(r, keep) {
   const addons = r.addons || [];
   const ticked = {};
   if (keep) document.querySelectorAll("[data-addon]").forEach((b) => { ticked[b.dataset.addon] = b.checked; });
-  const groups = ["built-in"];
+  const groups = [];
   for (const s of r.sources || []) if (!groups.includes(s.repo)) groups.push(s.repo);
-  for (const a of addons) if (!groups.includes(a.source || "built-in")) groups.push(a.source);
+  for (const a of addons) if (!groups.includes(a.source || "")) groups.push(a.source || "");
   const rows = [];
   for (const g of groups) {
-    const list = addons.filter((a) => (a.source || "built-in") === g);
+    const list = addons.filter((a) => (a.source || "") === g);
     if (!list.length) continue;
-    rows.push(el("h3", { class: "addon-group-title" }, g === "built-in" ? "Built-in" : g));
+    if (g) rows.push(el("h3", { class: "addon-group-title" }, g));
     rows.push(...list.map((a) => addonRow(a, ticked)));
   }
-  if (!rows.length) rows.push(el("p", { class: "muted small" }, "No add-ons available."));
+  if (!rows.length) rows.push(el("p", { class: "muted small" }, "No add-ons yet. Add a source below, for example mistergregg/unire-addons for 3D printing and electronics."));
   $("addon-list").replaceChildren(...rows);
   fillAddonSources(r);
   const on = addons.filter((a) => a.enabled).map((a) => a.name);

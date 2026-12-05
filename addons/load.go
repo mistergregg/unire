@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// The folder format (the same for the built-in add-ons and for add-on sources):
+// The folder format of an add-on in a source repo:
 //
 //	<id>/SKILL.md     the agent's skill: "---" front matter with name and
 //	                  description, then the instructions
@@ -39,8 +39,8 @@ func cleanID(name string) string {
 // skipDirs are folders no add-on is looked for in.
 var skipDirs = map[string]bool{"node_modules": true, "vendor": true, ".git": true}
 
-// Load finds the add-ons in fsys, which came from source ("built-in" or a
-// repo). Problems are the folders it skipped and why, to show the owner.
+// Load finds the add-ons in fsys, which came from source (the repo it was
+// fetched from). Problems are the folders it skipped and why, to show the owner.
 func Load(fsys fs.FS, source string) (list []Addon, problems []string) {
 	seen := map[string]bool{}
 	_ = fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {

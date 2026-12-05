@@ -64,7 +64,7 @@ func paramsOf(t *testing.T, m map[string]any) map[string]any {
 
 func TestGrokStartLiveArgv(t *testing.T) {
 	argv, d := liveOf(t, "grok", LiveOptions{Mode: HandsOff, Dir: "/workspace", Resume: "sess-kept"})
-	want := "grok --no-auto-update agent --always-approve --no-leader stdio"
+	want := "grok --no-auto-update --trust agent --always-approve --no-leader stdio"
 	if strings.Join(argv, " ") != want {
 		t.Errorf("argv = %q, want %q", strings.Join(argv, " "), want)
 	}
@@ -78,7 +78,7 @@ func TestGrokStartLiveArgv(t *testing.T) {
 	}
 
 	argvModel, _ := liveWithModel(t, "grok", "grok-x", LiveOptions{Mode: HandsOff, Dir: "/workspace"})
-	wantModel := "grok --no-auto-update agent --always-approve --no-leader --model grok-x stdio"
+	wantModel := "grok --no-auto-update --trust agent --always-approve --no-leader --model grok-x stdio"
 	if strings.Join(argvModel, " ") != wantModel {
 		t.Errorf("argv with a model = %q, want %q", strings.Join(argvModel, " "), wantModel)
 	}

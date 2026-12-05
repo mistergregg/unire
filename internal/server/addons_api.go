@@ -261,8 +261,7 @@ func (s *Server) removeAddonSource(w http.ResponseWriter, r *http.Request) {
 		serverError(w)
 		return
 	}
-	// Its add-ons that were on are turned off (a built-in one it replaced
-	// stays on, as the built-in copy).
+	// Its add-ons that were on are turned off.
 	all, _ := s.addonCatalog()
 	v, _, _ := s.store.Setting("addons")
 	if err := s.store.SetSetting("addons", strings.Join(addons.CleanIn(all, strings.Split(v, ",")), ",")); err != nil {

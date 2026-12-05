@@ -95,7 +95,7 @@ func (b *addonBuilder) status(base string, list []addons.Addon) *addonBuild {
 	if len(list) == 0 {
 		return nil
 	}
-	_, ch, err := addons.ContextFor(list)
+	_, ch, err := addons.Context(list)
 	if err != nil {
 		return nil
 	}
@@ -125,7 +125,7 @@ func (b *addonBuilder) image(ctx, bg context.Context, wg *sync.WaitGroup, base s
 	for i, a := range list {
 		ids[i] = a.ID
 	}
-	tarball, ch, err := addons.ContextFor(list)
+	tarball, ch, err := addons.Context(list)
 	if err != nil {
 		return "", err
 	}

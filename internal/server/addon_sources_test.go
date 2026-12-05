@@ -127,7 +127,7 @@ func TestAddonSourcesAddUpdateRemove(t *testing.T) {
 	}
 
 	code, body := e.do("GET", "/api/addons", nil)
-	if v := parse(body); code != 200 || len(v.Sources) != 0 || len(v.Servers) != 1 || v.Servers[0].ID != g.ID || byID(v, "3d-print").Source != "built-in" {
+	if v := parse(body); code != 200 || len(v.Sources) != 0 || len(v.Servers) != 1 || v.Servers[0].ID != g.ID || len(v.Addons) != 0 {
 		t.Fatalf("before: %d %s", code, body)
 	}
 	if code, body := e.do("POST", "/api/addons/sources", map[string]string{"serverId": g.ID, "repo": "not a repo"}); code != 400 {
@@ -140,12 +140,12 @@ func TestAddonSourcesAddUpdateRemove(t *testing.T) {
 		t.Fatalf("add: %d %s", code, body)
 	}
 	if a := byID(v, "3d-print"); a.Source != "greg/addons" || a.Name != "3D (newer)" || a.Install != "echo 3d\n" {
-		t.Errorf("the source's 3d-print must replace the built-in one: %+v", a)
+		t.Errorf("the source's 3d-print: %+v", a)
 	}
 	if a := byID(v, "java-springboot"); !a.SkillOnly || a.Source != "greg/addons" {
 		t.Errorf("skill-only add-on: %+v", a)
 	}
-	if byID(v, "cad").Source != "built-in" || len(v.Addons) != 3 {
+	if byID(v, "cad").ID != "" || len(v.Addons) != 2 {
 		t.Errorf("addons: %+v", v.Addons)
 	}
 	if code, body := e.do("POST", "/api/addons/sources", map[string]string{"serverId": g.ID, "repo": "greg/addons"}); code != 400 {
@@ -175,7 +175,7 @@ func TestAddonSourcesAddUpdateRemove(t *testing.T) {
 	repo.tarball = sourceTar(t, map[string]string{"skills/java-springboot/SKILL.md": "---\nname: java-springboot\n---\nv2\n"})
 	repo.mu.Unlock()
 	code, body = e.do("POST", "/api/addons/sources/update", map[string]string{"serverId": g.ID, "repo": "greg/addons"})
-	if v := parse(body); code != 200 || v.Sources[0].SHA != repo.sha || byID(v, "3d-print").Source != "built-in" || !byID(v, "java-springboot").Enabled {
+	if v := parse(body); code != 200 || v.Sources[0].SHA != repo.sha || byID(v, "3d-print").ID != "" || !byID(v, "java-springboot").Enabled {
 		t.Errorf("update: %d %s", code, body)
 	}
 	if cfg := e.srv.sessionConfig(); len(cfg.Skills) != 1 || !strings.Contains(string(cfg.Skills[0].Files["SKILL.md"]), "v2") {
@@ -212,5 +212,19 @@ func TestAddonSourceWithNothingInItIsRefused(t *testing.T) {
 	}
 	if len(e.srv.addonSources()) != 0 {
 		t.Errorf("an empty source was saved")
+	}
+}
+
+func TestAddonSourceTheTokenCannotSeeSaysToCheckTheToken(t *testing.T) {
+	e := newEnv(t)
+	e.setup()
+	repo := &fakeAddonRepo{sha: "4444444444444444444444444444444444444444"}
+	api := repo.serve(t)
+	defer api.Close()
+	g, _ := e.srv.store.AddGitServer(store.GitServer{Name: "work", Type: "github", BaseURL: api.URL})
+	_ = e.srv.vault.Set(g.TokenSecret, "tok")
+	code, body := e.do("POST", "/api/addons/sources", map[string]string{"repo": "greg/private-addons"})
+	if code != 502 || !strings.Contains(body, "token saved for work cannot read this repo") || !strings.Contains(body, "Repository access") {
+		t.Errorf("%d %s", code, body)
 	}
 }

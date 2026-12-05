@@ -19,44 +19,60 @@ type Skill struct {
 	Files map[string][]byte // path within the skill -> content; SKILL.md is one
 }
 
-// SkillDirs are the skills folders the agents read, under the sandbox user's
-// home: Claude Code reads .claude/skills; Codex and Antigravity read
-// .agents/skills.
+// SkillDirs are the project skills folders the agents read, inside the chat's
+// own workspace (the folder they start in, which is not a repo, so nothing here
+// is committed): Claude Code and Grok read .claude/skills; Codex and
+// Antigravity read .agents/skills. Each chat has its own workspace, so one
+// chat's add-ons never change another's, and nothing is left in the home
+// folder that every sandbox shares.
 var SkillDirs = []string{".claude/skills", ".agents/skills"}
 
-// installSkillsScript unpacks the tar on stdin into each skills folder ($@),
-// first removing the skills Unire put there before ($HOME/.unire-skills lists
-// them), so an add-on turned off is gone. Skills the agent or the owner put
-// there themselves are left alone.
+// installSkillsScript makes the skills folders in the workspace ($1) match the
+// tar on stdin (which may be empty): skills it installed before that are no
+// longer in the tar are removed (.unire-skills lists them), and a skill whose
+// files have not changed is left as it is. Skills it did not install are left
+// alone. The other arguments are the skills folders.
 const installSkillsScript = `set -e
-cd "$HOME"
-t=$(mktemp)
-cat > "$t"
+cd "$1"; shift
+t=$(mktemp); cat > "$t"
+new=""
+if [ -s "$t" ]; then new=$(tar -t -f "$t" | cut -d/ -f1 | sort -u); fi
 if [ -f .unire-skills ]; then
   while read -r id; do
     [ -n "$id" ] || continue
+    case " $(echo $new) " in *" $id "*) continue ;; esac
     for d in "$@"; do rm -rf "$d/$id"; done
   done < .unire-skills
 fi
-: > .unire-skills
-for d in "$@"; do
-  mkdir -p "$d"
-  tar -x -f "$t" -C "$d" --no-same-owner
-done
-tar -t -f "$t" | cut -d/ -f1 | sort -u > .unire-skills
+if [ -n "$new" ]; then
+  s=$(mktemp -d)
+  tar -x -f "$t" -C "$s" --no-same-owner
+  for d in "$@"; do
+    mkdir -p "$d"
+    for id in $new; do
+      if [ -d "$d/$id" ] && diff -r -q "$s/$id" "$d/$id" >/dev/null 2>&1; then continue; fi
+      rm -rf "$d/$id.unire-new"
+      cp -R "$s/$id" "$d/$id.unire-new"
+      rm -rf "$d/$id"
+      mv "$d/$id.unire-new" "$d/$id"
+    done
+  done
+  rm -rf "$s"
+  printf '%s\n' $new > .unire-skills
+else
+  rm -f .unire-skills
+fi
 rm -f "$t"`
 
-// installSkills puts skills in the agents' skills folders in the sandbox. A
-// failure is logged, not fatal: the agent can still work without them.
+// installSkills makes the add-on skills in the chat's workspace match skills:
+// it runs every turn, so skills of add-ons turned off since are removed even
+// when none are on. A failure is logged, not fatal: the agent can still work.
 func (w *worker) installSkills(ctx context.Context, skills []Skill) {
-	if len(skills) == 0 {
-		return
-	}
 	tarball, err := skillsTar(skills)
 	if err == nil {
 		var errb bytes.Buffer
 		err = w.sb.Exec(ctx, runner.ExecOpts{
-			Argv:  append([]string{"sh", "-c", installSkillsScript, "sh"}, SkillDirs...),
+			Argv:  append([]string{"sh", "-c", installSkillsScript, "sh", workspace}, SkillDirs...),
 			Stdin: bytes.NewReader(tarball), Stderr: &errb,
 		})
 		if err != nil {
@@ -65,6 +81,9 @@ func (w *worker) installSkills(ctx context.Context, skills []Skill) {
 	}
 	if err != nil {
 		fmt.Fprintf(w.opt.Err, "add-ons: could not install the skills: %v\n", err)
+		return
+	}
+	if len(skills) == 0 {
 		return
 	}
 	ids := make([]string, len(skills))

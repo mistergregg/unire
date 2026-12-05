@@ -6,9 +6,16 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/mistergregg/unire/internal/agent"
 )
+
+// thinkPrefix marks one piece of reasoning in the activity log. The chat
+// lifts these lines into the thinking box instead of showing them as steps
+// or as the reply. Newlines in a piece are U+2028, and the line ends with
+// U+001F so a trailing space survives the log's trim.
+const thinkPrefix = "thinking-block:"
 
 // eventParser turns one line of an agent's output into an event. A Streamer
 // (an agent run once) and a LiveDriver (an agent that is steered) both are one.
@@ -53,6 +60,7 @@ type streamWriter struct {
 	frag     string // a reply that arrived in pieces, used if there is nothing better
 	fragStep int
 	progress string // the last progress line, so a repeat is not shown twice
+	thinkGap bool   // the next piece of reasoning starts a new paragraph
 }
 
 func (w *streamWriter) Write(p []byte) (int, error) {
@@ -102,6 +110,17 @@ func (w *streamWriter) line(l string) {
 		fmt.Fprintln(w.log, ev.Progress)
 		w.progress = ev.Progress
 	}
+	if ev.Think != "" {
+		chunk := ev.Think
+		if w.thinkGap && !strings.HasPrefix(chunk, "\n") {
+			chunk = "\n\n" + chunk
+		}
+		w.thinkGap = false
+		writeThink(w.log, chunk)
+	}
+	if ev.ThinkDone {
+		w.thinkGap = true
+	}
 	if w.onMessage != nil {
 		for _, m := range ev.Msgs {
 			w.onMessage(m.ID, m.State)
@@ -130,6 +149,31 @@ func (w *streamWriter) line(l string) {
 		} else {
 			w.answer = ev.Answer
 		}
+	}
+}
+
+// writeThink records one piece of reasoning for the thinking box.
+func writeThink(w io.Writer, chunk string) {
+	if chunk == "" || w == nil {
+		return
+	}
+	chunk = strings.ReplaceAll(chunk, "\r\n", "\n")
+	chunk = strings.ReplaceAll(chunk, "\r", "\n")
+	flat := strings.ReplaceAll(chunk, "\n", "\u2028")
+	const max = 3500
+	for len(flat) > 0 {
+		n := len(flat)
+		if n > max {
+			n = max
+			for n > 0 && !utf8.RuneStart(flat[n]) {
+				n--
+			}
+			if n == 0 {
+				n = 1
+			}
+		}
+		fmt.Fprintln(w, thinkPrefix+flat[:n]+"\x1f")
+		flat = flat[n:]
 	}
 }
 

@@ -347,6 +347,23 @@ input, select, textarea { border-radius: 6px; border-color: var(--line); }
 .activity.running > summary { color: var(--text); }
 .activity.running { border-color: var(--accent); box-shadow: 0 0 0 1px var(--ring); }
 .activity > summary .step-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* Reasoning, in its own box under the activity. Hidden until some arrives. */
+.thinking { display: none; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); overflow: hidden; }
+.thinking.on { display: block; }
+.thinking > summary {
+  list-style: none; display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-size: 12.5px; font-weight: 500; color: var(--muted);
+  cursor: pointer; user-select: none;
+}
+.thinking > summary::-webkit-details-marker { display: none; }
+.thinking > summary::after {
+  content: ""; flex: none; margin-left: auto; width: 6px; height: 6px; margin-right: 2px;
+  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+  opacity: .6; transform: rotate(45deg); transition: transform .15s;
+}
+.thinking:not([open]) > summary::after { transform: rotate(-45deg); }
+.thinking.running > summary { color: var(--text); }
+.thinking.running { border-color: var(--accent); box-shadow: 0 0 0 1px var(--ring); }
+.thinking > .think-body { margin: 0; padding: 8px 12px 10px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13.5px; line-height: 1.55; max-height: 32vh; overflow: auto; }
 .spin {
   flex: none; width: 12px; height: 12px; border-radius: 50%;
   border: 2px solid var(--line); border-top-color: var(--accent);
@@ -1079,7 +1096,7 @@ body { font-size: 14px; line-height: 1.5; }
 .md h4 { margin: 10px 0 4px; }
 .md pre.code { padding: 9px 12px; margin: 0 0 8px; }
 .md th, .md td { padding: 6px 10px; }
-.activity > summary { padding: 5px 10px; }
+.activity > summary, .thinking > summary { padding: 5px 10px; }
 .turn-foot { gap: 2px 10px; }
 
 .composer { padding-top: 6px; padding-bottom: 8px; }

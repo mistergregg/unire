@@ -31,6 +31,11 @@ const grokStatusScript = `grep -q '"refresh_token"' "$HOME/.grok/auth.json" 2>/d
 // contents name the account and hold tokens).
 const grokInspectScript = `echo "Grok files (name, bytes):"; ls -l "$HOME/.grok/auth.json" 2>/dev/null | awk '{print "  auth.json  " $5}'; echo "API key variable set in this sandbox: $(env | grep -c '^XAI_API_KEY=')"`
 
+// grokResetScript signs out with the CLI (which may need the network to revoke
+// the session) and then removes the saved login file itself, so the sign-in
+// check turns to "not signed in" even when the CLI could not reach the network.
+const grokResetScript = `timeout 20 grok logout >/dev/null 2>&1; rm -f "$HOME/.grok/auth.json"; echo "Grok's saved sign-in was removed."`
+
 func (grok) Info() Info {
 	return Info{
 		ID: "grok", Label: "Grok",
@@ -43,7 +48,7 @@ func (grok) Info() Info {
 		StatusArgv:  []string{"sh", "-c", grokStatusScript},
 		LoggedIn:    func(_ string, ok bool) bool { return ok },
 		InspectArgv: []string{"sh", "-c", grokInspectScript},
-		ResetArgv:   []string{"grok", "logout"},
+		ResetArgv:   []string{"sh", "-c", grokResetScript},
 		ResetHelp:   "Signs Grok out of the saved login.",
 		// No names are kept here: the list always comes from the CLI itself, so a
 		// new model shows up without a release. `grok models` needs no sign-in

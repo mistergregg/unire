@@ -567,19 +567,21 @@ function fillAddonSources(r) {
   pick.replaceChildren(...addonServers.map((s) => el("option", { value: String(s.id) }, s.name)));
   if (addonServers.some((s) => String(s.id) === was)) pick.value = was;
   pick.hidden = addonServers.length <= 1;
-  const serverName = (id) => (addonServers.find((s) => s.id === id) || {}).name || "server " + id;
+  const serverName = (id) => id === "" ? "github.com" : (addonServers.find((s) => s.id === id) || {}).name || "server " + id;
   $("addon-src-list").replaceChildren(...(r.sources.length ? r.sources.map((s) => {
     const body = { serverId: s.serverId, repo: s.repo };
     const update = el("button", { type: "button", class: "compact" }, "Update");
     update.addEventListener("click", () => addonSourceCall(update, "/api/addons/sources/update", body,
       "Updated " + s.repo + "."));
-    const remove = el("button", { type: "button", class: "compact danger" }, "Remove");
-    remove.addEventListener("click", () => {
+    // The default source is always there: it can be updated, not removed.
+    const remove = s.default ? null : el("button", { type: "button", class: "compact danger" }, "Remove");
+    if (remove) remove.addEventListener("click", () => {
       if (!confirm("Remove the add-on source " + s.repo + "? Its add-ons disappear, and any that are on are turned off.")) return;
       addonSourceCall(remove, "/api/addons/sources/remove", body, "Removed " + s.repo + ".");
     });
     const bits = [];
-    if (addonServers.length > 1) bits.push(serverName(s.serverId));
+    if (s.default) bits.push("default, from github.com");
+    else if (addonServers.length > 1) bits.push(serverName(s.serverId));
     if (s.sha) bits.push(s.sha.slice(0, 7));
     if (s.fetchedAt) bits.push("fetched " + new Date(s.fetchedAt).toLocaleString());
     bits.push((s.count || 0) + (s.count === 1 ? " add-on" : " add-ons"));
@@ -587,7 +589,7 @@ function fillAddonSources(r) {
       el("span", { class: "name" }, s.repo),
       el("div", { class: "tile-sub" }, bits.join(" · ")));
     if (s.error) grow.append(el("p", { class: "err small addon-src-err" }, s.error));
-    return el("div", { class: "row-item" }, grow, update, remove);
+    return el("div", { class: "row-item" }, grow, update, ...(remove ? [remove] : []));
   }) : [el("p", { class: "muted small" }, "None yet. Add a repository of add-ons below.")]));
 }
 
@@ -606,6 +608,19 @@ async function addonSourceCall(button, path, body, done) {
   button.textContent = label;
   return ok;
 }
+
+// Clean up: deletes old add-on downloads and images and says how much space
+// that freed. Deleting images can take a while.
+$("addon-cleanup").addEventListener("click", () => {
+  const button = $("addon-cleanup");
+  const out = $("addon-cleanup-result");
+  button.textContent = "Cleaning up…";
+  guarded(button, async () => {
+    const r = await api("POST", "/api/addons/cleanup");
+    out.textContent = r.message;
+    out.hidden = false;
+  }).finally(() => { button.textContent = "Clean up"; });
+});
 
 $("addon-form").addEventListener("submit", (e) => {
   e.preventDefault();

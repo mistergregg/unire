@@ -26,6 +26,24 @@ import (
 // under <data>/addon-sources. Unire has no add-ons of its own: every add-on
 // comes from a source.
 
+// defaultAddonRepo is the add-on source every install has, on github.com,
+// read without a token (it is public). It cannot be removed; more sources can
+// be added next to it.
+const defaultAddonRepo = "mistergregg/unire-addons"
+
+// addonDefault is the default source as this server uses it. BaseURL is the
+// GitHub address ("" for github.com; tests point it at a fake).
+type addonDefault struct {
+	Repo    string
+	BaseURL string
+}
+
+// isDefault reports whether src is the default source: it has no git server
+// (it is read from github.com without a token).
+func (s *Server) isDefault(serverID, repo string) bool {
+	return s.addonDefault.Repo != "" && serverID == "" && strings.EqualFold(repo, s.addonDefault.Repo)
+}
+
 // addonSource is one source, as kept in the "addon_sources" setting (a JSON list).
 type addonSource struct {
 	ServerID  string    `json:"serverId"`
@@ -43,13 +61,55 @@ var (
 
 var repoName = regexp.MustCompile(`^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)+$`)
 
+// addonSources is the sources in order: the default one first (until it is
+// fetched it has no commit), then the ones the owner added.
 func (s *Server) addonSources() []addonSource {
 	v, _, _ := s.store.Setting("addon_sources")
 	var list []addonSource
 	if v != "" {
 		_ = json.Unmarshal([]byte(v), &list)
 	}
-	return list
+	if s.addonDefault.Repo == "" {
+		return list
+	}
+	for _, src := range list {
+		if s.isDefault(src.ServerID, src.Repo) {
+			return list
+		}
+	}
+	return append([]addonSource{{Repo: s.addonDefault.Repo}}, list...)
+}
+
+// ensureDefaultSource downloads the default source if it is not here yet (a
+// new install, or its folder is gone). A failure is kept to show in Settings,
+// where Update tries again.
+func (s *Server) ensureDefaultSource(ctx context.Context) {
+	if s.addonDefault.Repo == "" {
+		return
+	}
+	for _, src := range s.addonSources() {
+		if !s.isDefault(src.ServerID, src.Repo) {
+			continue
+		}
+		if src.SHA != "" && dirExists(s.sourceDir(src)) {
+			return
+		}
+		fetched, err := s.fetchAddonSource(ctx, src)
+		s.sources.setErr(src, err)
+		if err != nil {
+			return
+		}
+		addonSourcesMu.Lock()
+		defer addonSourcesMu.Unlock()
+		list := s.addonSources()
+		for i := range list {
+			if s.isDefault(list[i].ServerID, list[i].Repo) {
+				list[i] = fetched
+			}
+		}
+		_ = s.saveAddonSources(list)
+		return
+	}
 }
 
 func (s *Server) saveAddonSources(list []addonSource) error {
@@ -86,13 +146,22 @@ func safeName(s string) string {
 func (s *Server) fetchAddonSource(ctx context.Context, src addonSource) (addonSource, error) {
 	ctx, cancel := context.WithTimeout(ctx, addonFetchTimeout)
 	defer cancel()
-	g, ok, err := s.store.GitServer(src.ServerID)
-	if err != nil || !ok {
-		return src, errors.New("that git server is not set up in Unire")
-	}
-	p, err := s.provider(g)
-	if err != nil {
-		return src, err
+	var p gitprovider.Provider
+	serverName := "GitHub"
+	if s.isDefault(src.ServerID, src.Repo) {
+		var err error
+		if p, err = gitprovider.New(gitprovider.Config{Type: "github", BaseURL: s.addonDefault.BaseURL}); err != nil {
+			return src, err
+		}
+	} else {
+		g, ok, err := s.store.GitServer(src.ServerID)
+		if err != nil || !ok {
+			return src, errors.New("that git server is not set up in Unire")
+		}
+		if p, err = s.provider(g); err != nil {
+			return src, err
+		}
+		serverName = g.Name
 	}
 	ar, err := gitprovider.AsArchiver(p)
 	if err != nil {
@@ -100,7 +169,7 @@ func (s *Server) fetchAddonSource(ctx context.Context, src addonSource) (addonSo
 	}
 	sha, err := ar.Head(ctx, src.Repo, "")
 	if err != nil {
-		return src, sourceError("could not read", src.Repo, g.Name, err)
+		return src, sourceError("could not read", src.Repo, serverName, err)
 	}
 	src.SHA = sha
 	dir := s.sourceDir(src)
@@ -110,7 +179,7 @@ func (s *Server) fetchAddonSource(ctx context.Context, src addonSource) (addonSo
 	}
 	body, err := ar.Archive(ctx, src.Repo, sha)
 	if err != nil {
-		return src, sourceError("could not download", src.Repo, g.Name, err)
+		return src, sourceError("could not download", src.Repo, serverName, err)
 	}
 	defer body.Close()
 	if err := os.MkdirAll(s.addonSourcesDir(), 0o755); err != nil {
@@ -223,6 +292,36 @@ type loadedSource struct {
 type sourceCache struct {
 	mu   sync.Mutex
 	dirs map[string]loadedSource
+	errs map[string]string // the last failed fetch of a source, until one works
+}
+
+func sourceKey(src addonSource) string { return src.ServerID + "|" + strings.ToLower(src.Repo) }
+
+// setErr keeps (or, with nil, clears) the last fetch error of src.
+func (c *sourceCache) setErr(src addonSource, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.errs == nil {
+		c.errs = map[string]string{}
+	}
+	if err == nil {
+		delete(c.errs, sourceKey(src))
+	} else {
+		c.errs[sourceKey(src)] = err.Error()
+	}
+}
+
+// forget drops what was read from a folder that was deleted.
+func (c *sourceCache) forget(dir string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.dirs, dir)
+}
+
+func (c *sourceCache) fetchErr(src addonSource) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.errs[sourceKey(src)]
 }
 
 func (c *sourceCache) load(dir, repo string) loadedSource {
@@ -232,7 +331,7 @@ func (c *sourceCache) load(dir, repo string) loadedSource {
 		return l
 	}
 	if !dirExists(dir) {
-		return loadedSource{problems: []string{"its files are missing here: press Update to fetch them again"}}
+		return loadedSource{problems: []string{"not downloaded yet: press Update"}}
 	}
 	list, problems := addons.Load(os.DirFS(dir), repo)
 	l := loadedSource{list, problems}
@@ -246,8 +345,9 @@ func (c *sourceCache) load(dir, repo string) loadedSource {
 // sourceView is a source as Settings shows it.
 type sourceView struct {
 	addonSource
-	Count int    `json:"count"`
-	Error string `json:"error"`
+	Count   int    `json:"count"`
+	Error   string `json:"error"`
+	Default bool   `json:"default"` // always there; cannot be removed
 }
 
 // addonCatalog is every add-on the owner can turn on: each source's, in the
@@ -259,8 +359,15 @@ func (s *Server) addonCatalog() ([]addons.Addon, []sourceView) {
 	var views []sourceView
 	for _, src := range s.addonSources() {
 		l := s.sources.load(s.sourceDir(src), src.Repo)
-		v := sourceView{addonSource: src}
-		problems := append([]string(nil), l.problems...)
+		v := sourceView{addonSource: src, Default: s.isDefault(src.ServerID, src.Repo)}
+		var problems []string
+		if e := s.sources.fetchErr(src); e != "" {
+			problems = append(problems, e)
+		} else if src.SHA != "" || len(l.addons) > 0 {
+			problems = append(problems, l.problems...)
+		} else {
+			problems = append(problems, "not downloaded yet: press Update")
+		}
 		for _, a := range l.addons {
 			if other, taken := fromSource[a.ID]; taken {
 				problems = append(problems, fmt.Sprintf("%s is skipped: %s already has an add-on called that", a.ID, other))

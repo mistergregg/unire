@@ -4,14 +4,14 @@ Settings, Sandboxes & Network, **Add-ons** turns on extra tool sets for the sand
 
 An add-on can give two things: **tools** in the sandbox (its `install.sh`, run when the image is built), and a **skill** for the agent (its `SKILL.md`), which the agent opens by itself when the work needs it. A folder with only a `SKILL.md` is a skill-only add-on: it needs no image build.
 
-Unire comes with no add-ons of its own: they all come from **sources**, repos of add-ons you add (below). The 3D printing and electronics add-ons are in [mistergregg/unire-addons](https://github.com/mistergregg/unire-addons):
+Add-ons come from **sources**, repos of add-ons (below). Every install has the default source, [mistergregg/unire-addons](https://github.com/mistergregg/unire-addons), with the 3D printing and electronics add-ons; you can add more sources next to it.
 
 | Add-on | Adds | Tools |
 |---|---|---|
 | 3D modelling and printing (`3d-print`) | about 1.5 GB | build123d, trimesh, OpenSCAD, CuraEngine, ADMesh, `unire-3d`, `unire-enclosure`, `unire-slice`, `unire-mesh-check`, `unire-stl-shot` |
 | Electronics and CAD/CAM (`cad`) | about 3 GB | `kicad-cli` (DRC, Gerbers, STEP), FreeCAD (`freecadcmd`), `unire-kicad-check` |
 
-Upgrading from a version that had them built in: add `mistergregg/unire-addons` as a source. The add-ons that were on come back on, and the image already built for them is used again (the files are the same, so nothing is rebuilt).
+Upgrading from a version that had them built in: the default source is downloaded when Unire starts, the add-ons that were on come back on, and the image already built for them is used again (the files are the same, so nothing is rebuilt).
 
 ## How it works
 
@@ -25,11 +25,12 @@ The first build needs internet access from the Docker host (Debian packages and 
 
 ## Sources
 
-**Sources** in the same card are repos of add-ons, for example `owner/unire-addons`, on one of your git servers. Unire downloads a source through the git server's API (GitHub, Gitea or GitLab), keeps it under `<data>/addon-sources/` pinned to the commit it fetched, and lists its add-ons. **Update** fetches the newest commit; **Remove** drops the source and turns its add-ons off.
+**Sources** in the same card are repos of add-ons. The default source, `mistergregg/unire-addons`, is always there: it is read from github.com without a token (it is public), downloaded when Unire starts if it is not here yet, and cannot be removed. Others are repos on one of your git servers. Unire downloads a source through the git server's API (GitHub, Gitea or GitLab), keeps it under `<data>/addon-sources/` pinned to the commit it fetched, and lists its add-ons. **Update** fetches the newest commit; **Remove** drops the source and turns its add-ons off.
 
 - An add-on is any folder in the repo with a `SKILL.md`, or with an `install.sh` and an `addon.json`. Its folder name is its id, so plain skill repos (`.github/skills/<id>/SKILL.md`) work as they are.
 - If two sources have an add-on with the same id, the first one added wins and the other is listed as skipped.
 - If the git server answers "not found" or refuses, the message says to check the token: a GitHub fine-grained token only sees the repos picked for it (Repository access), and needs Contents set to read.
+- **Clean up** deletes old downloads and old add-on images: for each source, the download in use and the two before it are kept (downloads of removed sources go); of the add-on images, the one for the add-ons that are on and the two newest others are kept. An image a running chat uses is kept and reported. It says how much space it freed (for images, measured with `docker system df`, since they share most of their layers).
 - `install.sh` runs as root in the image build, so only add sources you trust. Each add-on's install script is shown in the card before you turn it on.
 
 The folder format:

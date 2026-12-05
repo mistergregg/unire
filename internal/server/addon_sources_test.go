@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -46,13 +47,14 @@ type fakeAddonRepo struct {
 	sha     string
 	tarball []byte
 	fetches int
+	public  bool // answers without a token
 }
 
 func (f *fakeAddonRepo) serve(t *testing.T) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if r.Header.Get("Authorization") != "Bearer tok" {
+		if !f.public && r.Header.Get("Authorization") != "Bearer tok" {
 			http.Error(w, "no", http.StatusUnauthorized)
 			return
 		}
@@ -226,5 +228,70 @@ func TestAddonSourceTheTokenCannotSeeSaysToCheckTheToken(t *testing.T) {
 	code, body := e.do("POST", "/api/addons/sources", map[string]string{"repo": "greg/private-addons"})
 	if code != 502 || !strings.Contains(body, "token saved for work cannot read this repo") || !strings.Contains(body, "Repository access") {
 		t.Errorf("%d %s", code, body)
+	}
+}
+
+func TestTheDefaultSourceIsAlwaysThere(t *testing.T) {
+	e := newEnv(t)
+	e.setup()
+	repo := &fakeAddonRepo{sha: "6666666666666666666666666666666666666666", public: true}
+	repo.tarball = sourceTar(t, map[string]string{
+		"3d-print/SKILL.md":   "---\nname: 3d-print\ndescription: 3D.\n---\nuse unire-3d\n",
+		"3d-print/install.sh": "echo 3d\n",
+	})
+	api := repo.serve(t)
+	defer api.Close()
+	e.srv.addonDefault = addonDefault{Repo: "greg/addons", BaseURL: api.URL}
+	// An install upgraded from built-in add-ons: 3d-print was on.
+	if err := e.srv.store.SetSetting("addons", "3d-print"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Listed before it is downloaded, with no git server set up at all.
+	_, body := e.do("GET", "/api/addons", nil)
+	if !strings.Contains(body, `"repo":"greg/addons"`) || !strings.Contains(body, `"default":true`) || !strings.Contains(body, "not downloaded yet") {
+		t.Fatalf("before download: %s", body)
+	}
+	e.srv.ensureDefaultSource(context.Background())
+	_, body = e.do("GET", "/api/addons", nil)
+	if !strings.Contains(body, repo.sha) || !strings.Contains(body, `"enabled":true`) || strings.Contains(body, "not downloaded") {
+		t.Fatalf("after download, the add-on that was on is on again: %s", body)
+	}
+	if cfg := e.srv.sessionConfig(); len(cfg.Skills) != 1 || cfg.Skills[0].ID != "3d-print" {
+		t.Errorf("skills: %+v", cfg.Skills)
+	}
+	before := repo.fetches
+	e.srv.ensureDefaultSource(context.Background())
+	if repo.fetches != before {
+		t.Errorf("an already downloaded default source was downloaded again")
+	}
+
+	if code, body := e.do("POST", "/api/addons/sources/remove", map[string]string{"serverId": "", "repo": "greg/addons"}); code != 400 || !strings.Contains(body, "always there") {
+		t.Errorf("remove the default: %d %s", code, body)
+	}
+	if code, body := e.do("POST", "/api/addons/sources", map[string]string{"repo": "greg/addons"}); code != 400 || !strings.Contains(body, "default source") {
+		t.Errorf("add the default again: %d %s", code, body)
+	}
+	repo.mu.Lock()
+	repo.sha = "7777777777777777777777777777777777777777"
+	repo.mu.Unlock()
+	if code, body := e.do("POST", "/api/addons/sources/update", map[string]string{"serverId": "", "repo": "greg/addons"}); code != 200 || !strings.Contains(body, repo.sha) {
+		t.Errorf("update the default: %d %s", code, body)
+	}
+	if n := len(e.srv.addonSources()); n != 1 {
+		t.Errorf("sources: %+v", e.srv.addonSources())
+	}
+}
+
+func TestADefaultSourceThatCannotBeReachedSaysSo(t *testing.T) {
+	e := newEnv(t)
+	e.setup()
+	repo := &fakeAddonRepo{sha: "8888888888888888888888888888888888888888"} // not public: 401
+	api := repo.serve(t)
+	defer api.Close()
+	e.srv.addonDefault = addonDefault{Repo: "greg/addons", BaseURL: api.URL}
+	e.srv.ensureDefaultSource(context.Background())
+	if _, body := e.do("GET", "/api/addons", nil); !strings.Contains(body, "could not read greg/addons") {
+		t.Errorf("%s", body)
 	}
 }

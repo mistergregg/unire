@@ -189,3 +189,23 @@ func TestAsArchiver(t *testing.T) {
 		t.Errorf("AsArchiver(plain) = %v; want an error naming the type", err)
 	}
 }
+
+func TestGitHubWithoutATokenSendsNoAuthorization(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Header.Get("Authorization"))
+		w.Write([]byte(`{"sha":"abc"}`))
+	}))
+	defer srv.Close()
+	p, err := New(Config{Type: "github", BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ar, _ := AsArchiver(p)
+	if _, err := ar.Head(context.Background(), "greg/addons", "main"); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != "" {
+		t.Errorf("Authorization sent without a token: %q", got)
+	}
+}

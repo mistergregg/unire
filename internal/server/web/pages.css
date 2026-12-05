@@ -380,6 +380,10 @@ table.stats th { color: var(--muted); font-weight: 600; font-size: 12px; text-tr
 .addon-src-form select { width: auto; margin: 0; }
 .addon-src-form input { flex: 1 1 200px; min-width: 0; margin: 0; }
 .addon-src-form button { flex: none; }
+.addon-cleanup { display: flex; align-items: flex-start; gap: 12px; margin-top: 14px; border-top: 1px solid var(--line); }
+.addon-cleanup > .grow { flex: 1 1 auto; min-width: 0; }
+.addon-cleanup > button { flex: none; margin-top: 12px; }
+.addon-cleanup p { margin: 4px 0 0; }
 
 /* Color scheme picker */
 .setting-row-schemes { align-items: flex-start; }

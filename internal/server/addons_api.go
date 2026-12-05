@@ -142,6 +142,9 @@ func (s *Server) readSourceRequest(w http.ResponseWriter, r *http.Request) (sour
 		writeErr(w, http.StatusBadRequest, "give the repo as owner/name")
 		return req, false
 	}
+	if s.isDefault(req.ServerID, req.Repo) {
+		return req, true // the default source has no git server
+	}
 	if req.ServerID == "" {
 		if gs, err := s.store.GitServers(); err == nil && len(gs) > 0 {
 			req.ServerID = gs[0].ID
@@ -164,6 +167,10 @@ var addonSourcesMu sync.Mutex
 func (s *Server) addAddonSource(w http.ResponseWriter, r *http.Request) {
 	req, ok := s.readSourceRequest(w, r)
 	if !ok {
+		return
+	}
+	if s.addonDefault.Repo != "" && strings.EqualFold(req.Repo, s.addonDefault.Repo) {
+		writeErr(w, http.StatusBadRequest, req.Repo+" is already there: it is the default source")
 		return
 	}
 	for _, src := range s.addonSources() {
@@ -212,6 +219,7 @@ func (s *Server) updateAddonSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	src, err := s.fetchAddonSource(r.Context(), *cur)
+	s.sources.setErr(*cur, err)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
@@ -236,6 +244,10 @@ func (s *Server) updateAddonSource(w http.ResponseWriter, r *http.Request) {
 func (s *Server) removeAddonSource(w http.ResponseWriter, r *http.Request) {
 	var req sourceRequest
 	if !readJSON(w, r, &req) {
+		return
+	}
+	if s.isDefault(req.ServerID, req.Repo) {
+		writeErr(w, http.StatusBadRequest, req.Repo+" is the default source and is always there")
 		return
 	}
 	addonSourcesMu.Lock()

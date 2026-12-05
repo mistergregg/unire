@@ -28,7 +28,14 @@ type fakeDocker struct {
 func useFakeDocker(t *testing.T) *fakeDocker {
 	f := &fakeDocker{baseID: "sha256:base1", images: map[string]bool{}}
 	oldID, oldHas, oldBuild, oldUntag := dockerImageID, dockerHasImage, dockerBuild, dockerUntagOld
-	t.Cleanup(func() { dockerImageID, dockerHasImage, dockerBuild, dockerUntagOld = oldID, oldHas, oldBuild, oldUntag })
+	oldList, oldRm, oldBytes := dockerAddonImages, dockerRemoveImage, dockerImagesBytes
+	t.Cleanup(func() {
+		dockerImageID, dockerHasImage, dockerBuild, dockerUntagOld = oldID, oldHas, oldBuild, oldUntag
+		dockerAddonImages, dockerRemoveImage, dockerImagesBytes = oldList, oldRm, oldBytes
+	})
+	dockerAddonImages = func(context.Context) ([]addonImage, error) { return nil, nil }
+	dockerRemoveImage = func(context.Context, string) error { return nil }
+	dockerImagesBytes = func(context.Context) (int64, error) { return 0, nil }
 	dockerImageID = func(context.Context, string) (string, error) {
 		f.mu.Lock()
 		defer f.mu.Unlock()

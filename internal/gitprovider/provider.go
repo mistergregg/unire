@@ -203,6 +203,16 @@ func serverReason(resp *http.Response, body []byte) string {
 }
 
 // hasStatus reports whether err is an API error with the given status.
+// HTTPStatus is the HTTP status a git server answered err with, or 0 when err
+// is not such an answer.
+func HTTPStatus(err error) int {
+	var he *httpError
+	if errors.As(err, &he) {
+		return he.Status
+	}
+	return 0
+}
+
 func hasStatus(err error, status int) bool {
 	var he *httpError
 	return errors.As(err, &he) && he.Status == status

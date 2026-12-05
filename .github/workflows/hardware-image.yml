@@ -2,7 +2,8 @@ name: Add-on images
 
 # Builds the sandbox image with each add-on, alone and together, the same way
 # Unire builds it on the owner's server (package addons), and runs each add-on's
-# checks in it.
+# checks in it. The add-ons come from the add-on repo (mistergregg/unire-addons,
+# which runs the same check on its own changes).
 on:
   workflow_dispatch:
   push:
@@ -34,6 +35,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - uses: actions/checkout@v7
+        with:
+          repository: mistergregg/unire-addons
+          path: unire-addons
+
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -44,7 +50,7 @@ jobs:
       - name: Build the image with the add-ons
         run: |
           start=$(date +%s)
-          go run ./addons/cmd/addon-context ${{ matrix.addons }} | docker build --build-arg BASE=unire-sandbox:latest -t unire-addons:test -
+          go run ./addons/cmd/addon-context unire-addons ${{ matrix.addons }} | docker build --build-arg BASE=unire-sandbox:latest -t unire-addons:test -
           echo "BUILD_TIME=$(( $(date +%s) - start ))s" >> "$GITHUB_ENV"
           echo "SIZE=$(docker images unire-addons:test --format '{{.Size}}')" >> "$GITHUB_ENV"
           echo "BASE_SIZE=$(docker images unire-sandbox:latest --format '{{.Size}}')" >> "$GITHUB_ENV"

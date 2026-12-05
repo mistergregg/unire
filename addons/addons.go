@@ -1,18 +1,15 @@
-// Package addons lists optional tool sets the owner can turn on in Settings.
-// Add-ons are independent and combine: Unire builds one image FROM the normal
-// sandbox image with every add-on that is turned on (Dockerfile and Context
-// below), and adds each one's guide to the agent's prompt.
-//
-// An add-on is a folder here with an install.sh (run as root during the image
-// build, with the folder copied to /opt/unire-addons/<id>) and whatever files
-// it needs, plus an entry in All. To add one: make the folder, add the entry.
+// Package addons reads add-ons and builds the sandbox image that has them.
+// Unire ships no add-ons of its own: they come from add-on sources, repos the
+// owner adds in Settings (see load.go for the folder format). Add-ons are
+// independent and combine: Unire builds one image FROM the normal sandbox
+// image with every add-on that is on and has an install.sh (Dockerfile and
+// Context below), and gives the agent each one's skill (workflow/skills.go).
 package addons
 
 import (
 	"archive/tar"
 	"bytes"
 	"crypto/sha256"
-	"embed"
 	"encoding/hex"
 	"fmt"
 	"io/fs"
@@ -21,78 +18,37 @@ import (
 	"strings"
 )
 
-//go:embed 3d-print cad
-var files embed.FS
-
-// Addon is one optional tool set.
+// Addon is one optional tool set: tools installed in the sandbox image (its
+// install.sh) and a skill for the agent (its SKILL.md), which the agent opens
+// itself when the work needs it. Either part may be missing: a folder with only
+// a SKILL.md is a skill-only add-on and needs no image.
 type Addon struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Summary string `json:"summary"`
-	Size    string `json:"size"` // roughly what it adds to the image
+	Size    string `json:"size,omitempty"` // roughly what it adds to the image
+	// Source is the repo of the add-on source it came from.
+	Source string `json:"source"`
+	// Install is the text of install.sh ("" for a skill-only add-on), shown to
+	// the owner before they turn it on, since it runs as root in the image build.
+	Install   string `json:"install"`
+	SkillOnly bool   `json:"skillOnly"`
 	// Env is set in the image after the add-on is installed (sorted by key).
-	Env   map[string]string `json:"-"`
-	Guide string            `json:"-"` // what the agent is told
+	Env map[string]string `json:"-"`
+	// Files is the add-on's folder. Skill is what is copied into the agents'
+	// skills folders (path within the skill -> content), SKILL.md included.
+	Files fs.FS             `json:"-"`
+	Skill map[string][]byte `json:"-"`
 }
 
-// Print3D is 3D modelling, mesh checks and slicing for 3D printing.
-var Print3D = Addon{
-	ID:      "3d-print",
-	Name:    "3D modelling and printing",
-	Summary: "build123d, OpenSCAD, trimesh, CuraEngine and ADMesh, plus the unire-3d, unire-enclosure and unire-slice commands. For printable parts, enclosures, gadgets, drone frames and lithophanes.",
-	Size:    "adds about 1.5 GB",
-	Env: map[string]string{
-		"PATH":                       "/opt/hardware/bin:${PATH}",
-		"UNIRE_HARDWARE_HOME":        "/opt/unire-addons/3d-print",
-		"UNIRE_HARDWARE_PROFILE_DIR": "/opt/unire-addons/3d-print/profiles",
-	},
-	Guide: "# 3D modelling add-on\n\nThe sandbox has 3D design tools. Work in millimetres, write models as code you can rerun, and look at every model you make.\n\n" +
-		"- Python with build123d (B-Rep CAD, STEP/STL export), trimesh, numpy and pillow; OpenSCAD for CSG. Write the model as a script, export STL (and STEP for CAD).\n" +
-		"- unire-3d info <model> [--bed 220x220x250] [--material pla|petg|tpu|abs|cf-nylon|cf] - size, watertight, bed fit, thin parts, overhang share, weight. Run it on every part.\n" +
-		"- unire-3d views <model> <out.png> - front/side/top/iso sheet. Open the PNG and look at it, then unire share it with the owner.\n" +
-		"- unire-3d fix|scale|convert - repair a mesh, scale it (--max-dim, --factor, --x/--y/--z), turn STEP/OBJ/3MF into STL.\n" +
-		"- unire-3d relief <image> <out.stl> [--mode lithophane] - a picture as a relief or lithophane (a heightmap, not a full 3D model).\n" +
-		"- unire-3d assemble <assembly.json> <out.png> and unire-3d dxf <model> <out.dxf> - multi-part fit and collision check; 2D cut profile for laser or CNC.\n" +
-		"- unire-enclosure <board.json> <outdir> - two-part electronics enclosure; unire-mesh-check <stl> - mesh validity.\n" +
-		"- unire-slice <model.stl> <out.gcode> [--material pla|petg|tpu] [--infill N] - CuraEngine slice with a generic printer: use it for time and filament estimates only.\n\n" +
-		"Limits to tell the owner: organic or sculpted shapes from a photo are not possible here; a photo plus real measurements works for simple geometric parts. The G-code is not for their printer: they should slice the STL in their own slicer. Nothing is checked physically, so say a first print is a test fit. Never send anything to a printer.\n",
-}
-
-// CAD is electronics (KiCad) and CAD/CAM (FreeCAD). It does not need Print3D;
-// with both on, the image has both.
-var CAD = Addon{
-	ID:      "cad",
-	Name:    "Electronics and CAD/CAM",
-	Summary: "KiCad (kicad-cli: DRC, Gerbers, STEP) and FreeCAD (headless CAD and CAM). For custom PCBs and milled parts. Turn on 3D modelling too for printable parts.",
-	Size:    "adds about 3 GB",
-	Guide: "# Electronics and CAD/CAM add-on\n\nThe sandbox has PCB and CAD/CAM tools.\n\n" +
-		"- kicad-cli pcb drc|export gerbers|export step and kicad-cli sch erc - check and export KiCad boards. unire-kicad-check <board.kicad_pcb> runs DRC.\n" +
-		"- freecadcmd -c \"<python>\" or freecadcmd script.py - headless FreeCAD (Python API) for STEP work and Path CAM toolpaths. Do not run freecadcmd --version: it crashes; use FreeCAD.Version() in Python.\n\n" +
-		"Limits: no circuit simulation, no flight or physics simulation, no FEA. Gerbers and toolpaths need a check by the owner (fab house preview, a test cut) before they are used.\n",
-}
-
-// All is every add-on, in the order Settings shows them and the image installs
-// them (a stable order keeps Docker's layer cache when one more is turned on).
-var All = []Addon{Print3D, CAD}
-
-// Lookup finds an add-on by id.
-func Lookup(id string) (Addon, bool) {
-	for _, a := range All {
-		if a.ID == id {
-			return a, true
-		}
-	}
-	return Addon{}, false
-}
-
-// Clean keeps the known ids, once each, in the order of All.
-func Clean(ids []string) []string {
+// CleanIn keeps the ids found in list, once each, in the order of list.
+func CleanIn(list []Addon, ids []string) []string {
 	want := map[string]bool{}
 	for _, id := range ids {
 		want[strings.TrimSpace(id)] = true
 	}
 	var out []string
-	for _, a := range All {
+	for _, a := range list {
 		if want[a.ID] {
 			out = append(out, a.ID)
 		}
@@ -100,24 +56,42 @@ func Clean(ids []string) []string {
 	return out
 }
 
-// Guide is the prompt text for the add-ons that are on: each one's guide.
-func Guide(ids []string) string {
-	var guides []string
-	for _, id := range Clean(ids) {
-		a, _ := Lookup(id)
-		guides = append(guides, a.Guide)
+// Pick returns the add-ons of list whose ids are in ids, in the order of list.
+func Pick(list []Addon, ids []string) []Addon {
+	var out []Addon
+	for _, id := range CleanIn(list, ids) {
+		for _, a := range list {
+			if a.ID == id {
+				out = append(out, a)
+				break
+			}
+		}
 	}
-	return strings.Join(guides, "\n")
+	return out
 }
 
-// Dockerfile is the image that adds ids to the sandbox image given as the
-// BASE build argument. It uses only what the classic builder supports, since
-// the docker CLI on the host may not have BuildKit.
-func Dockerfile(ids []string) string {
+// Installed is the add-ons of list that put something in the image.
+func Installed(list []Addon) []Addon {
+	var out []Addon
+	for _, a := range list {
+		if !a.SkillOnly {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// Dockerfile is the image that adds list (the ones with an install.sh) to
+// the sandbox image given as the BASE build argument. It uses only what the
+// classic builder supports, since the docker CLI on the host may not have
+// BuildKit.
+func Dockerfile(list []Addon) string {
+	list = Installed(list)
 	var b strings.Builder
 	b.WriteString("# Generated by Unire (package addons).\nARG BASE\nFROM ${BASE}\nUSER root\n")
-	for _, id := range Clean(ids) {
-		a, _ := Lookup(id)
+	var ids []string
+	for _, a := range list {
+		ids = append(ids, a.ID)
 		fmt.Fprintf(&b, "\n# add-on %s\nCOPY %s /opt/unire-addons/%s\nRUN sh /opt/unire-addons/%s/install.sh\n", a.ID, a.ID, a.ID, a.ID)
 		keys := make([]string, 0, len(a.Env))
 		for k := range a.Env {
@@ -128,14 +102,20 @@ func Dockerfile(ids []string) string {
 			fmt.Fprintf(&b, "ENV %s=%q\n", k, a.Env[k])
 		}
 	}
-	fmt.Fprintf(&b, "\nUSER node\nLABEL unire.addons=%q\n", strings.Join(Clean(ids), ","))
+	fmt.Fprintf(&b, "\nUSER node\nLABEL unire.addons=%q\n", strings.Join(ids, ","))
 	return b.String()
 }
 
-// Context is the build context for ids, as a tar stream for `docker build -`:
-// the Dockerfile and each add-on's folder. Hash identifies its content, so an
-// image built from it can be tagged and found again.
-func Context(ids []string) (tarball []byte, hash string, err error) {
+// notInImage are an add-on's own files that are not part of what it installs:
+// its skill and its description. Leaving them out keeps the context (and so the
+// image) the same when only they change.
+var notInImage = map[string]bool{"SKILL.md": true, "addon.json": true}
+
+// Context is the build context for list, as a tar stream for `docker build -`:
+// the Dockerfile and the folder of each add-on with an install.sh. Hash
+// identifies its content, so an image built from it can be tagged and found again.
+func Context(list []Addon) (tarball []byte, hash string, err error) {
+	list = Installed(list)
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
 	sum := sha256.New()
@@ -148,23 +128,27 @@ func Context(ids []string) (tarball []byte, hash string, err error) {
 		_, err := tw.Write(data)
 		return err
 	}
-	if err := add("Dockerfile", 0o644, []byte(Dockerfile(ids))); err != nil {
+	if err := add("Dockerfile", 0o644, []byte(Dockerfile(list))); err != nil {
 		return nil, "", err
 	}
-	for _, id := range Clean(ids) {
-		err := fs.WalkDir(files, id, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
+	for _, a := range list {
+		if a.Files == nil {
+			return nil, "", fmt.Errorf("add-on %s has no files", a.ID)
+		}
+		err := fs.WalkDir(a.Files, ".", func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || notInImage[p] {
 				return err
 			}
-			data, err := files.ReadFile(p)
+			data, err := fs.ReadFile(a.Files, p)
 			if err != nil {
 				return err
 			}
+			name := a.ID + "/" + p
 			mode := int64(0o644)
-			if path.Base(path.Dir(p)) == "bin" || strings.HasSuffix(p, ".sh") {
+			if path.Base(path.Dir(name)) == "bin" || strings.HasSuffix(p, ".sh") {
 				mode = 0o755
 			}
-			return add(p, mode, data)
+			return add(name, mode, data)
 		})
 		if err != nil {
 			return nil, "", err

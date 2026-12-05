@@ -500,21 +500,31 @@ $("sb-form").addEventListener("submit", (e) => {
   });
 });
 
-// Add-ons: optional tool sets (see addons/). Tick any mix: Unire builds one
-// sandbox image with all of them on this host and tells the agent about them.
+// Add-ons: tools for the sandbox and skills for the agent (see docs/addons.md).
+// They all come from sources, git repos the owner adds; the list is grouped by
+// source. Tick any mix: Unire builds one sandbox image with their tools on this
+// host and gives the agent their skills.
 let addonPoll = null;
-function fillAddons(r) {
-  $("addon-list").replaceChildren(...r.addons.map((a) => {
-    const box = el("input", { type: "checkbox", id: "addon-on-" + a.id, "data-addon": a.id, "aria-label": a.name });
-    box.checked = a.enabled;
-    return el("div", { class: "setting-row setting-row-inline" },
-      el("div", { class: "setting-row-info" },
-        el("div", { class: "grow" },
-          el("label", { class: "setting-row-title setting-row-label", for: "addon-on-" + a.id }, a.name),
-          el("p", { class: "setting-row-desc muted" }, a.summary + " (" + a.size + ")"))),
-      el("div", { class: "setting-row-control" }, box));
-  }));
-  const on = r.addons.filter((a) => a.enabled).map((a) => a.name);
+let addonServers = [];
+// keep: re-render without losing ticks the owner has not saved yet.
+function fillAddons(r, keep) {
+  const addons = r.addons || [];
+  const ticked = {};
+  if (keep) document.querySelectorAll("[data-addon]").forEach((b) => { ticked[b.dataset.addon] = b.checked; });
+  const groups = [];
+  for (const s of r.sources || []) if (!groups.includes(s.repo)) groups.push(s.repo);
+  for (const a of addons) if (!groups.includes(a.source || "")) groups.push(a.source || "");
+  const rows = [];
+  for (const g of groups) {
+    const list = addons.filter((a) => (a.source || "") === g);
+    if (!list.length) continue;
+    if (g) rows.push(el("h3", { class: "addon-group-title" }, g));
+    rows.push(...list.map((a) => addonRow(a, ticked)));
+  }
+  if (!rows.length) rows.push(el("p", { class: "muted small" }, "No add-ons yet. Add a source below, for example mistergregg/unire-addons for 3D printing and electronics."));
+  $("addon-list").replaceChildren(...rows);
+  fillAddonSources(r);
+  const on = addons.filter((a) => a.enabled).map((a) => a.name);
   const b = r.build;
   let text = "No add-ons: chats run in " + r.base + ".";
   if (on.length && !b) text = "Chats get " + on.join(" + ") + ". The image is built on this server when you save or at the next chat (the first build takes several minutes).";
@@ -527,9 +537,90 @@ function fillAddons(r) {
   log.textContent = b && b.log ? b.log.split("\n").slice(-12).join("\n") : "";
   clearTimeout(addonPoll);
   if (b && b.state === "building" && activeSettingsTab === "sandboxes") {
-    addonPoll = setTimeout(() => api("GET", "/api/addons").then(fillAddons).catch(() => {}), 5000);
+    addonPoll = setTimeout(() => api("GET", "/api/addons").then((x) => fillAddons(x, true)).catch(() => {}), 5000);
   }
 }
+
+// One add-on: tick box, name, summary, size or "skill only", and the install
+// script (it runs as root in the image build) so it can be read before ticking.
+function addonRow(a, ticked) {
+  const box = el("input", { type: "checkbox", id: "addon-on-" + a.id, "data-addon": a.id, "aria-label": a.name });
+  box.checked = a.id in ticked ? ticked[a.id] : a.enabled;
+  const title = el("div", { class: "addon-title" },
+    el("label", { class: "setting-row-title setting-row-label", for: "addon-on-" + a.id }, a.name));
+  if (a.skillOnly) title.append(el("span", { class: "badge" }, "skill only"));
+  const info = el("div", { class: "grow" }, title,
+    el("p", { class: "setting-row-desc muted" }, (a.summary || "") + (a.size && !a.skillOnly ? " (" + a.size + ")" : "")));
+  if (a.install) info.append(el("details", { class: "addon-install" }, el("summary", {}, "Install script"), el("pre", {}, a.install)));
+  return el("div", { class: "setting-row setting-row-inline" },
+    el("div", { class: "setting-row-info" }, info),
+    el("div", { class: "setting-row-control" }, box));
+}
+
+function fillAddonSources(r) {
+  const wrap = document.querySelector(".addon-sources");
+  wrap.hidden = !Array.isArray(r.sources);
+  if (wrap.hidden) return;
+  addonServers = r.servers || [];
+  const pick = $("addon-src-server");
+  const was = pick.value;
+  pick.replaceChildren(...addonServers.map((s) => el("option", { value: String(s.id) }, s.name)));
+  if (addonServers.some((s) => String(s.id) === was)) pick.value = was;
+  pick.hidden = addonServers.length <= 1;
+  const serverName = (id) => id === "" ? "github.com" : (addonServers.find((s) => s.id === id) || {}).name || "server " + id;
+  $("addon-src-list").replaceChildren(...(r.sources.length ? r.sources.map((s) => {
+    const body = { serverId: s.serverId, repo: s.repo };
+    const update = el("button", { type: "button", class: "compact" }, "Update");
+    update.addEventListener("click", () => addonSourceCall(update, "/api/addons/sources/update", body,
+      "Updated " + s.repo + "."));
+    // The default source is always there: it can be updated, not removed.
+    const remove = s.default ? null : el("button", { type: "button", class: "compact danger" }, "Remove");
+    if (remove) remove.addEventListener("click", () => {
+      if (!confirm("Remove the add-on source " + s.repo + "? Its add-ons disappear, and any that are on are turned off.")) return;
+      addonSourceCall(remove, "/api/addons/sources/remove", body, "Removed " + s.repo + ".");
+    });
+    const bits = [];
+    if (s.default) bits.push("default, from github.com");
+    else if (addonServers.length > 1) bits.push(serverName(s.serverId));
+    if (s.sha) bits.push(s.sha.slice(0, 7));
+    if (s.fetchedAt) bits.push("fetched " + new Date(s.fetchedAt).toLocaleString());
+    bits.push((s.count || 0) + (s.count === 1 ? " add-on" : " add-ons"));
+    const grow = el("div", { class: "grow" },
+      el("span", { class: "name" }, s.repo),
+      el("div", { class: "tile-sub" }, bits.join(" · ")));
+    if (s.error) grow.append(el("p", { class: "err small addon-src-err" }, s.error));
+    return el("div", { class: "row-item" }, grow, update, ...(remove ? [remove] : []));
+  }) : [el("p", { class: "muted small" }, "None yet. Add a repository of add-ons below.")]));
+}
+
+// Runs a sources request with its button showing "Fetching…" (the server
+// fetches the repo, which can take some seconds), then redraws the list.
+// Resolves to true when the request worked; errors show in the banner.
+async function addonSourceCall(button, path, body, done) {
+  const label = button.textContent;
+  if (!path.endsWith("/remove")) button.textContent = "Fetching…";
+  let ok = false;
+  await guarded(button, async () => {
+    fillAddons(await api("POST", path, body), true);
+    banner(done);
+    ok = true;
+  });
+  button.textContent = label;
+  return ok;
+}
+
+// Clean up: deletes old add-on downloads and images and says how much space
+// that freed. Deleting images can take a while.
+$("addon-cleanup").addEventListener("click", () => {
+  const button = $("addon-cleanup");
+  const out = $("addon-cleanup-result");
+  button.textContent = "Cleaning up…";
+  guarded(button, async () => {
+    const r = await api("POST", "/api/addons/cleanup");
+    out.textContent = r.message;
+    out.hidden = false;
+  }).finally(() => { button.textContent = "Clean up"; });
+});
 
 $("addon-form").addEventListener("submit", (e) => {
   e.preventDefault();
@@ -538,6 +629,15 @@ $("addon-form").addEventListener("submit", (e) => {
     fillAddons(await api("PUT", "/api/addons", { enabled }));
     banner(enabled.length ? "Add-ons saved. The image is being prepared; it applies to the next run." : "Add-ons turned off. The next run uses the plain sandbox image.");
   });
+});
+
+$("addon-src-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const repo = $("addon-src-repo").value.trim();
+  if (!repo) return;
+  const pick = $("addon-src-server");
+  const serverId = String(pick.value || (addonServers[0] && addonServers[0].id) || "");
+  if (await addonSourceCall($("addon-src-add"), "/api/addons/sources", { serverId, repo }, "Added " + repo + ".")) $("addon-src-repo").value = "";
 });
 
 async function renderWorkspaces() {

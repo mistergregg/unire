@@ -110,7 +110,7 @@ func TestGrokStreamCommandAsksForTheEventStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"grok", "--no-auto-update", "--session-id", "ref-1", "--model", "grok-x", "--always-approve", "--output-format", "stream-json", "--single=do it"}
+	want := []string{"grok", "--no-auto-update", "--trust", "--session-id", "ref-1", "--model", "grok-x", "--always-approve", "--output-format", "stream-json", "--single=do it"}
 	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
 		t.Errorf("StreamCommand = %v\nwant %v", got, want)
 	}

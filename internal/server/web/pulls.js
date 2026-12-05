@@ -319,6 +319,7 @@ async function setParentChat(parent) {
 // pushed, and a note; the new chat is told what happened here.
 $("s-fork").addEventListener("click", () => guarded($("s-fork"), async () => {
   const tail = thread[thread.length - 1];
+  if (!tail) return;
   const f = await api("GET", "/api/sessions/" + encodeURIComponent(tail.s.id) + "/fork");
   await openNew({
     task: "", repos: f.repos.map((r) => ({ ...r })), forkFrom: f.id,

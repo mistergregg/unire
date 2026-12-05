@@ -103,6 +103,75 @@ func TestAntigravityStreamCommandAndEvents(t *testing.T) {
 	}
 }
 
+func TestGrokStreamCommandAsksForTheEventStream(t *testing.T) {
+	a, _ := Get("grok")
+	s := a.WithModel("grok-x").(Streamer)
+	got, err := s.StreamCommand("do it", HandsOff, "ref-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"grok", "--no-auto-update", "--session-id", "ref-1", "--model", "grok-x", "--always-approve", "--output-format", "stream-json", "--single=do it"}
+	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
+		t.Errorf("StreamCommand = %v\nwant %v", got, want)
+	}
+	plain, _ := a.Command("x", AskFirst, "")
+	if got, _ := a.(Streamer).StreamCommand("x", AskFirst, ""); strings.Join(got, "\x00") != strings.Join(plain, "\x00") {
+		t.Errorf("an interactive run must not stream: %v", got)
+	}
+}
+
+func TestGrokEventsKeepThinkingOutOfTheAnswer(t *testing.T) {
+	a, _ := Get("grok")
+	s := a.(Streamer)
+	think := s.ParseEvent(`{"type":"thinking","subtype":"delta","text":"The owner wants\n another try.","session_id":"sess-1"}`)
+	if !think.Known || think.Think != "The owner wants\n another try." || think.Answer != "" || think.Text != "" || think.Fragment != "" || think.Progress != "thinking" || think.Conversation != "sess-1" {
+		t.Errorf("thinking = %+v", think)
+	}
+	if done := s.ParseEvent(`{"type":"thinking","subtype":"completed","session_id":"sess-1"}`); !done.Known || !done.ThinkDone || done.Think != "" {
+		t.Errorf("thinking completed = %+v", done)
+	}
+	shell := s.ParseEvent(`{"type":"tool_call","subtype":"started","tool_call":{"shellToolCall":{"args":{"command":"grok usage --json"}},"startedAtMs":"1"},"session_id":"sess-1"}`)
+	if !shell.Known || shell.Progress != "shell grok usage --json" || shell.Answer != "" {
+		t.Errorf("shell = %+v", shell)
+	}
+	if again := s.ParseEvent(`{"type":"tool_call","subtype":"completed","tool_call":{"shellToolCall":{"args":{"command":"grok usage --json"},"result":{"success":{"stdout":"ok"}}}}}`); !again.Known || again.Progress != "" {
+		t.Errorf("a finished tool should not be repeated: %+v", again)
+	}
+	read := s.ParseEvent(`{"type":"tool_call","subtype":"started","tool_call":{"readToolCall":{"args":{"path":"internal/agent/grok.go"}}}}`)
+	if read.Progress != "read internal/agent/grok.go" {
+		t.Errorf("read = %+v", read)
+	}
+	failed := s.ParseEvent(`{"type":"tool_call","subtype":"completed","tool_call":{"readToolCall":{"args":{"path":"missing"},"result":{"error":{"errorMessage":"no such file"}}}}}`)
+	if failed.Progress != "read missing (failed: no such file)" {
+		t.Errorf("failed read = %+v", failed)
+	}
+	fn := s.ParseEvent(`{"type":"tool_call","subtype":"started","tool_call":{"function":{"name":"grep","arguments":"{\"pattern\":\"usage\"}"}}}`)
+	if fn.Progress != "grep usage" {
+		t.Errorf("function = %+v", fn)
+	}
+	said := s.ParseEvent(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Usage is not reported."}]},"session_id":"sess-1"}`)
+	if said.Fragment != "Usage is not reported." || said.Text != "" || said.Answer != "" || said.Progress != "says: Usage is not reported." {
+		t.Errorf("assistant = %+v", said)
+	}
+	res := s.ParseEvent(`{"type":"result","subtype":"success","is_error":false,"result":"Usage is not reported.","session_id":"sess-1"}`)
+	if res.Answer != "Usage is not reported." || res.Think != "" || res.Progress != "" {
+		t.Errorf("result = %+v", res)
+	}
+	bad := s.ParseEvent(`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"partial","errors":["timed out"]}`)
+	if bad.Answer != "partial" || !strings.HasPrefix(bad.Progress, "agent error: timed out") {
+		t.Errorf("error result = %+v", bad)
+	}
+	if ev := s.ParseEvent(`{"type":"retry","subtype":"starting","attempt":1}`); ev.Progress != "retrying" || !ev.Known {
+		t.Errorf("retry = %+v", ev)
+	}
+	if ev := s.ParseEvent(`{"type":"plan","entries":[]}`); !ev.Known || ev.Answer != "" || ev.Think != "" || ev.Fragment != "" {
+		t.Errorf("an unused event was not kept out of the reply: %+v", ev)
+	}
+	if ev := s.ParseEvent("Error: not logged in"); ev.Known {
+		t.Error("plain text is not part of the stream")
+	}
+}
+
 func TestClip(t *testing.T) {
 	if got := clip("  a \n b  ", 10); got != "a b" {
 		t.Errorf("clip = %q", got)

@@ -28,6 +28,11 @@ type Event struct {
 	// (it is the step number), so a new Step starts a new reply.
 	Fragment string
 	Step     int
+	// Think is a piece of the agent's reasoning. It is shown in the thinking
+	// box, never as the reply. ThinkDone means that block of reasoning ended,
+	// so the next piece starts a new paragraph.
+	Think     string
+	ThinkDone bool
 	// Msgs report what happened to messages the owner sent (live agents only).
 	Msgs []MsgState
 	// Usage carries the latest usage limits reading if this event reported one.

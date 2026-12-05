@@ -39,6 +39,9 @@ func modelsProbeAgent(argv []string) (string, bool) {
 	if len(argv) >= 2 && argv[0] == "agy" && argv[1] == "models" {
 		return "antigravity", true
 	}
+	if len(argv) >= 2 && argv[0] == "grok" && argv[1] == "models" {
+		return "grok", true
+	}
 	if len(argv) >= 3 && argv[0] == "sh" && argv[1] == "-c" {
 		if strings.Contains(argv[2], "model/list") {
 			return "codex", true

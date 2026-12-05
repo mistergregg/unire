@@ -161,3 +161,31 @@ func ParseClaudeModelsOutput(out string) ([]string, error) {
 	}
 	return nil, errors.New("claude gave no answer about its models")
 }
+
+// ParseGrokModelsOutput reads `grok models`: a few lines of status, then
+// "Available models:" followed by one line per model, "  * name (default)" or
+// "  - name".
+func ParseGrokModelsOutput(out string) ([]string, error) {
+	cleaned := ansiEscapeRe.ReplaceAllString(out, "")
+	var models []string
+	seen := map[string]bool{}
+	in := false
+	for _, line := range strings.Split(strings.ReplaceAll(cleaned, "\r", "\n"), "\n") {
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(strings.ToLower(t), "available models") {
+			in = true
+			continue
+		}
+		if !in || t == "" {
+			continue
+		}
+		fields := strings.Fields(strings.TrimLeft(t, "*-• "))
+		if len(fields) > 0 {
+			models = appendValidModel(models, seen, fields[0])
+		}
+	}
+	if len(models) == 0 {
+		return nil, errors.New("grok reported no models")
+	}
+	return models, nil
+}

@@ -149,3 +149,46 @@ func (s *Store) SetPullRequestDescribed(serverID, repo string, number int, title
 	_, err := s.db.Exec(`UPDATE pull_requests SET title = ?, described_at = ? WHERE server_id = ? AND repo = ? AND number = ?`, title, s.now().Unix(), serverID, repo, number)
 	return err
 }
+
+// DismissedProposal is a pushed branch the owner chose not to open a pull request for.
+type DismissedProposal struct {
+	RootID      string
+	ServerID    string
+	Repo        string
+	Branch      string
+	Base        string
+	TurnID      string
+	DismissedAt time.Time
+}
+
+// DismissProposal records that the owner dismissed a pull request proposal at turnID.
+func (s *Store) DismissProposal(d DismissedProposal) error {
+	_, err := s.db.Exec(
+		`INSERT OR REPLACE INTO dismissed_proposals (root_id, server_id, repo, branch, base, turn_id, dismissed_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		d.RootID, d.ServerID, d.Repo, d.Branch, d.Base, d.TurnID, s.now().Unix(),
+	)
+	return err
+}
+
+// DismissedProposals lists a conversation's dismissed pull request proposals.
+func (s *Store) DismissedProposals(rootID string) ([]DismissedProposal, error) {
+	rows, err := s.db.Query(
+		`SELECT root_id, server_id, repo, branch, base, turn_id, dismissed_at FROM dismissed_proposals WHERE root_id = ?`,
+		rootID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []DismissedProposal
+	for rows.Next() {
+		var d DismissedProposal
+		var at int64
+		if err := rows.Scan(&d.RootID, &d.ServerID, &d.Repo, &d.Branch, &d.Base, &d.TurnID, &at); err != nil {
+			return nil, err
+		}
+		d.DismissedAt = time.Unix(at, 0)
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}

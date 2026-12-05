@@ -146,6 +146,7 @@ function proposalCard(p) {
   const more = el("details", { class: "pr-more" }, el("summary", {}, "Edit the description"), body);
   const open = el("button", { type: "button", class: "primary" }, "Open pull request");
   const later = el("button", { type: "button", class: "ghost" }, "Not now");
+  const drop = el("button", { type: "button", class: "ghost", title: "Hide this offer everywhere unless a later turn pushes new changes" }, "Dismiss");
   open.addEventListener("click", () => guarded(open, async () => {
     const tail = thread[thread.length - 1];
     try {
@@ -162,10 +163,11 @@ function proposalCard(p) {
     await refreshLinks();
   }));
   later.addEventListener("click", () => { dismiss(proposalKey(p)); renderPulls(); });
+  drop.addEventListener("click", () => guarded(drop, () => dismissProposal(p)));
   const card = el("div", { class: "pr-card propose" },
     el("div", { class: "pr-ask" }, "Open a pull request for ", el("strong", {}, p.repo), "? ",
       el("span", { class: "muted" }, "Branch "), el("code", {}, p.branch), el("span", { class: "muted" }, " into " + (p.base || "its default branch") + ".")),
-    title, el("label", { class: "pr-base muted" }, "Into branch", base), more, el("div", { class: "pr-actions" }, open, later));
+    title, el("label", { class: "pr-base muted" }, "Into branch", base), more, el("div", { class: "pr-actions" }, open, later, drop));
   // The card is kept between refreshes so what you typed is not lost, but a later turn
   // can write a better title and description. Fields you have not touched follow the
   // newest text; one you edited stays as you left it.
@@ -190,6 +192,20 @@ function laterButton(p) {
     renderPulls();
   });
   return b;
+}
+
+async function dismissProposal(p) {
+  const tail = thread && thread[thread.length - 1];
+  if (!tail) return;
+  await api("POST", "/api/sessions/" + encodeURIComponent(tail.s.id) + "/pulls/dismiss",
+    { serverId: p.serverId, repo: p.repo, branch: p.branch, base: p.base || "" });
+  const key = proposalKey(p);
+  proposalEls.delete(key);
+  const s = dismissed();
+  if (s.delete(key)) {
+    try { localStorage.setItem(DISMISSED, JSON.stringify([...s])); } catch (_) { /* not remembered */ }
+  }
+  await refreshPulls();
 }
 
 function renderPulls() {

@@ -190,6 +190,17 @@ var migrations = []string{
 	// 18: the time zone an automation's daily time is in (an IANA name such as "America/New_York", taken from
 	// the owner's browser); empty means the server's own
 	`ALTER TABLE automations ADD COLUMN time_zone TEXT NOT NULL DEFAULT '';`,
+	// 19: pull request proposals the owner dismissed, remembered per pushed branch and turn
+	`CREATE TABLE dismissed_proposals (
+		root_id      TEXT NOT NULL,
+		server_id    TEXT NOT NULL,
+		repo         TEXT NOT NULL,
+		branch       TEXT NOT NULL,
+		base         TEXT NOT NULL DEFAULT '',
+		turn_id      TEXT NOT NULL,
+		dismissed_at INTEGER NOT NULL,
+		PRIMARY KEY (root_id, server_id, repo, branch, base)
+	);`,
 }
 
 // DBFileName is the database file inside the data directory.

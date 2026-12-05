@@ -67,7 +67,7 @@ func (s *Server) afterTurn(ctx context.Context, sessionID string) []string {
 	if err != nil || len(thread) == 0 {
 		return nil
 	}
-	props, err := s.pulls.Proposals(thread)
+	props, err := s.pulls.Proposals(ctx, thread)
 	if err != nil {
 		return []string{"could not open a pull request: " + err.Error()}
 	}

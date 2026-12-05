@@ -174,15 +174,15 @@ input[type="checkbox"]:checked::after { transform: translateX(14px); background:
 .searchbar input { flex: 1; border: 0; background: transparent; box-shadow: none !important; margin: 0; padding: 6px 2px; min-width: 0; font-size: 13.5px; }
 .searchbar button { border-radius: 6px; padding: 6px 14px; font-size: 13px; }
 
-details:not(.activity) > summary { list-style: none; display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 7px; transition: color .15s; font-size: 13px; }
-details:not(.activity) > summary::-webkit-details-marker { display: none; }
-details:not(.activity) > summary::before {
+details:not(.activity):not(.thinking) > summary { list-style: none; display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 7px; transition: color .15s; font-size: 13px; }
+details:not(.activity):not(.thinking) > summary::-webkit-details-marker { display: none; }
+details:not(.activity):not(.thinking) > summary::before {
   content: ""; flex: none; width: 5px; height: 5px; margin-left: 2px;
   border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
   transform: rotate(-45deg); transition: transform .15s;
 }
-details:not(.activity)[open] > summary::before { transform: rotate(45deg); }
-details:not(.activity) > summary:hover { color: var(--text); }
+details:not(.activity):not(.thinking)[open] > summary::before { transform: rotate(45deg); }
+details:not(.activity):not(.thinking) > summary:hover { color: var(--text); }
 .log { border-radius: 6px; border-color: var(--line); background: var(--panel-subtle); }
 #rm-brief { font: 13px/1.6 ui-monospace, "SF Mono", Monaco, Consolas, "Liberation Mono", monospace; min-height: 260px; }
 

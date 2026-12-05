@@ -1,8 +1,13 @@
 package agent
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 )
+
+// grok is a Streamer: its event stream keeps reasoning out of the reply.
+var _ Streamer = grok{}
 
 // Grok is xAI's coding agent (Grok Build, the `grok` CLI). Its command line was
 // read from the CLI's own --help (grok 1.0.100): -p/--single runs one prompt and
@@ -110,4 +115,191 @@ func (g grok) FollowUp(prompt, mode, ref string) ([]string, bool) {
 		argv = append(argv, "--model", g.Model)
 	}
 	return append(argv, "--resume", ref, "--single="+prompt), true
+}
+
+// StreamCommand asks Grok for its event stream (one JSON object per line).
+// Plain mode treats everything Grok prints as the reply, so its reasoning
+// showed up as the message. The stream reports reasoning on its own, and
+// that stays out of the answer.
+func (g grok) StreamCommand(prompt, mode, ref string) ([]string, error) {
+	argv, err := g.Command(prompt, mode, ref)
+	if err != nil || mode != HandsOff || prompt == "" {
+		return argv, err
+	}
+	// The last argument is --single=<prompt>.
+	end := argv[len(argv)-1]
+	out := append([]string{}, argv[:len(argv)-1]...)
+	return append(out, "--output-format", "stream-json", end), nil
+}
+
+// ParseEvent reads Grok's stream-json (grok 1.0.100): system, user, assistant,
+// thinking, tool_call, retry and result. Thinking is reasoning, not the reply.
+// The result line is the whole reply. Any other event type is still part of
+// the stream, so it is never printed as the reply.
+func (grok) ParseEvent(line string) Event {
+	m, ok := parseObject(line)
+	if !ok {
+		return Event{}
+	}
+	kind, _ := m["type"].(string)
+	if kind == "" {
+		return Event{}
+	}
+	sess, _ := m["session_id"].(string)
+	ev := Event{Known: true, Conversation: sess}
+	switch kind {
+	case "system", "user":
+		return ev
+	case "thinking":
+		switch m["subtype"] {
+		case "delta":
+			if t, _ := m["text"].(string); t != "" {
+				ev.Think = t
+				ev.Progress = "thinking"
+			}
+		case "completed":
+			ev.ThinkDone = true
+		}
+		return ev
+	case "assistant":
+		msg, _ := m["message"].(map[string]any)
+		blocks, _ := msg["content"].([]any)
+		var said []string
+		for _, b := range blocks {
+			blk, _ := b.(map[string]any)
+			if blk["type"] != "text" {
+				continue
+			}
+			if t, _ := blk["text"].(string); t != "" {
+				said = append(said, t)
+			}
+		}
+		if len(said) > 0 {
+			ev.Fragment = strings.Join(said, "")
+			ev.Progress = "says: " + clip(ev.Fragment, 200)
+		}
+		return ev
+	case "tool_call":
+		if p := grokToolProgress(m); p != "" {
+			ev.Progress = p
+		}
+		return ev
+	case "retry":
+		ev.Progress = "retrying"
+		return ev
+	case "result":
+		ev.Answer, _ = m["result"].(string)
+		sub, _ := m["subtype"].(string)
+		isErr, _ := m["is_error"].(bool)
+		if isErr || (sub != "" && sub != "success") {
+			detail := firstString(m, "error")
+			if detail == "" {
+				if errs, ok := m["errors"].([]any); ok && len(errs) > 0 {
+					detail, _ = errs[0].(string)
+				}
+			}
+			if detail == "" {
+				detail = sub
+			}
+			ev.Progress = "agent error"
+			if detail != "" {
+				ev.Progress += ": " + clip(detail, 300)
+			}
+		}
+		return ev
+	default:
+		return ev
+	}
+}
+
+// grokToolProgress is a short line for a tool call. A finished call that
+// succeeded was already shown when it started, so it says nothing more.
+func grokToolProgress(m map[string]any) string {
+	sub, _ := m["subtype"].(string)
+	if sub != "started" && sub != "completed" {
+		return ""
+	}
+	tc, _ := m["tool_call"].(map[string]any)
+	name, detail, failed, errText := grokToolCall(tc)
+	if sub == "completed" && !failed {
+		return ""
+	}
+	if name == "" && detail == "" {
+		return ""
+	}
+	p := name
+	if detail != "" {
+		if p != "" {
+			p += " "
+		}
+		p += clip(detail, 160)
+	}
+	if failed {
+		p += " (failed"
+		if errText != "" {
+			p += ": " + clip(errText, 120)
+		}
+		p += ")"
+	}
+	return p
+}
+
+// grokToolCall reads the one tool body inside a tool_call object.
+func grokToolCall(tc map[string]any) (name, detail string, failed bool, errText string) {
+	for k, v := range tc {
+		if k == "startedAtMs" || k == "completedAtMs" {
+			continue
+		}
+		body, _ := v.(map[string]any)
+		if body == nil {
+			continue
+		}
+		args, _ := body["args"].(map[string]any)
+		switch k {
+		case "shellToolCall":
+			name = "shell"
+			detail = firstString(args, "command", "description")
+		case "readToolCall":
+			name = "read"
+			detail = firstString(args, "path")
+		case "function":
+			name = firstString(body, "name")
+			if raw, _ := body["arguments"].(string); raw != "" {
+				var parsed map[string]any
+				if json.Unmarshal([]byte(raw), &parsed) == nil {
+					detail = toolDetail(parsed)
+				}
+			}
+		default:
+			name = k
+			detail = firstString(args, "command", "path", "query", "pattern")
+		}
+		failed, errText = grokCallFailed(body)
+		return
+	}
+	return "", "", false, ""
+}
+
+func grokCallFailed(body map[string]any) (bool, string) {
+	res, _ := body["result"].(map[string]any)
+	if res == nil {
+		return false, ""
+	}
+	if e, ok := res["error"]; ok {
+		switch v := e.(type) {
+		case string:
+			return true, v
+		case map[string]any:
+			return true, firstString(v, "errorMessage", "message", "error")
+		default:
+			return true, ""
+		}
+	}
+	if f, ok := res["failure"].(map[string]any); ok {
+		return true, firstString(f, "error", "errorMessage", "stderr")
+	}
+	if s, ok := res["spawnError"].(map[string]any); ok {
+		return true, firstString(s, "error", "message")
+	}
+	return false, ""
 }

@@ -108,20 +108,21 @@ type Session struct {
 	AutoFix      bool   // start a fix by itself when the conversation's pull request has failing checks (kept on the first session)
 	AutoFixSet   bool   // CreateSession: AutoFix was chosen on purpose (otherwise the default, on, applies)
 	AgentConv    string // the agent's own conversation id (its session or thread) for this turn, to carry it on
+	TaskID       string // the task this turn worked on; CreateSession fills it in when empty
 	Repos        []RepoRef
 	CreatedAt    time.Time
 	StartedAt    time.Time // zero until it starts
 	FinishedAt   time.Time // zero until it ends
 }
 
-const sessionCols = `id, task, agent, mode, prompt, branch, status, error, repos, created_at, started_at, finished_at, network, memory, parent_id, forked_from, upstream_id, upstream_seen, auto_fix, agent_conv, model`
+const sessionCols = `id, task, agent, mode, prompt, branch, status, error, repos, created_at, started_at, finished_at, network, memory, parent_id, forked_from, upstream_id, upstream_seen, auto_fix, agent_conv, model, task_id`
 
 func scanSession(sc interface{ Scan(...any) error }) (Session, error) {
 	var x Session
 	var repos string
 	var created, started, finished int64
 	var mem, autoFix int
-	if err := sc.Scan(&x.ID, &x.Task, &x.Agent, &x.Mode, &x.Prompt, &x.Branch, &x.Status, &x.Error, &repos, &created, &started, &finished, &x.Network, &mem, &x.ParentID, &x.ForkedFrom, &x.UpstreamID, &x.UpstreamSeen, &autoFix, &x.AgentConv, &x.Model); err != nil {
+	if err := sc.Scan(&x.ID, &x.Task, &x.Agent, &x.Mode, &x.Prompt, &x.Branch, &x.Status, &x.Error, &repos, &created, &started, &finished, &x.Network, &mem, &x.ParentID, &x.ForkedFrom, &x.UpstreamID, &x.UpstreamSeen, &autoFix, &x.AgentConv, &x.Model, &x.TaskID); err != nil {
 		return x, err
 	}
 	x.Memory = mem != 0
@@ -139,7 +140,8 @@ func scanSession(sc interface{ Scan(...any) error }) (Session, error) {
 	return x, nil
 }
 
-// CreateSession saves a new queued session.
+// CreateSession saves a new queued session. A turn with no task given works on
+// the task of the turn before it; a new conversation gets a task of its own.
 func (s *Store) CreateSession(x Session) error {
 	b, err := json.Marshal(x.Repos)
 	if err != nil {
@@ -152,9 +154,20 @@ func (s *Store) CreateSession(x Session) error {
 	if x.Memory {
 		mem = 1
 	}
-	_, err = s.db.Exec(`INSERT INTO sessions (`+sessionCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		x.ID, x.Task, x.Agent, x.Mode, x.Prompt, x.Branch, StatusQueued, "", string(b), s.now().Unix(), x.Network, mem, x.ParentID, x.ForkedFrom, x.UpstreamID, x.UpstreamSeen, autoFixInt(x), x.AgentConv, x.Model)
-	return err
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := s.now().Unix()
+	if err := assignTask(tx, &x, now); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO sessions (`+sessionCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		x.ID, x.Task, x.Agent, x.Mode, x.Prompt, x.Branch, StatusQueued, "", string(b), now, x.Network, mem, x.ParentID, x.ForkedFrom, x.UpstreamID, x.UpstreamSeen, autoFixInt(x), x.AgentConv, x.Model, x.TaskID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Sessions lists the most recent sessions.
@@ -340,7 +353,11 @@ func (s *Store) ChildOf(id string) (Session, bool, error) {
 
 // SetTask renames a session. The branch it already uses keeps its name.
 func (s *Store) SetTask(id, task string) error {
-	_, err := s.db.Exec(`UPDATE sessions SET task = ? WHERE id = ?`, task, id)
+	if _, err := s.db.Exec(`UPDATE sessions SET task = ? WHERE id = ?`, task, id); err != nil {
+		return err
+	}
+	// The task a conversation started with is named after it.
+	_, err := s.db.Exec(`UPDATE tasks SET title = ? WHERE id = ?`, task, AutoTaskID(id))
 	return err
 }
 

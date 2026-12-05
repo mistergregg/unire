@@ -190,6 +190,45 @@ var migrations = []string{
 	// 18: the time zone an automation's daily time is in (an IANA name such as "America/New_York", taken from
 	// the owner's browser); empty means the server's own
 	`ALTER TABLE automations ADD COLUMN time_zone TEXT NOT NULL DEFAULT '';`,
+	// 19: tasks: a piece of work, which can span several conversations (a later chat that fixes it up), while a
+	// conversation can hold several. Every turn and every pull request belongs to one task. Each existing
+	// conversation becomes one task ("t-" and its first session's id), with its turns and pull requests.
+	`CREATE TABLE tasks (
+		id         TEXT PRIMARY KEY,
+		title      TEXT NOT NULL DEFAULT '',
+		label      TEXT NOT NULL DEFAULT '', -- the kind of work, such as a small fix or a feature (empty: not set)
+		outcome    TEXT NOT NULL DEFAULT '', -- worked or rework, as the owner marked it (empty: not marked)
+		created_at INTEGER NOT NULL,
+		closed_at  INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE TABLE task_chats (
+		task_id  TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+		root_id  TEXT NOT NULL, -- the first session of the conversation
+		added_at INTEGER NOT NULL,
+		PRIMARY KEY (task_id, root_id)
+	);
+	CREATE INDEX task_chats_by_root ON task_chats (root_id);
+	ALTER TABLE sessions ADD COLUMN task_id TEXT NOT NULL DEFAULT '';
+	CREATE INDEX sessions_by_task ON sessions (task_id);
+	ALTER TABLE pull_requests ADD COLUMN task_id TEXT NOT NULL DEFAULT '';
+	CREATE INDEX pull_requests_by_task ON pull_requests (task_id);
+	CREATE TEMP TABLE task_roots AS
+		WITH RECURSIVE chain(id, root) AS (
+			SELECT id, id FROM sessions WHERE parent_id = '' OR parent_id NOT IN (SELECT id FROM sessions)
+			UNION ALL
+			SELECT s.id, c.root FROM sessions s JOIN chain c ON s.parent_id = c.id
+		)
+		SELECT id, root FROM chain;
+	INSERT INTO tasks (id, title, created_at)
+		SELECT 't-' || s.id, s.task, s.created_at FROM sessions s WHERE s.id IN (SELECT root FROM task_roots);
+	INSERT INTO task_chats (task_id, root_id, added_at)
+		SELECT 't-' || s.id, s.id, s.created_at FROM sessions s WHERE s.id IN (SELECT root FROM task_roots);
+	UPDATE sessions SET task_id = 't-' || (SELECT root FROM task_roots r WHERE r.id = sessions.id)
+		WHERE id IN (SELECT id FROM task_roots);
+	UPDATE pull_requests SET task_id = 't-' || root_id WHERE ('t-' || root_id) IN (SELECT id FROM tasks);
+	UPDATE pull_requests SET task_id = COALESCE((SELECT s.task_id FROM sessions s WHERE s.parent_id = pull_requests.root_id ORDER BY s.created_at, s.id LIMIT 1), '')
+		WHERE task_id = '';
+	DROP TABLE task_roots;`,
 }
 
 // DBFileName is the database file inside the data directory.

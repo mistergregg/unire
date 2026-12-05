@@ -65,13 +65,17 @@ func (grok) Info() Info {
 		Models:      []string{},
 		ModelsArgv:  []string{"grok", "models"},
 		ParseModels: ParseGrokModelsOutput,
-		Verified:    Verified{},
+		// The weekly limit /usage shows. `grok usage` does not print it.
+		UsageArgv:  grokUsageArgv,
+		ParseUsage: ParseGrokUsageOutput,
+		Verified:   Verified{},
 	}
 }
 
-// Hosts are the services a sign-in and `grok models` were seen to use:
-// accounts.x.ai and auth.x.ai (sign-in) and cli-chat-proxy.grok.com (models and
-// chat). api.x.ai is the API-key route. A real session may need more, so
+// Hosts are the services a sign-in, `grok models` and the usage reading were
+// seen to use: accounts.x.ai and auth.x.ai (sign-in) and cli-chat-proxy.grok.com
+// (models, chat and the credits billing read). api.x.ai is the API-key route. A
+// real session may need more, so
 // agent-only mode may need an address allowed from the log.
 func (grok) Hosts() []string {
 	return []string{"cli-chat-proxy.grok.com", "accounts.x.ai", "auth.x.ai", "api.x.ai", "grok.com"}

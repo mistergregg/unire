@@ -3,6 +3,8 @@ package agent
 import (
 	"encoding/json"
 	"math"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -224,6 +226,116 @@ func TestParseAntigravityUsageMalformed(t *testing.T) {
 		if u, err := ParseAntigravityUsageOutput(out); err == nil {
 			t.Errorf("%s: got a reading %+v, want an error", name, u)
 		}
+	}
+}
+
+// A real credits reading from cli-chat-proxy (grok 1.0.100), with the dollar
+// fields left out. creditUsagePercent is 0 to 100: 1.0 is 1% used.
+const grokUsageSample = `{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2026-12-05T15:52:47.510+00:00","end":"2026-12-12T15:52:47.510+00:00"},"creditUsagePercent":1.0,"productUsage":[{"product":"GrokBuild","usagePercent":1.0}],"billingPeriodEnd":"2026-12-12T15:52:47.510+00:00"}}`
+
+func TestGrokUsageDefaultsToReported(t *testing.T) {
+	u := DefaultUsage("grok")
+	if u.AgentID != "grok" || !u.Reported || len(u.Windows) != 0 || u.Status == "not reported" {
+		t.Errorf("DefaultUsage = %+v; want reported, no windows yet", u)
+	}
+}
+
+func TestParseGrokUsageRealSample(t *testing.T) {
+	u, err := ParseGrokUsageOutput("notice\n" + grokUsageSample + "\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reset, _ := time.Parse(time.RFC3339Nano, "2026-12-12T15:52:47.510+00:00")
+	if !u.Reported || u.AgentID != "grok" || u.Status != "allowed" || len(u.Windows) != 1 {
+		t.Fatalf("usage = %+v", u)
+	}
+	w := u.Windows[0]
+	if w.Name != "7-day" || w.DurationMins != 10080 || w.UsedPercent != 1 || w.ResetsAt != reset.Unix() || w.Group != "" {
+		t.Errorf("window = %+v", w)
+	}
+}
+
+func TestParseGrokUsageProductsWhenOverallPercentIsAbsent(t *testing.T) {
+	out := `{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","end":"2026-12-12T15:52:47Z"},"productUsage":[{"product":"GrokBuild","usagePercent":4},{"product":"GrokChat","usagePercent":12}]}}`
+	u, err := ParseGrokUsageOutput(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(u.Windows) != 2 || u.Windows[0].Group != "GrokBuild" || u.Windows[0].UsedPercent != 4 || u.Windows[1].Group != "GrokChat" || u.Windows[1].UsedPercent != 12 {
+		t.Fatalf("windows = %+v", u.Windows)
+	}
+}
+
+func TestParseGrokUsageLimitReachedAndMonthly(t *testing.T) {
+	out := `{"creditUsagePercent":100,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_MONTHLY","end":"2026-12-31T00:00:00Z"}}`
+	u, err := ParseGrokUsageOutput(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.Status != "limit reached" || len(u.Windows) != 1 || u.Windows[0].Name != "monthly" || u.Windows[0].UsedPercent != 100 || u.Windows[0].ResetsAt == 0 {
+		t.Fatalf("usage = %+v", u)
+	}
+}
+
+func TestParseGrokUsageMalformed(t *testing.T) {
+	for name, out := range map[string]string{
+		"empty":          "",
+		"text":           "Run /usage inside grok instead",
+		"not signed in":  `{"error":"grok: not signed in"}`,
+		"billing failed": `{"error":"grok: billing request failed (401)"}`,
+		"no percent":     `{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","end":"2026-12-12T15:52:47Z"},"prepaidBalance":{"val":0}}}`,
+		"null percent":   `{"config":{"creditUsagePercent":null,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","end":"2026-12-12T15:52:47Z"}}}`,
+		"over 100":       `{"config":{"creditUsagePercent":150,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","end":"2026-12-12T15:52:47Z"}}}`,
+		"negative":       `{"config":{"creditUsagePercent":-1,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","end":"2026-12-12T15:52:47Z"}}}`,
+		"bad product":    `{"config":{"productUsage":[{"product":"GrokBuild","usagePercent":200}]}}`,
+		"blank product":  `{"config":{"productUsage":[{"product":"","usagePercent":4}]}}`,
+	} {
+		if u, err := ParseGrokUsageOutput(out); err == nil {
+			t.Errorf("%s: got a reading %+v, want an error", name, u)
+		}
+	}
+}
+
+func TestParseGrokUsageExplicitZeroAndHalfPercent(t *testing.T) {
+	zero, err := ParseGrokUsageOutput(`{"config":{"creditUsagePercent":0,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","end":"2026-12-12T00:00:00Z"}}}`)
+	if err != nil || len(zero.Windows) != 1 || zero.Windows[0].UsedPercent != 0 {
+		t.Fatalf("zero = %+v %v", zero, err)
+	}
+	half, err := ParseGrokUsageOutput(`{"config":{"creditUsagePercent":0.5,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","end":"2026-12-12T00:00:00Z"}}}`)
+	if err != nil || len(half.Windows) != 1 || half.Windows[0].UsedPercent != 0.5 {
+		t.Fatalf("half = %+v %v", half, err)
+	}
+}
+
+func TestGrokUsageScriptSaysWhenNotSignedIn(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not installed")
+	}
+	cmd := exec.Command("python3", "-c", grokUsageScript)
+	cmd.Env = []string{"HOME=" + t.TempDir(), "PATH=" + os.Getenv("PATH")}
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatal("expected a non-zero exit when there is no saved login")
+	}
+	if _, perr := ParseGrokUsageOutput(string(out)); perr == nil || !strings.Contains(perr.Error(), "not signed in") {
+		t.Fatalf("output %q parse %v", out, perr)
+	}
+	if strings.Contains(string(out), "Bearer") || strings.Contains(grokUsageScript, "print(token") {
+		t.Fatal("the usage probe must not print the access token")
+	}
+}
+
+func TestGrokUsageIsAskedFromTheCreditsBillingReading(t *testing.T) {
+	ad, err := Get("grok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := ad.Info()
+	if len(info.UsageArgv) != 3 || info.UsageArgv[0] != "python3" || info.UsageArgv[1] != "-c" || info.ParseUsage == nil {
+		t.Fatalf("UsageArgv = %v", info.UsageArgv)
+	}
+	if !strings.Contains(info.UsageArgv[2], "billing?format=credits") {
+		t.Error("usage probe does not ask the credits billing endpoint")
 	}
 }
 

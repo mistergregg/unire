@@ -51,8 +51,11 @@ type statusEntry struct {
 }
 
 type statusCache struct {
-	mu sync.Mutex
-	m  map[string]statusEntry
+	mu   sync.Mutex
+	m    map[string]statusEntry
+	busy map[string]chan struct{} // closed when the in-flight check for an agent finishes
+	gen  uint64                   // incremented on invalidation so an older check cannot overwrite newer state
+	wg   sync.WaitGroup
 }
 
 const statusTTL = 2 * time.Minute
@@ -60,29 +63,46 @@ const statusTTL = 2 * time.Minute
 func (s *Server) invalidateStatus() {
 	s.signins.mu.Lock()
 	s.signins.m = map[string]statusEntry{}
+	s.signins.gen++
 	s.signins.mu.Unlock()
+	s.models.invalidate()
 }
 
-// agentStatus asks an agent whether it is signed in, using a short-lived
-// sandbox with no network. A failure to ask is reported as unknown, never as
-// signed out.
-func (s *Server) agentStatus(ctx context.Context, ad agent.Adapter) statusEntry {
-	info := ad.Info()
-	if len(info.StatusArgv) == 0 {
-		return statusEntry{note: "this agent has no way to report its sign-in"}
+func (s *Server) warmAgentStatuses() {
+	for _, info := range agent.Infos() {
+		if ad, err := agent.Get(info.ID); err == nil {
+			s.startStatusCheck(ad)
+		}
 	}
-	s.signins.mu.Lock()
-	if e, ok := s.signins.m[info.ID]; ok && time.Since(e.at) < statusTTL {
-		s.signins.mu.Unlock()
-		return e
-	}
-	s.signins.mu.Unlock()
+}
 
-	e := statusEntry{at: time.Now()}
-	if one, ok := s.runnerFactory(s.sandbox()).(runner.OneShot); !ok {
+func (s *Server) runStatusCheck(ad agent.Adapter, sb Sandbox, gen uint64, ch chan struct{}) {
+	info := ad.Info()
+	e := statusEntry{at: s.timeNow()}
+	defer func() {
+		s.signins.mu.Lock()
+		if (e.known || e.note != "") && s.signins.gen == gen {
+			if s.signins.m == nil {
+				s.signins.m = map[string]statusEntry{}
+			}
+			s.signins.m[info.ID] = e
+		}
+		delete(s.signins.busy, info.ID)
+		close(ch)
+		s.signins.mu.Unlock()
+	}()
+	defer safe.Recover("agent status of "+info.ID, func(err error) {
+		e.note = "status check failed: " + shorten(err.Error(), 120)
+	})
+
+	base := s.bgCtx
+	if base == nil {
+		base = context.Background()
+	}
+	if one, ok := s.runnerFactory(sb).(runner.OneShot); !ok {
 		e.note = "cannot check from here"
 	} else {
-		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		cctx, cancel := context.WithTimeout(base, 30*time.Second)
 		defer cancel()
 		out, okExit, err := one.RunOnce(cctx, info.StatusArgv)
 		if err != nil {
@@ -91,26 +111,147 @@ func (s *Server) agentStatus(ctx context.Context, ad agent.Adapter) statusEntry 
 			e.known, e.loggedIn = true, info.LoggedIn(out, okExit)
 		}
 	}
-	if e.known || e.note != "" {
-		s.signins.mu.Lock()
-		s.signins.m[info.ID] = e
-		s.signins.mu.Unlock()
+}
+
+func (s *Server) startStatusCheckLocked(ad agent.Adapter) chan struct{} {
+	info := ad.Info()
+	if s.signins.busy == nil {
+		s.signins.busy = map[string]chan struct{}{}
 	}
-	return e
+	if ch := s.signins.busy[info.ID]; ch != nil {
+		return ch
+	}
+	if s.bgCtx != nil && s.bgCtx.Err() != nil {
+		return nil
+	}
+	ch := make(chan struct{})
+	s.signins.busy[info.ID] = ch
+	gen := s.signins.gen
+	sb := s.sandbox()
+	s.signins.wg.Add(1)
+	go func() {
+		defer s.signins.wg.Done()
+		s.runStatusCheck(ad, sb, gen, ch)
+	}()
+	return ch
+}
+
+func (s *Server) startStatusCheck(ad agent.Adapter) {
+	if len(ad.Info().StatusArgv) == 0 {
+		return
+	}
+	s.signins.mu.Lock()
+	_ = s.startStatusCheckLocked(ad)
+	s.signins.mu.Unlock()
+}
+
+// agentStatus asks an agent whether it is signed in, using a short-lived
+// sandbox with no network. A failure to ask is reported as unknown, never as
+// signed out. Concurrent callers share one check.
+func (s *Server) agentStatus(ctx context.Context, ad agent.Adapter) statusEntry {
+	return s.agentStatusMode(ctx, ad, false)
+}
+
+// cachedAgentStatus returns a cached sign-in status immediately when one exists,
+// refreshing an expired entry in the background so UI endpoints never block on
+// Docker after the first check.
+func (s *Server) cachedAgentStatus(ctx context.Context, ad agent.Adapter) statusEntry {
+	return s.agentStatusMode(ctx, ad, true)
+}
+
+func (s *Server) agentStatusMode(ctx context.Context, ad agent.Adapter, allowStale bool) statusEntry {
+	info := ad.Info()
+	if len(info.StatusArgv) == 0 {
+		return statusEntry{note: "this agent has no way to report its sign-in"}
+	}
+	for range 3 {
+		s.signins.mu.Lock()
+		e, ok := s.signins.m[info.ID]
+		fresh := ok && s.timeNow().Sub(e.at) < statusTTL
+		if fresh {
+			s.signins.mu.Unlock()
+			return e
+		}
+		if ok && allowStale {
+			_ = s.startStatusCheckLocked(ad)
+			s.signins.mu.Unlock()
+			return e
+		}
+		gen := s.signins.gen
+		ch := s.startStatusCheckLocked(ad)
+		s.signins.mu.Unlock()
+		if ch == nil {
+			return statusEntry{at: s.timeNow(), note: "server is shutting down"}
+		}
+		select {
+		case <-ch:
+			s.signins.mu.Lock()
+			e, ok := s.signins.m[info.ID]
+			sameGen := s.signins.gen == gen
+			s.signins.mu.Unlock()
+			if ok && (allowStale || sameGen) {
+				return e
+			}
+		case <-ctx.Done():
+			return statusEntry{at: s.timeNow(), note: "could not ask Docker: " + shorten(ctx.Err().Error(), 120)}
+		}
+	}
+	return statusEntry{at: s.timeNow(), note: "status check was invalidated"}
 }
 
 func shorten(s string, n int) string {
-	if len(s) > n {
-		return s[:n] + "…"
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
 	}
 	return s
 }
 
+func (s *Server) agentDefaultModel(agentID string) string {
+	if v, ok, _ := s.store.Setting("agent_model_" + agentID); ok {
+		return strings.TrimSpace(v)
+	}
+	return ""
+}
+
+func (s *Server) setAgentDefaultModel(agentID, model string) error {
+	return s.store.SetSetting("agent_model_"+agentID, model)
+}
+
+func (s *Server) putAgentModel(w http.ResponseWriter, r *http.Request) {
+	ad, err := agent.Get(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "no such agent")
+		return
+	}
+	var req struct {
+		Model string `json:"model"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	model := strings.TrimSpace(req.Model)
+	if model != "" {
+		if err := agent.ValidateModel(model); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	id := ad.Info().ID
+	if err := s.setAgentDefaultModel(id, model); err != nil {
+		serverError(w)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"agent": id, "model": model})
+}
+
 type agentView struct {
 	agent.Info
-	LoggedIn   *bool             `json:"loggedIn"` // null when unknown
-	StatusNote string            `json:"statusNote,omitempty"`
-	Usage      *agent.AgentUsage `json:"usage,omitempty"`
+	LoggedIn        *bool             `json:"loggedIn"` // null when unknown
+	StatusNote      string            `json:"statusNote,omitempty"`
+	Usage           *agent.AgentUsage `json:"usage,omitempty"`
+	ModelsUpdatedAt int64             `json:"modelsUpdatedAt,omitempty"`
+	ModelsNote      string            `json:"modelsNote,omitempty"`
+	DefaultModel    string            `json:"defaultModel,omitempty"`
 }
 
 func (s *Server) listAgents(w http.ResponseWriter, r *http.Request) {
@@ -123,9 +264,18 @@ func (s *Server) listAgents(w http.ResponseWriter, r *http.Request) {
 			defer wg.Done()
 			defer safe.Recover("agent status", nil)
 			ad, _ := agent.Get(in.ID)
-			st := s.agentStatus(r.Context(), ad)
+			st := s.cachedAgentStatus(r.Context(), ad)
+			models, updatedAt, modelsNote := s.modelsMetaFor(in)
+			in.Models = models
 			u := s.usageFor(in.ID)
-			v := agentView{Info: in, StatusNote: st.note, Usage: &u}
+			v := agentView{
+				Info:            in,
+				StatusNote:      st.note,
+				Usage:           &u,
+				ModelsUpdatedAt: updatedAt,
+				ModelsNote:      modelsNote,
+				DefaultModel:    s.agentDefaultModel(in.ID),
+			}
 			if st.known {
 				v.LoggedIn = &st.loggedIn
 			}

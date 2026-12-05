@@ -238,8 +238,8 @@ func TestAgentsAreCompleteAndSorted(t *testing.T) {
 		if in.Label == "" || in.Description == "" || in.LoginHelp == "" || len(in.LoginArgv) == 0 {
 			t.Errorf("%s: needs a label, description, login help and login command", in.ID)
 		}
-		if len(in.Models) == 0 {
-			t.Errorf("%s: should list known model names", in.ID)
+		if len(in.Models) == 0 && len(in.ModelsArgv) == 0 {
+			t.Errorf("%s: should list known model names or ask the CLI for them", in.ID)
 		}
 		if len(in.StatusArgv) > 0 && in.LoggedIn == nil {
 			t.Errorf("%s: a status command needs a way to read its result", in.ID)
@@ -334,5 +334,67 @@ func TestModelValidation(t *testing.T) {
 		if err := ValidateModel(m); err == nil {
 			t.Errorf("ValidateModel(%q) = nil; want error", m)
 		}
+	}
+}
+
+func TestGrokCommands(t *testing.T) {
+	a, _ := Get("grok")
+	base := []string{"grok", "--no-auto-update"}
+	cases := []struct {
+		model, prompt, mode, ref string
+		want                     []string
+	}{
+		{"", "do it", HandsOff, "", append(append([]string{}, base...), "--always-approve", "--single=do it")},
+		{"", "--help me", HandsOff, "", append(append([]string{}, base...), "--always-approve", "--single=--help me")},
+		{"", "", HandsOff, "", append(append([]string{}, base...), "--always-approve")},
+		{"", "do it", AskFirst, "", append(append([]string{}, base...), "--", "do it")},
+		{"", "do it", HandsOff, "id1", append(append([]string{}, base...), "--session-id", "id1", "--always-approve", "--single=do it")},
+		{"grok-x", "do it", HandsOff, "", append(append([]string{}, base...), "--model", "grok-x", "--always-approve", "--single=do it")},
+	}
+	for _, c := range cases {
+		got, err := a.WithModel(c.model).Command(c.prompt, c.mode, c.ref)
+		if err != nil || strings.Join(got, "\x00") != strings.Join(c.want, "\x00") {
+			t.Errorf("Command(%q,%q,%q) model %q = %q, %v; want %q", c.prompt, c.mode, c.ref, c.model, got, err, c.want)
+		}
+	}
+	if _, ok := a.FollowUp("x", HandsOff, ""); ok {
+		t.Error("follow-up without an id must start fresh")
+	}
+	got, ok := a.WithModel("m").FollowUp("--x", HandsOff, "id1")
+	want := []string{"grok", "--no-auto-update", "--always-approve", "--model", "m", "--resume", "id1", "--single=--x"}
+	if !ok || strings.Join(got, "\x00") != strings.Join(want, "\x00") {
+		t.Errorf("FollowUp = %q, %v", got, ok)
+	}
+	info := a.Info()
+	if info.LoggedIn("", false) || !info.LoggedIn("", true) {
+		t.Error("grok sign-in check wrong")
+	}
+}
+
+// The Grok sign-in check and reset are shell scripts that run in the sandbox:
+// run them against a throwaway home.
+func TestGrokStatusAndResetScripts(t *testing.T) {
+	home := t.TempDir()
+	run := func(script string) error {
+		c := exec.Command("sh", "-c", script)
+		c.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+		return c.Run()
+	}
+	if run(grokStatusScript) == nil {
+		t.Fatal("no login file must read as signed out")
+	}
+	os.MkdirAll(home+"/.grok", 0o755)
+	os.WriteFile(home+"/.grok/auth.json", []byte(`{"k":{"refresh_token":"x"}}`), 0o600)
+	if err := run(grokStatusScript); err != nil {
+		t.Fatalf("a login file with a refresh token must read as signed in: %v", err)
+	}
+	if err := run(grokResetScript); err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+	if _, err := os.Stat(home + "/.grok/auth.json"); err == nil {
+		t.Error("reset must remove the saved login")
+	}
+	if run(grokStatusScript) == nil {
+		t.Error("after reset the check must read as signed out")
 	}
 }

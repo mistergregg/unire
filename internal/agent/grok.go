@@ -8,6 +8,9 @@ import (
 // read from the CLI's own --help (grok 1.0.100): -p/--single runs one prompt and
 // exits, --always-approve skips every approval because Unire's container is the
 // sandbox, and `login --device-code` signs in without a browser on the server.
+// Unattended steering does not use --single. StartLive runs `grok agent stdio`
+// and speaks the Agent Client Protocol (see grok_live.go). Ask-first and
+// FollowUp stay one-shot.
 type grok struct {
 	Model string
 }

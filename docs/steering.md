@@ -55,11 +55,16 @@ its own protocol, so each has a small driver.
 | **Claude Code** | `claude -p --input-format stream-json`: the message goes in with the default priority and is read as soon as the tool calls it is running finish. | The message goes in with `priority: "now"` and a human origin: work that can run in the background moves there and Claude reads it in the same turn; otherwise Claude interrupts the turn. Its lifecycle events (`queued`, `started`) say when it took each message. |
 | **Codex** | `codex app-server` (JSON-RPC over stdin): `turn/steer` adds the message to the running turn. | `turn/interrupt`, then a new turn starts from the message. |
 | **Antigravity** | `agy --input-format stream-json`: its documentation says to wait for a turn's result before the next message, so the message waits and goes in after the current turn (everything waiting goes in together). | It documents no way to interrupt a turn, and nothing about what the process does after a SIGINT, so it is not relied on: the turn is interrupted, the process is ended (it gets a few seconds to leave), and it is started again from the saved conversation (`--conversation <id>`) with all the waiting messages as the new prompt. |
+| **Grok** | `grok agent stdio` (Agent Client Protocol, JSON-RPC over stdin): `session/prompt` queues the message until the current turn ends. Grok reports it has the message when that prompt starts running. | A new `session/prompt` with `_meta.sendNow` stops the turn and carries on from the message. A message already waiting is moved up with the `_x.ai/queue/interject` notification. Both happen in the same process, so the run is not interrupted with a signal and started again. |
 
 Sources: [Claude streaming input](https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode),
 [Codex app server](https://developers.openai.com/codex/app-server) (the exact
 messages are in the output of `codex app-server generate-json-schema`),
 [Antigravity headless mode](https://antigravity.google/docs/cli/headless).
+Grok's messages were read from `grok agent stdio` on grok 1.0.100 (there is no
+`--input-format` flag). Signed in, both ways of sending now were checked: a
+second prompt with `sendNow` cancelled a running command, and so did moving up
+a message that was already waiting.
 
 ## What Unire does
 

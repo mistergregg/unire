@@ -60,16 +60,33 @@ func parseShared(raw string) (Shared, bool) {
 		if len(content) > tools.ShareMaxText || !utf8.ValidString(content) || strings.ContainsRune(content, 0) {
 			return Shared{}, false
 		}
-	case tools.ShareImage:
+	case tools.ShareImage, tools.ShareFile:
+		max := tools.ShareMaxImage
+		if kind == tools.ShareFile {
+			max = tools.ShareMaxFile
+			if !isShareFileName(name) {
+				return Shared{}, false
+			}
+		}
 		content = strings.TrimSpace(content)
 		raw, err := base64.StdEncoding.DecodeString(content)
-		if err != nil || len(raw) == 0 || len(raw) > tools.ShareMaxImage {
+		if err != nil || len(raw) == 0 || len(raw) > max {
 			return Shared{}, false
 		}
 	default:
 		return Shared{}, false
 	}
 	return Shared{Name: name, Kind: kind, Content: content}, true
+}
+
+func isShareFileName(name string) bool {
+	ext := strings.ToLower(path.Ext(name))
+	for _, e := range tools.ShareFileExts {
+		if ext == e {
+			return true
+		}
+	}
+	return false
 }
 
 var fileURI = regexp.MustCompile(`file://(/[^)\s"'>\]]+)`)
@@ -91,8 +108,8 @@ func (w *worker) requestedShares(ctx context.Context, answer string) []Shared {
 			if !shareFile.MatchString(name) || len(out) >= tools.ShareMaxFiles {
 				continue
 			}
-			// An image is base64, a third larger than the file.
-			raw, err := w.readFile(ctx, shareDir+"/"+name, tools.ShareMaxImage*4/3+1024)
+			// An image or office file is base64, a third larger than the file.
+			raw, err := w.readFile(ctx, shareDir+"/"+name, tools.ShareMaxFile*4/3+1024)
 			if err != nil {
 				continue
 			}
@@ -147,6 +164,16 @@ func (w *worker) autoShareLinks(ctx context.Context, text string, existing []Sha
 			}
 			b64 := base64.StdEncoding.EncodeToString([]byte(raw))
 			if s, ok := parseShared(base + "\n" + tools.ShareImage + "\n" + b64); ok {
+				out = append(out, s)
+				seen[base] = true
+			}
+		} else if isShareFileName(base) {
+			raw, err := w.readFile(ctx, p, tools.ShareMaxFile+1)
+			if err != nil || len(raw) == 0 || len(raw) > tools.ShareMaxFile {
+				continue
+			}
+			b64 := base64.StdEncoding.EncodeToString([]byte(raw))
+			if s, ok := parseShared(base + "\n" + tools.ShareFile + "\n" + b64); ok {
 				out = append(out, s)
 				seen[base] = true
 			}

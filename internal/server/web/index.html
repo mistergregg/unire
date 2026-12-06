@@ -79,6 +79,10 @@
         <span>Pull requests</span>
         <span id="nav-prs-count" class="tab-badge nav-badge" hidden>0</span>
       </button>
+      <button class="tab side-nav-item" data-view="tasks" title="Tasks">
+        <svg class="tab-icon" viewBox="0 0 24 24"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>
+        <span>Tasks</span>
+      </button>
       <button class="tab side-nav-item" data-view="automations" title="Automations">
         <svg class="tab-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
         <span>Automations</span>
@@ -217,6 +221,7 @@
         <p id="s-error" class="err" hidden></p>
         <form id="reply-form" class="composer" autocomplete="off">
           <div class="usage-strip" aria-label="Usage left per agent" hidden></div>
+          <div id="chat-task" class="chat-task" aria-label="The task the next message works on" hidden></div>
           <div class="composer-box">
             <div id="reply-previews" class="attach-previews" hidden></div>
             <input id="reply-files" type="file" multiple accept="image/*,text/*,application/*,.png,.jpg,.jpeg,.gif,.webp,.txt,.md,.log,.json" class="file-input-hidden">
@@ -335,6 +340,63 @@
   </section>
 
   <!-- Automations -->
+  <section id="view-tasks" hidden>
+    <header class="page-head">
+      <button class="ghost back page-back" type="button">&larr; Menu</button>
+      <span class="icon-tile" data-icon="tasks"></span>
+      <div class="grow">
+        <h1>Tasks</h1>
+        <p class="muted">Each piece of work, across the chats that worked on it: which agents and models did it, its pull requests, and how it went.</p>
+      </div>
+      <button id="tasks-refresh" class="ghost" type="button">Refresh</button>
+    </header>
+    <div class="row task-filters">
+      <select id="tasks-status" aria-label="Show tasks">
+        <option value="">All tasks</option>
+        <option value="active">Open or in review</option>
+        <option value="merged">Merged</option>
+        <option value="unmarked">Done, not marked yet</option>
+        <option value="question">Questions</option>
+        <option value="closed">Closed</option>
+      </select>
+      <select id="tasks-label" aria-label="Kind of work"></select>
+      <input id="tasks-search" type="search" placeholder="Search titles" aria-label="Search tasks">
+    </div>
+    <p id="tasks-count" class="muted small"></p>
+    <div id="tasks-list" class="stack"></div>
+  </section>
+
+  <section id="view-task" hidden>
+    <header class="page-head">
+      <button id="task-back" class="ghost back" type="button">&larr; Tasks</button>
+      <div class="grow">
+        <h1 id="task-title"></h1>
+        <p id="task-sub" class="muted small"></p>
+      </div>
+      <span id="task-status" class="badge"></span>
+    </header>
+    <div class="card task-controls">
+      <div class="row">
+        <label class="inline">Kind of work <select id="task-label"></select></label>
+        <span class="grow"></span>
+        <span class="muted small">How did it go?</span>
+        <button id="task-worked" type="button" class="ghost" aria-pressed="false">Worked</button>
+        <button id="task-rework" type="button" class="ghost" aria-pressed="false">Needed another go</button>
+      </div>
+      <div class="row item-actions">
+        <button id="task-continue" type="button" title="Start a new chat that carries this task on, for example to fix what the first try missed">Continue in a new chat</button>
+        <button id="task-rename" type="button" class="ghost">Rename</button>
+        <button id="task-close" type="button" class="ghost"></button>
+      </div>
+    </div>
+    <div class="section-title">Chats</div>
+    <div id="task-chats" class="stack"></div>
+    <div class="section-title">Pull requests</div>
+    <div id="task-pulls" class="stack"></div>
+    <div class="section-title">What happened</div>
+    <ol id="task-timeline" class="task-timeline"></ol>
+  </section>
+
   <section id="view-automations" hidden>
     <header class="page-head">
       <button class="ghost back page-back" type="button">&larr; Menu</button>
@@ -855,5 +917,6 @@
 <script src="/health.js" defer></script>
 <script src="/usage.js" defer></script>
 <script src="/automations.js" defer></script>
+<script src="/tasks.js" defer></script>
 </body>
 </html>

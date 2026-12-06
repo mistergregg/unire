@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mistergregg/unire/internal/agent"
 	"github.com/mistergregg/unire/internal/agent/agenttest"
 	"github.com/mistergregg/unire/internal/egress"
 	"github.com/mistergregg/unire/internal/runner"
@@ -572,6 +573,60 @@ func TestAgentOnlyModeStillHonoursAllowedAddresses(t *testing.T) {
 		{"192.168.0.50", "192.168.0.50", 5432, true},      // allowed by the owner
 		{"example.com", "93.184.216.34", 443, false},      // the general internet is closed
 		{"192.168.0.1", "192.168.0.1", 80, false},
+	} {
+		if got, why := proxy.Decide("172.30.0.9", c.host, net.ParseIP(c.ip), c.port); got != c.want {
+			t.Errorf("%s:%d allowed=%v (%s), want %v", c.host, c.port, got, why, c.want)
+		}
+	}
+	close(sb.block)
+	m.Wait()
+}
+
+func TestOllamaEndpointAllowedInProtectedModesAndRequiresConfig(t *testing.T) {
+	sb := &fakeSandbox{block: make(chan struct{})}
+	dir := t.TempDir()
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	proxy := egress.NewProxy()
+	info := egress.Info{Available: true, Network: "unire-sandbox", ProxyURL: "http://unire-egress:3128"}
+	r := &fakeRunner{sb: sb}
+
+	var ep agent.EndpointConfig
+	m, err := New(st, func() Config {
+		return Config{
+			Runner:        r,
+			Egress:        Egress{Proxy: proxy, Info: info},
+			AgentEndpoint: func(id string) agent.EndpointConfig { return ep },
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ollamaReq := Request{Task: "local", Agent: "ollama", Prompt: "go", Mode: "hands-off", Network: egress.ModeAgentOnly}
+	if _, err := m.Start(ollamaReq); err == nil {
+		t.Fatal("starting ollama without endpoint URL should fail")
+	}
+
+	ep = agent.EndpointConfig{URL: "http://192.168.1.50:11434"}
+	x, err := m.Start(ollamaReq)
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	waitRunning(t, st, x.ID)
+	for _, c := range []struct {
+		host string
+		ip   string
+		port int
+		want bool
+	}{
+		{"192.168.1.50", "192.168.1.50", 11434, true},
+		{"192.168.1.50", "192.168.1.50", 80, false},
+		{"api.openai.com", "104.18.7.192", 443, false},
+		{"example.com", "93.184.216.34", 443, false},
 	} {
 		if got, why := proxy.Decide("172.30.0.9", c.host, net.ParseIP(c.ip), c.port); got != c.want {
 			t.Errorf("%s:%d allowed=%v (%s), want %v", c.host, c.port, got, why, c.want)

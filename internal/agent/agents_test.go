@@ -56,6 +56,9 @@ func TestCodexCommands(t *testing.T) {
 
 func TestEveryAgentCanBeInspectedAndReset(t *testing.T) {
 	for _, in := range Infos() {
+		if in.Endpoint {
+			continue
+		}
 		if len(in.InspectArgv) == 0 || len(in.ResetArgv) == 0 || in.ResetHelp == "" {
 			t.Errorf("%s: needs a way to show its saved state and to reset it, and to say what reset removes", in.ID)
 		}
@@ -235,11 +238,16 @@ func TestAgentsAreCompleteAndSorted(t *testing.T) {
 		if err != nil || a.Info().Label != in.Label {
 			t.Errorf("Get(%q) = %v, %v", in.ID, a, err)
 		}
-		if in.Label == "" || in.Description == "" || in.LoginHelp == "" || len(in.LoginArgv) == 0 {
-			t.Errorf("%s: needs a label, description, login help and login command", in.ID)
+		if in.Label == "" || in.Description == "" {
+			t.Errorf("%s: needs a label and description", in.ID)
 		}
-		if len(in.Models) == 0 && len(in.ModelsArgv) == 0 {
-			t.Errorf("%s: should list known model names or ask the CLI for them", in.ID)
+		if !in.Endpoint {
+			if in.LoginHelp == "" || len(in.LoginArgv) == 0 {
+				t.Errorf("%s: needs login help and a login command", in.ID)
+			}
+			if len(in.Models) == 0 && len(in.ModelsArgv) == 0 {
+				t.Errorf("%s: should list known model names or ask the CLI for them", in.ID)
+			}
 		}
 		if len(in.StatusArgv) > 0 && in.LoggedIn == nil {
 			t.Errorf("%s: a status command needs a way to read its result", in.ID)

@@ -81,6 +81,11 @@ function modelPicker(select, input, defaultLabel) {
   };
 }
 
+function agentOptionLabel(a) {
+  if (a.loggedIn !== false) return a.label;
+  return a.label + (a.endpoint ? " (not configured)" : " (not signed in)");
+}
+
 async function api(method, path, body) {
   const res = await fetch(path, {
     method,

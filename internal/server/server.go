@@ -84,6 +84,7 @@ type Server struct {
 
 	addonBuilds addonBuilder // add-on images built on this host (addons_build.go)
 	sources     sourceCache  // what was read from each add-on source (addon_sources.go)
+	httpClient  *http.Client // optional override for outbound HTTP calls (tests)
 	// addonDefault is the add-on source every install has (addon_sources.go);
 	// empty in tests unless a test sets it.
 	addonDefault addonDefault
@@ -207,6 +208,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/agents/recheck", s.auth(s.recheckAgents))
 	mux.HandleFunc("POST /api/agents/models/refresh", s.auth(s.refreshModelsEndpoint))
 	mux.HandleFunc("PUT /api/agents/{id}/model", s.auth(s.putAgentModel))
+	mux.HandleFunc("PUT /api/agents/{id}/endpoint", s.auth(s.putAgentEndpoint))
+	mux.HandleFunc("DELETE /api/agents/{id}/endpoint", s.auth(s.deleteAgentEndpoint))
 	mux.HandleFunc("GET /api/agents/{id}/last-signin", s.auth(s.lastSignin))
 	mux.HandleFunc("POST /api/agents/{id}/inspect", s.auth(s.agentTool(false)))
 	mux.HandleFunc("POST /api/agents/{id}/reset", s.auth(s.agentTool(true)))

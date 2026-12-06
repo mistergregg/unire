@@ -78,6 +78,9 @@ type Options struct {
 	OnUsage   func(agent.AgentUsage)
 	// OnModel reports the model the agent says it is running, when its stream names it.
 	OnModel func(string)
+	// AgentEndpoint supplies the configured server URL and optional API key for
+	// endpoint-based agents (such as Ollama).
+	AgentEndpoint agent.EndpointConfig
 	// Files are copied into the sandbox before the agent starts: images the owner
 	// attached to the prompt, which names where they are.
 	Files []agent.File
@@ -186,6 +189,13 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 	if spec.Model != "" {
 		adapter = adapter.WithModel(spec.Model) // used by the one-shot commands and the live start
 	}
+	var agentEnv map[string]string
+	if ea, ok := adapter.(agent.EndpointAdapter); ok {
+		adapter = ea.WithEndpoint(opt.AgentEndpoint)
+		if env := adapter.(agent.EndpointAdapter).ExecEnv(); len(env) > 0 {
+			agentEnv = env
+		}
+	}
 	ref := newRef()
 	if _, err := adapter.Command(spec.Prompt, spec.Mode, ref); err != nil {
 		return res, err // fail before starting anything if the mode is unsupported
@@ -211,7 +221,7 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 		_ = sb.Stop(stopCtx)
 	}()
 
-	w := &worker{sb: sb, opt: opt, spec: spec}
+	w := &worker{sb: sb, opt: opt, spec: spec, agentEnv: agentEnv}
 
 	// Mounted local repos are owned by a different user than the sandbox
 	// user. A global setting is needed because git ignores per-command
@@ -322,7 +332,7 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 	out := &tail{}
 	capture := &textCapture{max: 1024 * 1024}
 	agentOpts := runner.ExecOpts{
-		Argv: argv, Dir: workspace, TTY: opt.Interactive,
+		Argv: argv, Env: agentEnv, Dir: workspace, TTY: opt.Interactive,
 		Stdout: io.MultiWriter(opt.Out, out, capture), Stderr: opt.Err,
 	}
 	// An agent that can be steered runs as a process that stays open, so the owner
@@ -463,6 +473,7 @@ type worker struct {
 	addedTokens map[string]string // their tokens, by directory
 	addedHeads  map[string]string // where each started
 	ad          agent.Adapter     // the agent that worked this turn, asked to fix a push that fails
+	agentEnv    map[string]string // optional env vars for endpoint-configured agents (never given to git)
 	ref         string            // its conversation
 	sb          runner.Sandbox
 	opt         Options
@@ -710,7 +721,7 @@ func (w *worker) rememberSession(ctx context.Context, ad agent.Adapter, spec ses
 func (w *worker) execFollowUp(ctx context.Context, ad agent.Adapter, spec session.Spec, ref, prompt, fresh string) error {
 	if argv, resumed := ad.FollowUp(prompt, spec.Mode, ref); resumed {
 		var errb bytes.Buffer
-		return w.sb.Exec(ctx, runner.ExecOpts{Argv: argv, Dir: workspace, Stdout: io.Discard, Stderr: &errb})
+		return w.sb.Exec(ctx, runner.ExecOpts{Argv: argv, Env: w.agentEnv, Dir: workspace, Stdout: io.Discard, Stderr: &errb})
 	}
 	w.mu.Lock()
 	conv := w.conv
@@ -736,7 +747,7 @@ func (w *worker) execFollowUp(ctx context.Context, ad agent.Adapter, spec sessio
 		return err
 	}
 	var errb bytes.Buffer
-	return w.sb.Exec(ctx, runner.ExecOpts{Argv: argv, Dir: workspace, Stdout: io.Discard, Stderr: &errb})
+	return w.sb.Exec(ctx, runner.ExecOpts{Argv: argv, Env: w.agentEnv, Dir: workspace, Stdout: io.Discard, Stderr: &errb})
 }
 
 func (w *worker) askAgentToRemember(ctx context.Context, ad agent.Adapter, spec session.Spec, ref string) (string, map[string]string, error) {

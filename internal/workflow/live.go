@@ -193,7 +193,7 @@ func (w *worker) runLiveProcess(ctx context.Context, argv []string, drv agent.Li
 	go func() {
 		defer close(exited)
 		defer safe.Recover("run the agent", func(e error) { execErr = e })
-		execErr = w.sb.Exec(execCtx, runner.ExecOpts{Argv: wrapped, Dir: workspace, Stdin: pr, Stdout: sw, Stderr: stderr})
+		execErr = w.sb.Exec(execCtx, runner.ExecOpts{Argv: wrapped, Env: w.agentEnv, Dir: workspace, Stdin: pr, Stdout: sw, Stderr: stderr})
 		_ = pr.Close() // anything still writing to the agent's input stops waiting
 	}()
 

@@ -131,7 +131,7 @@ main.wide { max-width: none; }
 @media (max-width: 800px) {
   .workspace { display: block; }
   .side {
-    position: static; height: auto; max-height: none; min-height: 100vh; border-right: none;
+    position: relative; height: auto; max-height: none; min-height: 0; border-right: none;
     width: 100% !important; min-width: 100% !important; max-width: 100% !important; flex: none !important;
   }
   .pane { padding: 12px 16px 24px; }

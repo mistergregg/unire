@@ -687,10 +687,56 @@ button.tiny:hover { color: var(--text); border-color: var(--muted); }
   stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
 }
 @media (max-width: 800px) {
-  .side { position: static; height: auto; max-height: none; min-height: 100vh; overflow: visible; border-right: none; display: flex; flex-direction: column; }
-  .side-list-wrap { flex: none; height: auto; min-height: auto; overflow: visible; }
-  .side-list { flex: none; height: auto; min-height: auto; overflow: visible; }
-  .side-nav { flex: none; margin-top: auto; padding-top: 16px; padding-bottom: 24px; }
+  /* The chat list is the whole screen. Pin Workspace under it, and scroll the
+     chats inside the list, instead of growing the page until Workspace is off
+     the bottom. An open chat still scrolls the page (the sidebar is hidden). */
+  html:has(.workspace:not([hidden]):not(.chat-open)),
+  body:has(.workspace:not([hidden]):not(.chat-open)) {
+    height: 100%;
+    overflow: hidden;
+  }
+  .workspace:not(.chat-open) {
+    height: 100vh;
+    height: 100dvh;
+    max-height: 100vh;
+    max-height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .workspace:not(.chat-open) .side {
+    position: relative;
+    height: 100%;
+    max-height: 100%;
+    min-height: 0;
+    overflow: hidden;
+    border-right: none;
+    display: flex;
+    flex-direction: column;
+  }
+  .workspace:not(.chat-open) .side > :not(.side-list-wrap):not(.side-nav) { flex: none; }
+  .workspace:not(.chat-open) .side-list-wrap {
+    flex: 1 1 0;
+    height: auto;
+    min-height: min(120px, 30dvh);
+    overflow: hidden;
+  }
+  .workspace:not(.chat-open) .side-list {
+    flex: 1 1 0;
+    height: auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .workspace:not(.chat-open) .side-nav {
+    flex: 0 1 auto;
+    min-height: 0;
+    margin-top: 0;
+    max-height: 46dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-top: 8px;
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+  }
 }
 
 @media (max-width: 1100px) {

@@ -567,6 +567,10 @@
           <span class="settings-tab-icon" data-icon="box" aria-hidden="true"></span>
           <span>Sandboxes &amp; Network</span>
         </button>
+        <button type="button" role="tab" id="settings-tab-addons" class="settings-tab" data-settings-tab="addons" aria-selected="false" aria-controls="settings-pane-addons">
+          <span class="settings-tab-icon" data-icon="layers" aria-hidden="true"></span>
+          <span>Add-ons</span>
+        </button>
         <button type="button" role="tab" id="settings-tab-account" class="settings-tab" data-settings-tab="account" aria-selected="false" aria-controls="settings-pane-account">
           <span class="settings-tab-icon" data-icon="shield" aria-hidden="true"></span>
           <span>Account &amp; Security</span>
@@ -684,39 +688,6 @@
 
         <div class="card">
           <div class="card-head">
-            <span class="icon-tile sm" data-icon="layers"></span>
-            <div class="grow"><h2>Add-ons</h2><p class="muted">Tools for the sandbox and skills for the agent. Tick any mix: Unire builds one image with the tools on this server, and each agent gets the skills to open when the work needs them.</p></div>
-          </div>
-          <form id="addon-form" autocomplete="off">
-            <div id="addon-list" class="setting-rows"></div>
-            <pre id="addon-log" class="addon-log" hidden></pre>
-            <div class="setting-form-actions">
-              <p id="addon-image" class="muted small"></p>
-              <button class="primary" type="submit" id="addon-submit">Save</button>
-            </div>
-          </form>
-          <p class="muted small addon-help">An add-on gives the sandbox tools and gives the agent a skill it opens when the work needs it. Install scripts run as root, so only add sources you trust.</p>
-          <div class="addon-sources">
-            <h3 class="addon-group-title">Sources</h3>
-            <div id="addon-src-list" class="stack"></div>
-            <form id="addon-src-form" class="addon-src-form" autocomplete="off">
-              <select id="addon-src-server" aria-label="Git server" hidden></select>
-              <input id="addon-src-repo" required placeholder="owner/repo" spellcheck="false" autocapitalize="off" aria-label="Source repository (owner/repo)">
-              <button type="submit" id="addon-src-add">Add source</button>
-            </form>
-          </div>
-          <div class="addon-cleanup">
-            <div class="grow">
-              <h3 class="addon-group-title">Clean up</h3>
-              <p class="muted small">Deletes old add-on downloads and sandbox images. For each, the one in use and the two before it are kept.</p>
-              <p id="addon-cleanup-result" class="small" hidden></p>
-            </div>
-            <button type="button" id="addon-cleanup">Clean up</button>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-head">
             <span class="icon-tile sm" data-icon="clock"></span>
             <div class="grow"><h2>Limits</h2><p class="muted">Stop runaway runs and keep the database and disk from growing for ever.</p></div>
           </div>
@@ -765,6 +736,58 @@
               <button class="primary" type="submit" id="net-submit">Save</button>
             </div>
           </form>
+        </div>
+      </div>
+
+      <div id="settings-pane-addons" class="settings-pane" role="tabpanel" aria-labelledby="settings-tab-addons" hidden>
+        <div class="card">
+          <div class="card-head">
+            <span class="icon-tile sm" data-icon="layers"></span>
+            <div class="grow"><h2>Add-ons</h2><p class="muted">Tools for the sandbox and skills for the agent. Tick any mix: Unire builds one image with the tools on this server, and each agent gets the skills to open when the work needs them.</p></div>
+          </div>
+          <form id="addon-form" autocomplete="off">
+            <div id="addon-toolbar" class="addon-toolbar" hidden>
+              <input id="addon-search" type="search" class="addon-search" placeholder="Filter add-ons…" aria-label="Filter add-ons" autocomplete="off">
+              <div class="segmented addon-state-filter" role="tablist" aria-label="Filter add-ons by state">
+                <button type="button" class="seg-btn active" data-addon-state="all" role="tab" aria-selected="true">All <span id="addon-count-all" class="addon-filter-count">0</span></button>
+                <button type="button" class="seg-btn" data-addon-state="enabled" role="tab" aria-selected="false">Enabled <span id="addon-count-on" class="addon-filter-count">0</span></button>
+              </div>
+              <select id="addon-source-filter" class="addon-source-filter" aria-label="Filter add-ons by source" hidden></select>
+            </div>
+            <div id="addon-list" class="addon-list" role="list"></div>
+            <p id="addon-filter-empty" class="muted small addon-empty" hidden>No add-ons match this filter.</p>
+            <pre id="addon-log" class="addon-log" hidden></pre>
+            <div class="setting-form-actions">
+              <p id="addon-image" class="muted small"></p>
+              <button class="primary" type="submit" id="addon-submit">Save</button>
+            </div>
+          </form>
+          <p class="muted small addon-help">An add-on gives the sandbox tools and gives the agent a skill it opens when the work needs it. Install scripts run as root, so only add sources you trust.</p>
+        </div>
+
+        <div class="card addon-sources">
+          <div class="card-head">
+            <span class="icon-tile sm" data-icon="git"></span>
+            <div class="grow"><h2>Sources</h2><p class="muted">Git repositories that provide add-ons. New sources are fetched when added and can be updated anytime.</p></div>
+          </div>
+          <div id="addon-src-list" class="stack"></div>
+          <form id="addon-src-form" class="addon-src-form" autocomplete="off">
+            <select id="addon-src-server" aria-label="Git server" hidden></select>
+            <input id="addon-src-repo" required placeholder="owner/repo" spellcheck="false" autocapitalize="off" aria-label="Source repository (owner/repo)">
+            <button type="submit" id="addon-src-add">Add source</button>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="addon-cleanup">
+            <span class="icon-tile sm" data-icon="box"></span>
+            <div class="grow">
+              <h2 class="addon-cleanup-title">Clean up</h2>
+              <p class="muted small">Deletes old add-on downloads and sandbox images. For each, the one in use and the two before it are kept.</p>
+              <p id="addon-cleanup-result" class="small" hidden></p>
+            </div>
+            <button type="button" id="addon-cleanup">Clean up</button>
+          </div>
         </div>
       </div>
 

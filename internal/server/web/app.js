@@ -133,6 +133,7 @@ function setViewHash(hash) {
 }
 function show(name) {
   currentView = name;
+  if (name !== "settings") clearTimeout(addonPoll);
   if (name !== "auth" && typeof startAttention === "function") startAttention();
   if (TAB_OF[name] !== "sessions" && typeof clearSelectedSession === "function") clearSelectedSession();
   for (const v of VIEWS) $("view-" + v).hidden = v !== name;
@@ -187,7 +188,7 @@ async function navigateHash() {
   if (rm) {
     try { return await openRepoMemory(decodeURIComponent(rm[1])); } catch (_) {}
   }
-  const sm = /^#settings(?:\/(general|sandboxes|account))?$/.exec(h);
+  const sm = /^#settings(?:\/(general|sandboxes|addons|account))?$/.exec(h);
   if (sm) return await openSettings(sm[1] || "general");
   const byHash = {
     "#new": openNew, "#prs": openPullsOverview, "#automations": openAutomations, "#agents": openAgents,
@@ -429,7 +430,7 @@ if ($("scheme-picker")) {
   });
 }
 
-const SETTINGS_TABS = ["general", "sandboxes", "account"];
+const SETTINGS_TABS = ["general", "sandboxes", "addons", "account"];
 let activeSettingsTab = "general";
 
 function selectSettingsTab(tab, updateHash) {
@@ -443,6 +444,10 @@ function selectSettingsTab(tab, updateHash) {
   for (const id of SETTINGS_TABS) {
     const pane = $("settings-pane-" + id);
     if (pane) pane.hidden = id !== next;
+  }
+  if (next !== "addons") clearTimeout(addonPoll);
+  else if (addonBuilding && currentView === "settings") {
+    api("GET", "/api/addons").then((x) => fillAddons(x, true)).catch(() => {});
   }
   if (updateHash && currentView === "settings") {
     setViewHash(next === "general" ? "settings" : "settings/" + next);
@@ -501,31 +506,76 @@ $("sb-form").addEventListener("submit", (e) => {
 });
 
 // Add-ons: tools for the sandbox and skills for the agent (see docs/addons.md).
-// They all come from sources, git repos the owner adds; the list is grouped by
-// source. Tick any mix: Unire builds one sandbox image with their tools on this
-// host and gives the agent their skills.
+// They all come from sources, git repos the owner adds. Tick any mix: Unire
+// builds one sandbox image with their tools on this host and gives the agent
+// their skills.
 let addonPoll = null;
+let addonBuilding = false;
 let addonServers = [];
-// keep: re-render without losing ticks the owner has not saved yet.
+let addonStateFilter = "all";
+
+function applyAddonFilters() {
+  const listEl = $("addon-list");
+  if (!listEl) return;
+  const rows = [...listEl.querySelectorAll(".addon-row")];
+  const q = ($("addon-search") ? $("addon-search").value : "").trim().toLowerCase();
+  const srcFilter = $("addon-source-filter") ? $("addon-source-filter").value : "";
+  let enabledCount = 0;
+  let visibleCount = 0;
+  for (const row of rows) {
+    const box = row.querySelector("[data-addon]");
+    const isChecked = Boolean(box && box.checked);
+    if (isChecked) enabledCount++;
+    row.classList.toggle("is-enabled", isChecked);
+    const matchesState = addonStateFilter !== "enabled" || isChecked;
+    const matchesSource = !srcFilter || (row.dataset.addonSource || "") === srcFilter;
+    const matchesQuery = !q || (row.dataset.addonText || "").includes(q);
+    const showRow = matchesState && matchesSource && matchesQuery;
+    row.hidden = !showRow;
+    if (showRow) visibleCount++;
+  }
+  if ($("addon-count-all")) $("addon-count-all").textContent = String(rows.length);
+  if ($("addon-count-on")) $("addon-count-on").textContent = String(enabledCount);
+  if ($("addon-filter-empty")) $("addon-filter-empty").hidden = rows.length === 0 || visibleCount > 0;
+}
+
+// keep: re-render without losing ticks or expanded details the owner has open.
 function fillAddons(r, keep) {
   const addons = r.addons || [];
   const ticked = {};
-  if (keep) document.querySelectorAll("[data-addon]").forEach((b) => { ticked[b.dataset.addon] = b.checked; });
-  const groups = [];
-  for (const s of r.sources || []) if (!groups.includes(s.repo)) groups.push(s.repo);
-  for (const a of addons) if (!groups.includes(a.source || "")) groups.push(a.source || "");
-  const rows = [];
-  for (const g of groups) {
-    const list = addons.filter((a) => (a.source || "") === g);
-    if (!list.length) continue;
-    if (g) rows.push(el("h3", { class: "addon-group-title" }, g));
-    rows.push(...list.map((a) => addonRow(a, ticked)));
+  const expanded = {};
+  if (keep) {
+    document.querySelectorAll("[data-addon]").forEach((b) => { ticked[b.dataset.addon] = b.checked; });
+    document.querySelectorAll("#addon-list .addon-row.open").forEach((row) => { expanded[row.dataset.addonId] = true; });
   }
-  if (!rows.length) rows.push(el("p", { class: "muted small" }, "No add-ons yet. Add a source below, for example mistergregg/unire-addons for 3D printing and electronics."));
-  $("addon-list").replaceChildren(...rows);
+  const sources = [];
+  for (const s of r.sources || []) if (s.repo && !sources.includes(s.repo)) sources.push(s.repo);
+  for (const a of addons) if (a.source && !sources.includes(a.source)) sources.push(a.source);
+
+  const srcPick = $("addon-source-filter");
+  if (srcPick) {
+    const prev = srcPick.value;
+    srcPick.replaceChildren(
+      el("option", { value: "" }, "All sources"),
+      ...sources.map((s) => el("option", { value: s }, s)),
+    );
+    srcPick.value = sources.includes(prev) ? prev : "";
+    srcPick.hidden = sources.length <= 1;
+  }
+
+  if ($("addon-toolbar")) $("addon-toolbar").hidden = addons.length === 0;
+  if (addons.length) {
+    $("addon-list").replaceChildren(...addons.map((a) => addonRow(a, ticked, expanded)));
+  } else {
+    $("addon-list").replaceChildren(el("p", { class: "muted small addon-list-empty" },
+      "No add-ons yet. Add a source below, for example mistergregg/unire-addons for 3D printing and electronics."));
+  }
+  applyAddonFilters();
+
   fillAddonSources(r);
   const on = addons.filter((a) => a.enabled).map((a) => a.name);
   const b = r.build;
+  addonBuilding = Boolean(b && b.state === "building");
   let text = "No add-ons: chats run in " + r.base + ".";
   if (on.length && !b) text = "Chats get " + on.join(" + ") + ". The image is built on this server when you save or at the next chat (the first build takes several minutes).";
   else if (b && b.state === "building") text = "Building the image with " + on.join(" + ") + " on this server, started " + new Date(b.started).toLocaleTimeString() + ". Chats started now wait for it.";
@@ -536,25 +586,87 @@ function fillAddons(r, keep) {
   log.hidden = !(b && b.log && b.state !== "ready");
   log.textContent = b && b.log ? b.log.split("\n").slice(-12).join("\n") : "";
   clearTimeout(addonPoll);
-  if (b && b.state === "building" && activeSettingsTab === "sandboxes") {
+  if (addonBuilding && currentView === "settings" && activeSettingsTab === "addons") {
     addonPoll = setTimeout(() => api("GET", "/api/addons").then((x) => fillAddons(x, true)).catch(() => {}), 5000);
   }
 }
 
-// One add-on: tick box, name, summary, size or "skill only", and the install
-// script (it runs as root in the image build) so it can be read before ticking.
-function addonRow(a, ticked) {
+// One add-on: compact list row with a toggle switch and expandable details
+// (full summary, source/id, and the root-run install script).
+function addonRow(a, ticked, expanded) {
+  const isOpen = Boolean(expanded && expanded[a.id]);
   const box = el("input", { type: "checkbox", id: "addon-on-" + a.id, "data-addon": a.id, "aria-label": a.name });
   box.checked = a.id in ticked ? ticked[a.id] : a.enabled;
-  const title = el("div", { class: "addon-title" },
-    el("label", { class: "setting-row-title setting-row-label", for: "addon-on-" + a.id }, a.name));
-  if (a.skillOnly) title.append(el("span", { class: "badge" }, "skill only"));
-  const info = el("div", { class: "grow" }, title,
-    el("p", { class: "setting-row-desc muted" }, (a.summary || "") + (a.size && !a.skillOnly ? " (" + a.size + ")" : "")));
-  if (a.install) info.append(el("details", { class: "addon-install" }, el("summary", {}, "Install script"), el("pre", {}, a.install)));
-  return el("div", { class: "setting-row setting-row-inline" },
-    el("div", { class: "setting-row-info" }, info),
-    el("div", { class: "setting-row-control" }, box));
+
+  const head = el("div", { class: "addon-row-head" },
+    el("span", { class: "addon-row-name" }, a.name));
+  if (a.skillOnly) head.append(el("span", { class: "badge" }, "skill only"));
+  else if (a.size) head.append(el("span", { class: "addon-row-meta" }, a.size));
+  if (a.source) head.append(el("span", { class: "addon-row-source" }, a.source));
+
+  const info = el("div", { class: "addon-row-info" }, head);
+  if (a.summary) info.append(el("div", { class: "addon-row-summary" }, a.summary));
+
+  const toggleBtn = el("button", {
+    type: "button",
+    class: "addon-row-toggle",
+    "aria-expanded": String(isOpen),
+  }, el("span", { class: "addon-chevron", "aria-hidden": "true" }), info);
+
+  const metaBits = [el("span", {}, "ID: ", el("code", {}, a.id))];
+  if (a.source) metaBits.push(el("span", {}, "Source: " + a.source));
+  if (a.skillOnly) metaBits.push(el("span", {}, "Skill only (no image build)"));
+  else if (a.size) metaBits.push(el("span", {}, "Size: " + a.size));
+
+  const details = el("div", { class: "addon-row-details" });
+  details.hidden = !isOpen;
+  if (a.summary) details.append(el("p", { class: "addon-row-details-desc" }, a.summary));
+  details.append(el("div", { class: "addon-row-details-meta" }, ...metaBits));
+  if (a.install) {
+    details.append(
+      el("div", { class: "addon-install-head" },
+        el("span", {}, "Install script"),
+        el("span", { class: "muted" }, "Runs as root during image build")),
+      el("pre", { class: "addon-install-code" }, a.install));
+  }
+
+  const row = el("div", {
+    class: "addon-row" + (box.checked ? " is-enabled" : "") + (isOpen ? " open" : ""),
+    role: "listitem",
+    "data-addon-id": a.id,
+    "data-addon-source": a.source || "",
+    "data-addon-text": [a.name, a.id, a.summary || "", a.source || ""].join(" ").toLowerCase(),
+  },
+    el("div", { class: "addon-row-main" },
+      toggleBtn,
+      el("div", { class: "addon-row-control" }, box)),
+    details);
+
+  toggleBtn.addEventListener("click", () => {
+    const next = !row.classList.contains("open");
+    row.classList.toggle("open", next);
+    details.hidden = !next;
+    toggleBtn.setAttribute("aria-expanded", String(next));
+  });
+  box.addEventListener("change", applyAddonFilters);
+  return row;
+}
+
+if ($("addon-search")) $("addon-search").addEventListener("input", applyAddonFilters);
+if ($("addon-source-filter")) $("addon-source-filter").addEventListener("change", applyAddonFilters);
+const addonStateBar = document.querySelector(".addon-state-filter");
+if (addonStateBar) {
+  addonStateBar.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-addon-state]");
+    if (!btn) return;
+    addonStateFilter = btn.dataset.addonState || "all";
+    addonStateBar.querySelectorAll("[data-addon-state]").forEach((b) => {
+      const active = b === btn;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-selected", String(active));
+    });
+    applyAddonFilters();
+  });
 }
 
 function fillAddonSources(r) {

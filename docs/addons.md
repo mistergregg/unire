@@ -1,6 +1,6 @@
 # Add-ons
 
-Settings, Sandboxes & Network, **Add-ons** turns on extra tool sets for the sandbox. Add-ons are independent: tick any mix and chats get all of them together.
+Settings, **Add-ons** turns on extra tool sets for the sandbox. Add-ons are independent: tick any mix and chats get all of them together.
 
 An add-on can give two things: **tools** in the sandbox (its `install.sh`, run when the image is built), and a **skill** for the agent (its `SKILL.md`), which the agent opens by itself when the work needs it. A folder with only a `SKILL.md` is a skill-only add-on: it needs no image build.
 
@@ -25,13 +25,13 @@ The first build needs internet access from the Docker host (Debian packages and 
 
 ## Sources
 
-**Sources** in the same card are repos of add-ons. The default source, `mistergregg/unire-addons`, is always there: it is read from github.com without a token (it is public), downloaded when Unire starts if it is not here yet, and cannot be removed. Others are repos on one of your git servers. Unire downloads a source through the git server's API (GitHub, Gitea or GitLab), keeps it under `<data>/addon-sources/` pinned to the commit it fetched, and lists its add-ons. **Update** fetches the newest commit; **Remove** drops the source and turns its add-ons off.
+**Sources** in Settings, **Add-ons** are repos of add-ons. The default source, `mistergregg/unire-addons`, is always there: it is read from github.com without a token (it is public), downloaded when Unire starts if it is not here yet, and cannot be removed. Others are repos on one of your git servers. Unire downloads a source through the git server's API (GitHub, Gitea or GitLab), keeps it under `<data>/addon-sources/` pinned to the commit it fetched, and lists its add-ons. **Update** fetches the newest commit; **Remove** drops the source and turns its add-ons off.
 
 - An add-on is any folder in the repo with a `SKILL.md`, or with an `install.sh` and an `addon.json`. Its folder name is its id, so plain skill repos (`.github/skills/<id>/SKILL.md`) work as they are.
 - If two sources have an add-on with the same id, the first one added wins and the other is listed as skipped.
 - If the git server answers "not found" or refuses, the message says to check the token: a GitHub fine-grained token only sees the repos picked for it (Repository access), and needs Contents set to read.
 - **Clean up** deletes old downloads and old add-on images: for each source, the download in use and the two before it are kept (downloads of removed sources go); of the add-on images, the one for the add-ons that are on and the two newest others are kept. An image a running chat uses is kept and reported. It says how much space it freed (for images, measured with `docker system df`, since they share most of their layers).
-- `install.sh` runs as root in the image build, so only add sources you trust. Each add-on's install script is shown in the card before you turn it on.
+- `install.sh` runs as root in the image build, so only add sources you trust. Each add-on's install script is shown in its row details before you turn it on.
 
 The folder format:
 

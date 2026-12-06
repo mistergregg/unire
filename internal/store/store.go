@@ -274,6 +274,13 @@ var migrations = []string{
 		reopened    INTEGER NOT NULL DEFAULT 0
 	);
 	CREATE INDEX app_errors_by_seen ON app_errors (last_seen);`,
+	// 23: when the owner last looked at each chat (keyed by its first turn), so a chat that finished since
+	// shows as unviewed. Existing chats count as seen now, so nothing old lights up.
+	`CREATE TABLE chat_views (
+		root_id   TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+		viewed_at INTEGER NOT NULL
+	);
+	INSERT INTO chat_views (root_id, viewed_at) SELECT id, CAST(strftime('%s', 'now') AS INTEGER) FROM sessions;`,
 }
 
 // DBFileName is the database file inside the data directory.

@@ -113,6 +113,10 @@ a.side-item { color: inherit; text-decoration: none; }
 .side-item.needs .dot { background: var(--warn); opacity: 1; animation: pulse 1.2s ease-out infinite; }
 .side-item.done .dot { background: var(--ok); opacity: .85; }
 .side-item.failed .dot { background: var(--danger); opacity: 1; }
+/* Finished since you last looked: a bigger dot with a ring, and a bold name. */
+.side-item.unviewed .dot { width: 9px; height: 9px; margin-top: 5px; margin-left: -1px; opacity: 1; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent); }
+.side-item.unviewed .name { font-weight: 700; }
+.side-item.unviewed .when { color: var(--text); font-weight: 600; }
 .side-item.live::before { display: none; }
 .side-item .name { font-size: 13.5px; font-weight: 500; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-item.selected .name { font-weight: 600; }
@@ -137,6 +141,11 @@ a.side-item { color: inherit; text-decoration: none; }
 .side-filter-btn.active {
   color: var(--text); background: var(--panel-subtle); border-color: var(--line); font-weight: 600;
 }
+.side-mark-read {
+  margin-left: auto; align-self: center; background: transparent; border: 0; box-shadow: none; padding: 2px 4px;
+  font-size: 11px; color: var(--muted); cursor: pointer; min-height: 22px;
+}
+.side-mark-read:hover { color: var(--text); text-decoration: underline; }
 .side-filter-btn .tab-badge {
   padding: 0 4px; min-width: 14px; height: 14px; font-size: 9.5px;
 }

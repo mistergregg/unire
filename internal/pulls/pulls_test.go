@@ -42,20 +42,21 @@ func (f *fakeGitea) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Every pull request answers like number 4.
 	lookup := regexp.MustCompile(`/(pulls|issues)/d+`).ReplaceAllString(key, "/$1/4")
 	routes := map[string]string{
-		"GET /api/v1/repos/o/r":                          `{"default_branch":"main"}`,
-		"GET /api/v1/repos/o/r/branches/main":            `{"commit":{"id":"mainsha"}}`,
-		"GET /api/v1/repos/o/r/branches/release/1.2":     `{"commit":{"id":"relbasesha"}}`,
-		"GET /api/v1/repos/o/r/branches/agent/x":         `{"commit":{"id":"headsha"}}`,
-		"GET /api/v1/repos/o/r/branches/agent/x-release": `{"commit":{"id":"relsha"}}`,
-		"GET /api/v1/repos/o/r/branches/agent/x-run":     `{"commit":{"id":"runsha"}}`,
-		"GET /api/v1/repos/o/r/pulls":                    `[]`,
-		"POST /api/v1/repos/o/r/pulls":                   pr,
-		"GET /api/v1/repos/o/r/pulls/4":                  pr,
-		"GET /api/v1/repos/o/r/commits/abc/status":       `{"statuses":[{"context":"build","status":"failure","target_url":"http://git/b"}]}`,
-		"GET /api/v1/repos/o/r/issues/4/comments":        `[{"id":1,"body":"please add a test","user":{"login":"amy"},"created_at":"2026-01-02T00:00:00Z"}]`,
-		"GET /api/v1/repos/o/r/pulls/4/reviews":          `[]`,
-		"POST /api/v1/repos/o/r/issues/4/comments":       `{}`,
-		"PATCH /api/v1/repos/o/r/pulls/4":                `{}`,
+		"GET /api/v1/repos/o/r":                             `{"default_branch":"main"}`,
+		"GET /api/v1/repos/o/r/branches/main":               `{"commit":{"id":"mainsha"}}`,
+		"GET /api/v1/repos/o/r/branches/release/1.2":        `{"commit":{"id":"relbasesha"}}`,
+		"GET /api/v1/repos/o/r/branches/agent/x":            `{"commit":{"id":"headsha"}}`,
+		"GET /api/v1/repos/o/r/branches/agent/x-release":    `{"commit":{"id":"relsha"}}`,
+		"GET /api/v1/repos/o/r/branches/agent/x-run":        `{"commit":{"id":"runsha"}}`,
+		"GET /api/v1/repos/o/r/branches/feat/add-dark-mode": `{"commit":{"id":"darksha"}}`,
+		"GET /api/v1/repos/o/r/pulls":                       `[]`,
+		"POST /api/v1/repos/o/r/pulls":                      pr,
+		"GET /api/v1/repos/o/r/pulls/4":                     pr,
+		"GET /api/v1/repos/o/r/commits/abc/status":          `{"statuses":[{"context":"build","status":"failure","target_url":"http://git/b"}]}`,
+		"GET /api/v1/repos/o/r/issues/4/comments":           `[{"id":1,"body":"please add a test","user":{"login":"amy"},"created_at":"2026-01-02T00:00:00Z"}]`,
+		"GET /api/v1/repos/o/r/pulls/4/reviews":             `[]`,
+		"POST /api/v1/repos/o/r/issues/4/comments":          `{}`,
+		"PATCH /api/v1/repos/o/r/pulls/4":                   `{}`,
 	}
 	f.mu.Lock()
 	gone := f.missing[lookup]
@@ -537,5 +538,35 @@ func TestDismissedProposalStaysHiddenUntilANewTurnPushes(t *testing.T) {
 	thread, _ = st.Thread("s1")
 	if props, err := svc.Proposals(ctx, thread); err != nil || len(props) != 1 {
 		t.Fatalf("after new push = %+v, %v", props, err)
+	}
+}
+
+func TestMultiTaskProposalsKeepTheirOwnTitles(t *testing.T) {
+	svc, thread, api := setup(t)
+	st := svc.Store
+	api.mu.Lock()
+	api.missing = map[string]bool{}
+	api.mu.Unlock()
+
+	nt, err := st.NewTask("Add dark mode", "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateSession(store.Session{ID: "s2", ParentID: "s1", Task: "Fix the login", TaskID: nt.ID, Agent: "claude", Mode: "hands-off", Prompt: "dark mode", Branch: "feat/add-dark-mode", Repos: thread[0].Repos}); err != nil {
+		t.Fatal(err)
+	}
+	st.AddEvent("s2", "log", "r: pushed feat/add-dark-mode")
+	st.AddEvent("s2", "prtitle", "Add dark mode toggle")
+	thread, _ = st.Thread("s1")
+
+	props, err := svc.Proposals(context.Background(), thread)
+	if err != nil || len(props) != 2 {
+		t.Fatalf("proposals = %+v, %v", props, err)
+	}
+	if props[0].Branch != "agent/x" || props[0].Title != "Fix the login redirect" {
+		t.Errorf("first proposal should keep its own title: %+v", props[0])
+	}
+	if props[1].Branch != "feat/add-dark-mode" || props[1].Title != "Add dark mode toggle" {
+		t.Errorf("second proposal = %+v", props[1])
 	}
 }

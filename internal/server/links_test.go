@@ -42,7 +42,7 @@ func TestANewChatCanStartFromTheStateOfAnotherOne(t *testing.T) {
 	}
 	for _, r := range repos {
 		m := r.(map[string]any)
-		if m["base"] == "" || !strings.HasPrefix(m["base"].(string), "agent/claude/") {
+		if m["base"] == "" || !strings.HasPrefix(m["base"].(string), "feat/") {
 			t.Errorf("the new chat starts from the branch that was pushed: %v", m)
 		}
 	}
@@ -57,7 +57,7 @@ func TestANewChatCanStartFromTheStateOfAnotherOne(t *testing.T) {
 	bid := b["id"].(string)
 	e.waitStatus(bid, "done")
 	sent := e.sentToAgent()
-	for _, want := range []string{"started from another conversation", "why is the app slow", "I found the slow query", "the work is on branch agent/claude/", "now add caching to it"} {
+	for _, want := range []string{"started from another conversation", "why is the app slow", "I found the slow query", "the work is on branch feat/", "now add caching to it"} {
 		if !strings.Contains(sent, want) {
 			t.Errorf("the new agent was not told %q:\n%s", want, sent)
 		}

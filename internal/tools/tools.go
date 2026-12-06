@@ -22,11 +22,11 @@ type Tool struct {
 	Usage string // what the agent is told: the command and when to use it
 }
 
-// Name lets the agent give the conversation a title. Only the title changes:
-// the branch was named when the session started.
+// Name lets the agent give the conversation a title (and, before the first
+// push, a clean branch name).
 var Name = Tool{
 	Name:  "name",
-	Usage: `unire name "<title>" - give this conversation a short title (under 60 characters) that says what the task is. Run it once, early, so the chat shows a clean title instead of what was typed.`,
+	Usage: `unire name "<title>" - give this conversation a short title (under 60 characters) that says what the task is. Run it once, early, so the chat and its branch get a clean name instead of what was typed.`,
 }
 
 // ForNewConversation is the tool set for the first message of a conversation.

@@ -200,7 +200,7 @@ func TestRunRecordsLogAndScrubsToken(t *testing.T) {
 	}
 	m.Wait()
 	got, _, _ := st.Session(x.ID)
-	if got.Status != store.StatusDone || got.Branch != "agent/claude/demo" {
+	if got.Status != store.StatusDone || got.Branch != "feat/demo" {
 		t.Fatalf("session = %+v", got)
 	}
 	log := logText(st, x.ID)
@@ -878,7 +878,7 @@ func TestTwoChatsOnTheSameRepoGetDifferentBranches(t *testing.T) {
 	c, _ := m.Start(r)
 	m.Wait()
 	got := []string{a.Branch, b.Branch, c.Branch}
-	want := []string{"agent/claude/fix-the-bug", "agent/claude/fix-the-bug-2", "agent/claude/fix-the-bug-3"}
+	want := []string{"fix/fix-the-bug", "fix/fix-the-bug-2", "fix/fix-the-bug-3"}
 	for i := range want {
 		if got[i] != want[i] {
 			t.Errorf("branches = %v, want %v", got, want)
@@ -1162,4 +1162,21 @@ func (f *fakeSandbox) shouldPanic(where string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.panicOn == where
+}
+
+func TestUnpushedBranchIsRenamedFromCleanTitleBeforePush(t *testing.T) {
+	sb := &fakeSandbox{outFiles: map[string]string{tools.Dir + "/name": "Fix login redirect\n"}}
+	m, st := setup(t, sb)
+
+	r := req("")
+	r.Task = "I was thinking we should look into why login fails sometimes"
+	first, err := m.Start(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Wait()
+	got, _, _ := st.Session(first.ID)
+	if got.Branch != "fix/fix-login-redirect" {
+		t.Fatalf("branch = %q, want fix/fix-login-redirect", got.Branch)
+	}
 }

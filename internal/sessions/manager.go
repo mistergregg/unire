@@ -3,6 +3,7 @@
 package sessions
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -92,7 +93,10 @@ type Request struct {
 	Memory                           bool        // give the agent project memory and save what it learns
 	Repos                            []Repo
 	Parent                           string       // the session this one continues (a reply), or empty
-	Branch                           string       // the branch to continue on (a reply, same agent); empty means a new, unused one
+	Branch                           string       // the branch to continue on (a reply); empty means a new, unused one
+	BranchTitle                      string       // optional task title used to name a new branch while keeping Task as the chat title
+	Label                            string       // optional task label used to choose the branch type prefix
+	FreshBranch                      bool         // start Branch from the repo's base branch even if the workspace already has repos
 	Preamble                         string       // told to the agent before the prompt; not shown as part of what the owner wrote
 	Notes                            []string     // lines for the activity log (for example why repos were picked)
 	Resume                           string       // the agent's own conversation to carry on (a reply by the same agent)
@@ -188,11 +192,11 @@ func (m *Manager) Start(req Request) (store.Session, error) {
 	}
 	note := attachNote(saved) // the agent is told where the images are; the owner's words are kept as written
 	used := map[string]bool{}
-	spec := session.Spec{ID: id, Task: req.Task, Agent: req.Agent, Model: req.Model, Prompt: req.Preamble + req.Prompt + note, Mode: req.Mode}
+	spec := session.Spec{ID: id, Task: req.Task, Agent: req.Agent, Model: req.Model, Prompt: req.Preamble + req.Prompt + note, Mode: req.Mode, Label: req.Label, FreshBranch: req.FreshBranch}
 	if req.Branch != "" {
 		spec.BranchName = req.Branch
 	} else {
-		spec.BranchName = m.freeBranch(spec)
+		spec.BranchName = m.freeBranchFor(req.Label, cmp.Or(req.BranchTitle, req.Task), "")
 	}
 	tokens := map[string]string{}
 	var refs []store.RepoRef
@@ -362,6 +366,25 @@ func (m *Manager) run(ctx context.Context, j job) {
 	wo.Resume, wo.Fallback = j.resume, j.fallback
 	wo.Skills = cfg.Skills
 	wo.Files = j.files
+	if !m.branchPushed(j.root, spec.Branch()) {
+		wo.PickBranch = func(title, current string) string {
+			if m.branchPushed(j.root, current) {
+				return current
+			}
+			base := session.BranchName(j.spec.Label, title)
+			if current == base || hasNumericSuffix(current, base) {
+				return current
+			}
+			picked := m.freeBranchFor(j.spec.Label, title, j.spec.ID)
+			if picked == current {
+				return current
+			}
+			if m.st.SetSessionBranch(j.spec.ID, picked) != nil {
+				return current
+			}
+			return picked
+		}
+	}
 	var lastModel atomic.Value
 	wo.OnModel = func(model string) {
 		if prev, _ := lastModel.Swap(model).(string); prev != model {
@@ -653,8 +676,14 @@ func (m *Manager) saveMemory(j *job, res workflow.Result, runErr error) {
 		m.applyName(*j, res.Name)
 	}
 	task := j.spec.Task
-	if rec, ok, _ := m.st.Session(j.spec.ID); ok && rec.Task != "" {
-		task = rec.Task
+	branch := j.spec.Branch()
+	if rec, ok, _ := m.st.Session(j.spec.ID); ok {
+		if rec.Task != "" {
+			task = rec.Task
+		}
+		if rec.Branch != "" {
+			branch = rec.Branch
+		}
 	}
 	status := store.StatusDone
 	if runErr != nil {
@@ -666,7 +695,7 @@ func (m *Manager) saveMemory(j *job, res workflow.Result, runErr error) {
 		keys = append(keys, store.RepoKey(ref))
 	}
 	err := m.st.SaveSummary(store.Summary{
-		SessionID: j.spec.ID, Task: task, Agent: j.spec.Agent, Branch: j.spec.Branch(),
+		SessionID: j.spec.ID, Task: task, Agent: j.spec.Agent, Branch: branch,
 		Status: status, Summary: res.Summary, Source: res.SummarySource, Repos: keys,
 	})
 	if err != nil {
@@ -787,21 +816,61 @@ func (w *logWriter) emit(line string) {
 	_ = w.st.AddEvent(w.id, w.kind, line)
 }
 
-// freeBranch is the branch name for a new conversation: the usual
-// agent/<agent>/<task>, with -2, -3 ... added if another conversation already
-// uses it, so two chats can work on the same repo at once and each gets its own
-// branch (and its own pull request).
-func (m *Manager) freeBranch(spec session.Spec) string {
-	base := spec.Branch()
+// freeBranchFor picks a branch name for a task (<type>/<slug>), adding -2, -3 ...
+// if another conversation or pull request already uses it.
+func (m *Manager) freeBranchFor(label, title, excludeID string) string {
+	base := session.BranchName(label, title)
 	name := base
 	for n := 2; n < 1000; n++ {
-		taken, err := m.st.BranchTaken(name)
+		taken, err := m.st.BranchTakenExcept(name, excludeID)
 		if err != nil || !taken {
 			return name
 		}
 		name = fmt.Sprintf("%s-%d", base, n)
 	}
 	return name
+}
+
+func (m *Manager) branchPushed(rootID, branch string) bool {
+	if prs, err := m.st.PullRequests(rootID); err == nil {
+		for _, pr := range prs {
+			if pr.Branch == branch {
+				return true
+			}
+		}
+	}
+	thread, err := m.st.Thread(rootID)
+	if err != nil {
+		return false
+	}
+	for _, t := range thread {
+		if t.Branch != branch {
+			continue
+		}
+		events, err := m.st.PushEvents(t.ID)
+		if err != nil {
+			continue
+		}
+		for _, e := range events {
+			if strings.Contains(e.Text, ": pushed ") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasNumericSuffix(name, base string) bool {
+	rest, ok := strings.CutPrefix(name, base+"-")
+	if !ok || rest == "" {
+		return false
+	}
+	for i := 0; i < len(rest); i++ {
+		if rest[i] < '0' || rest[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // Pulls is what the manager needs to know about pull requests (internal/pulls).

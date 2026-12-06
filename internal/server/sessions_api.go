@@ -673,7 +673,13 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {
 	}
 	// Only unattended sessions exist so far; interactive ones need a terminal.
 	useMemory := req.Memory == nil || *req.Memory
-	x, err := s.sessions.Start(sessions.Request{Task: req.Task, Agent: req.Agent, Model: chosenModel, Prompt: req.Prompt, Mode: agent.HandsOff, Network: mode, Memory: useMemory, Repos: repos, Notes: append(pickNotes(picked), notes...), Preamble: preamble, ForkedFrom: forkedFrom, UpstreamID: upstreamID, Attachments: images, TaskID: req.TaskID})
+	var branchTitle, label string
+	if req.TaskID != "" {
+		if t, ok, _ := s.store.Task(req.TaskID); ok {
+			branchTitle, label = t.Title, t.Label
+		}
+	}
+	x, err := s.sessions.Start(sessions.Request{Task: req.Task, Agent: req.Agent, Model: chosenModel, Prompt: req.Prompt, Mode: agent.HandsOff, Network: mode, Memory: useMemory, Repos: repos, Notes: append(pickNotes(picked), notes...), Preamble: preamble, ForkedFrom: forkedFrom, UpstreamID: upstreamID, Attachments: images, TaskID: req.TaskID, BranchTitle: branchTitle, Label: label})
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return

@@ -368,6 +368,44 @@ function newSegment(running) {
 // would otherwise trim. The pieces join into the thinking box.
 const THINK_PREFIX = "thinking-block:";
 
+// A second agent the main agent started (a subagent) gets its own window, with
+// what it was asked and what it is doing. The server writes "<prefix><id>\t<text>".
+const SUB_START = "subagent-start:", SUB_LINE = "subagent-line:", SUB_DONE = "subagent-done:";
+
+function subEvent(t, text) {
+  for (const [prefix, kind] of [[SUB_START, "start"], [SUB_LINE, "line"], [SUB_DONE, "done"]]) {
+    if (!text.startsWith(prefix)) continue;
+    const rest = text.slice(prefix.length), i = rest.indexOf("\t");
+    const id = i < 0 ? rest : rest.slice(0, i), body = i < 0 ? "" : rest.slice(i + 1);
+    t.subs = t.subs || {};
+    let w = t.subs[id];
+    if (!w) {
+      const spin = el("span", { class: "spin" });
+      const title = el("span", { class: "sub-title" }, kind === "start" ? body : "Second agent");
+      const state = el("span", { class: "sub-state muted" }, "working");
+      const steps = el("div", { class: "sub-steps" });
+      const root = el("details", { class: "subagent running", open: "" }, el("summary", {}, spin, title, state), steps);
+      w = t.subs[id] = { root, spin, title, state, steps, n: 0 };
+      t.segRoot.insertBefore(root, t.askBox);
+    }
+    if (kind === "start" && body) w.title.textContent = body;
+    if (kind === "line" && body) {
+      w.steps.append(el("div", {}, body));
+      w.n++;
+      w.state.textContent = body;
+      w.steps.scrollTop = w.steps.scrollHeight;
+    }
+    if (kind === "done") {
+      w.root.classList.remove("running");
+      w.spin.hidden = true;
+      w.state.textContent = "done · " + w.n + " step" + (w.n === 1 ? "" : "s");
+      w.root.open = false;
+    }
+    return true;
+  }
+  return false;
+}
+
 function appendThink(t, raw) {
   let piece = raw;
   if (piece.endsWith("\u001f")) piece = piece.slice(0, -1);
@@ -464,6 +502,7 @@ function addEvents(t, events, skipRender) {
       appendThink(t, e.text.slice(THINK_PREFIX.length));
       continue;
     }
+    if (e.kind === "log" && typeof e.text === "string" && subEvent(t, e.text)) continue;
     if (e.kind === "ask") { askCard(t, e); continue; }
     if (e.kind === "answer") { answerCard(t, e); continue; }
     if (e.kind === "share") { shareCard(t, e); continue; }
@@ -494,6 +533,10 @@ async function finishTurn(t, fromInitial) {
   if (t.shownDone) return;
   t.shownDone = true;
   closeOpenAsks(t);
+  for (const w of Object.values(t.subs || {})) {
+    w.root.classList.remove("running");
+    w.spin.hidden = true;
+  }
   if (!t.needsLook) t.activity.open = false;
   if (t.thinking) t.thinking.classList.remove("running");
   if (t.thinking && !t.needsLook) t.thinking.open = false;

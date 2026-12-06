@@ -7,6 +7,7 @@ func TestSlug(t *testing.T) {
 		"Add a login page!": "add-a-login-page",
 		"  ":                "task",
 		"UPPER_case--x":     "upper-case-x",
+		"Lets change the PR and branch creation, well more the branch": "lets-change-the-pr-and-branch-creation",
 	}
 	for in, want := range cases {
 		if got := Slug(in); got != want {
@@ -16,9 +17,24 @@ func TestSlug(t *testing.T) {
 }
 
 func TestBranch(t *testing.T) {
-	s := Spec{Agent: "claude", Task: "Fix the bug"}
-	if got, want := s.Branch(), "agent/claude/fix-the-bug"; got != want {
-		t.Errorf("Branch() = %q, want %q", got, want)
+	cases := []struct {
+		spec Spec
+		want string
+	}{
+		{Spec{Agent: "claude", Task: "Fix the bug"}, "fix/fix-the-bug"},
+		{Spec{Agent: "claude", Task: "Add a login page"}, "feat/add-a-login-page"},
+		{Spec{Agent: "claude", Task: "Update README install steps"}, "docs/update-readme-install-steps"},
+		{Spec{Agent: "claude", Task: "Simplify auth middleware"}, "refactor/simplify-auth-middleware"},
+		{Spec{Agent: "claude", Task: "Bump sqlite dependency"}, "chore/bump-sqlite-dependency"},
+		{Spec{Agent: "claude", Task: "fix(auth): handle token expiry"}, "fix/handle-token-expiry"},
+		{Spec{Agent: "claude", Label: "small-fix", Task: "Login redirect"}, "fix/login-redirect"},
+		{Spec{Agent: "claude", Label: "docs", Task: "Setup guide"}, "docs/setup-guide"},
+		{Spec{Agent: "claude", Task: "Anything", BranchName: "feat/custom-name"}, "feat/custom-name"},
+	}
+	for _, c := range cases {
+		if got := c.spec.Branch(); got != c.want {
+			t.Errorf("Branch(%+v) = %q, want %q", c.spec, got, c.want)
+		}
 	}
 }
 

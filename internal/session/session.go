@@ -32,10 +32,16 @@ type Spec struct {
 	Mode   string // "hands-off" or "ask-first"
 	Repos  []Repo
 	NoPush bool
+	// Label is an optional task kind (e.g. "small-fix", "docs"), used to choose
+	// the branch prefix when deriving a branch name.
+	Label string
 	// BranchName, when set, is the branch to use instead of one derived from the
-	// agent and task. A reply uses its conversation's branch; a new conversation
-	// gets a name that no other conversation has.
+	// task. A reply on an active task uses that branch; a new conversation or
+	// fresh branch gets a name that no other conversation or pull request has.
 	BranchName string
+	// FreshBranch, when true, tells the runner to start BranchName from the
+	// repo's base branch even if the workspace already has an earlier checkout.
+	FreshBranch bool
 }
 
 // Branch returns the branch every repo in the session is checked out on.
@@ -43,19 +49,68 @@ func (s Spec) Branch() string {
 	if s.BranchName != "" {
 		return s.BranchName
 	}
-	return fmt.Sprintf("agent/%s/%s", Slug(s.Agent), Slug(s.Task))
+	return BranchName(s.Label, s.Task)
 }
 
-var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
+var (
+	nonSlug    = regexp.MustCompile(`[^a-z0-9]+`)
+	convPrefix = regexp.MustCompile(`^(feat|fix|docs|refactor|chore|ci|test|build|perf)(?:\([^)]+\))?:\s*(.*)$`)
+)
 
-// Slug lowercases s and replaces runs of other characters with a dash.
+// BranchName returns a standard <type>/<slug> branch name for a task label and title.
+func BranchName(label, title string) string {
+	kind, rest := splitBranchTitle(label, title)
+	return kind + "/" + Slug(rest)
+}
+
+func splitBranchTitle(label, title string) (string, string) {
+	trimmed := strings.TrimSpace(title)
+	if m := convPrefix.FindStringSubmatch(strings.ToLower(trimmed)); len(m) == 3 {
+		rest := strings.TrimSpace(trimmed[len(trimmed)-len(m[2]):])
+		if rest == "" {
+			rest = m[1]
+		}
+		return m[1], rest
+	}
+	switch label {
+	case "small-fix":
+		return "fix", trimmed
+	case "docs":
+		return "docs", trimmed
+	case "refactor":
+		return "refactor", trimmed
+	case "deps":
+		return "chore", trimmed
+	}
+	words := strings.Fields(nonSlug.ReplaceAllString(strings.ToLower(trimmed), " "))
+	for _, w := range words {
+		switch w {
+		case "fix", "fixes", "fixed", "bug", "crash", "crashes", "broken", "error", "fail", "fails", "failing", "failure", "hotfix", "patch":
+			return "fix", trimmed
+		case "docs", "doc", "documentation", "readme":
+			return "docs", trimmed
+		case "refactor", "refactors", "cleanup", "simplify", "rename", "reorganize":
+			return "refactor", trimmed
+		case "chore", "deps", "dependency", "dependencies", "bump", "upgrade", "ci", "lint":
+			return "chore", trimmed
+		}
+	}
+	return "feat", trimmed
+}
+
+// Slug lowercases s and replaces runs of other characters with a dash,
+// cutting at a word boundary when longer than 40 characters.
 func Slug(s string) string {
 	s = strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(s), "-"), "-")
 	if s == "" {
 		return "task"
 	}
 	if len(s) > 40 {
-		s = strings.Trim(s[:40], "-")
+		if i := strings.LastIndex(s[:41], "-"); i >= 12 {
+			s = s[:i]
+		} else {
+			s = strings.Trim(s[:40], "-")
+		}
 	}
 	return s
 }

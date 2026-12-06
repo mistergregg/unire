@@ -194,3 +194,87 @@ func TestATaskWithNothingPushedIsGuessedAQuestion(t *testing.T) {
 		t.Errorf("a label set by the owner wins: %+v", v)
 	}
 }
+
+func TestBranchingAcrossMultipleTasksAndMergedPRs(t *testing.T) {
+	e := newEnv(t)
+	base := withServer(t, e, "tok")
+	e.box.mu.Lock()
+	e.box.out = "done\n"
+	e.box.mu.Unlock()
+
+	code, first := e.launch(base, map[string]any{"task": "", "prompt": "Fix login redirect"})
+	if code != 201 {
+		t.Fatalf("launch = %d %v", code, first)
+	}
+	id1 := first["id"].(string)
+	e.waitStatus(id1, "done")
+	if first["branch"] != "fix/fix-login-redirect" {
+		t.Fatalf("first branch = %v, want fix/fix-login-redirect", first["branch"])
+	}
+	firstTask := first["taskId"].(string)
+
+	// Open and merge a PR on the first task's branch.
+	if err := e.srv.store.AddPullRequest(store.PullRequest{
+		RootID: id1, ServerID: "srv", Repo: "greg/api", Number: 10,
+		Branch: "fix/fix-login-redirect", Base: "main", Title: "Fix login redirect", URL: "http://g/10", State: "merged", TaskID: firstTask,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// A new task in the same chat gets its own clean branch from the base branch.
+	code, body := e.do("POST", "/api/tasks", map[string]any{"title": "Setup guide", "chat": id1, "label": "docs"})
+	if code != 201 {
+		t.Fatalf("create task = %d %s", code, body)
+	}
+	var created struct {
+		Task taskView `json:"task"`
+	}
+	json.Unmarshal([]byte(body), &created)
+	code, second := replyTo(e, id1, map[string]any{"prompt": "write docs", "taskId": created.Task.ID})
+	if code != 201 {
+		t.Fatalf("reply new task = %d %v", code, second)
+	}
+	id2 := second["id"].(string)
+	e.waitStatus(id2, "done")
+	if second["branch"] != "docs/setup-guide" {
+		t.Errorf("second task branch = %v, want docs/setup-guide", second["branch"])
+	}
+
+	// Continuing the first task after its PR merged increments the branch instead of reusing the merged one.
+	code, third := replyTo(e, id2, map[string]any{"prompt": "also handle oauth state", "taskId": firstTask})
+	if code != 201 {
+		t.Fatalf("reply after merge = %d %v", code, third)
+	}
+	id3 := third["id"].(string)
+	e.waitStatus(id3, "done")
+	if third["branch"] != "fix/fix-login-redirect-2" {
+		t.Errorf("post-merge branch = %v, want fix/fix-login-redirect-2", third["branch"])
+	}
+
+	// An open PR on the incremented branch keeps subsequent replies on that branch.
+	if err := e.srv.store.AddPullRequest(store.PullRequest{
+		RootID: id1, ServerID: "srv", Repo: "greg/api", Number: 11,
+		Branch: "fix/fix-login-redirect-2", Base: "main", Title: "Fix login redirect 2", URL: "http://g/11", State: "open", TaskID: firstTask,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Reply to the new task while PR #11 is open on task 1 -> task 2 stays on docs/setup-guide.
+	code, fourth := replyTo(e, id3, map[string]any{"prompt": "tweak docs", "taskId": created.Task.ID})
+	if code != 201 {
+		t.Fatalf("reply to second task = %d %v", code, fourth)
+	}
+	e.waitStatus(fourth["id"].(string), "done")
+	if fourth["branch"] != "docs/setup-guide" {
+		t.Errorf("back to second task branch = %v, want docs/setup-guide", fourth["branch"])
+	}
+
+	// Continuing task 1 in a new chat increments again (-3).
+	code, fifth := e.launch(base, map[string]any{"prompt": "one more check", "taskId": firstTask})
+	if code != 201 {
+		t.Fatalf("continue in new chat = %d %v", code, fifth)
+	}
+	e.waitStatus(fifth["id"].(string), "done")
+	if fifth["branch"] != "fix/fix-login-redirect-3" {
+		t.Errorf("continue in new chat branch = %v, want fix/fix-login-redirect-3", fifth["branch"])
+	}
+}

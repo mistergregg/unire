@@ -601,7 +601,7 @@ func TestAReplyContinuesTheBranchWithoutCreatingIt(t *testing.T) {
 	if got := branches(""); got != 1 {
 		t.Errorf("a first turn creates its branch: %d checkouts", got)
 	}
-	if got := branches("agent/claude/demo"); got != 0 {
+	if got := branches(baseSpec().Branch()); got != 0 {
 		t.Errorf("a reply is already on its branch after cloning it: %d checkouts", got)
 	}
 }
@@ -796,8 +796,8 @@ func TestAReplyReusesTheWorkspaceInsteadOfCloningAgain(t *testing.T) {
 				clones++
 			case contains(c.Argv, "checkout"):
 				checkouts++
-				if !contains(c.Argv, "-B") && existing != nil {
-					t.Errorf("an existing copy moves to the branch with checkout -B: %v", c.Argv)
+				if existing != nil && contains(c.Argv, "-B") {
+					t.Errorf("an existing local branch switches without -B: %v", c.Argv)
 				}
 			case len(c.Argv) > 0 && c.Argv[0] == "rm" && contains(c.Argv, tools.Dir):
 				cleaned++
@@ -811,6 +811,70 @@ func TestAReplyReusesTheWorkspaceInsteadOfCloningAgain(t *testing.T) {
 	clones, checkouts, cleaned := commands(map[string]bool{"/workspace/api/.git": true})
 	if clones != 0 || checkouts != 1 || cleaned != 1 {
 		t.Errorf("a reply: %d clones, %d checkouts, %d cleanups; want 0, 1 and 1", clones, checkouts, cleaned)
+	}
+}
+
+func TestFreshBranchStartsFromBaseInExistingWorkspace(t *testing.T) {
+	sb := &fakeSandbox{existing: map[string]bool{"/workspace/api/.git": true}}
+	spec := baseSpec()
+	spec.BranchName = "feat/second-task"
+	spec.FreshBranch = true
+	spec.Repos[0].Base = "main"
+	if _, err := run(t, sb, spec, opts(nil)); err != nil {
+		t.Fatal(err)
+	}
+	var fetched, checkedOutFromBase bool
+	for _, c := range sb.calls {
+		if contains(c.Argv, "fetch") && contains(c.Argv, "origin") {
+			fetched = true
+		}
+		if contains(c.Argv, "checkout") && contains(c.Argv, "-B") && contains(c.Argv, "feat/second-task") && contains(c.Argv, "origin/main") {
+			checkedOutFromBase = true
+		}
+	}
+	if !fetched || !checkedOutFromBase {
+		t.Errorf("fresh branch should fetch and checkout -B from origin/main (fetched=%v, checkout=%v)", fetched, checkedOutFromBase)
+	}
+}
+
+func TestDeferredBranchRenameBeforeFirstPush(t *testing.T) {
+	spec := baseSpec()
+	spec.Task = "I was thinking we should probably fix login redirect"
+	old := spec.Branch()
+	sb := &fakeSandbox{
+		refs:     old + "|\n" + old + "-release|origin/release/1.2\n",
+		outFiles: map[string]string{tools.Dir + "/name": "Fix login redirect\n"},
+	}
+	o := opts(nil)
+	o.Tools = tools.ForNewConversation()
+	o.PickBranch = func(title, current string) string {
+		if current != old {
+			t.Errorf("PickBranch current = %q, want %q", current, old)
+		}
+		return session.BranchName("", title)
+	}
+	var log strings.Builder
+	o.Err = &log
+	if _, err := run(t, sb, spec, o); err != nil {
+		t.Fatal(err)
+	}
+	var renamedMain, renamedExtra, pushedNew bool
+	for _, c := range sb.calls {
+		if contains(c.Argv, "branch") && contains(c.Argv, "-m") && contains(c.Argv, old) && contains(c.Argv, "fix/fix-login-redirect") {
+			renamedMain = true
+		}
+		if contains(c.Argv, "branch") && contains(c.Argv, "-m") && contains(c.Argv, old+"-release") && contains(c.Argv, "fix/fix-login-redirect-release") {
+			renamedExtra = true
+		}
+		if contains(c.Argv, "push") && contains(c.Argv, "fix/fix-login-redirect") {
+			pushedNew = true
+		}
+	}
+	if !renamedMain || !renamedExtra || !pushedNew {
+		t.Errorf("expected rename and push of new branch (main=%v extra=%v push=%v)", renamedMain, renamedExtra, pushedNew)
+	}
+	if !strings.Contains(log.String(), "api: pushed fix/fix-login-redirect") {
+		t.Errorf("log should announce new branch: %q", log.String())
 	}
 }
 

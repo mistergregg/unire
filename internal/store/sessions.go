@@ -336,11 +336,27 @@ func (s *Store) Thread(id string) ([]Session, error) {
 	return out, nil
 }
 
-// BranchTaken reports whether any session already uses this branch name.
+// BranchTaken reports whether any session or pull request already uses this branch name.
 func (s *Store) BranchTaken(branch string) (bool, error) {
+	return s.BranchTakenExcept(branch, "")
+}
+
+// BranchTakenExcept reports whether any session (other than excludeSessionID) or
+// pull request already uses this branch name.
+func (s *Store) BranchTakenExcept(branch, excludeSessionID string) (bool, error) {
 	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE branch = ?`, branch).Scan(&n)
-	return n > 0, err
+	err := s.db.QueryRow(`SELECT EXISTS (
+		SELECT 1 FROM sessions WHERE branch = ? AND id != ?
+		UNION ALL
+		SELECT 1 FROM pull_requests WHERE branch = ?
+	)`, branch, excludeSessionID, branch).Scan(&n)
+	return n == 1, err
+}
+
+// SetSessionBranch updates a session's branch name (used before its first push).
+func (s *Store) SetSessionBranch(id, branch string) error {
+	_, err := s.db.Exec(`UPDATE sessions SET branch = ? WHERE id = ?`, branch, id)
+	return err
 }
 
 // ChildOf returns the session that continues id, if any.

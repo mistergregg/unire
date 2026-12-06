@@ -577,6 +577,7 @@ function setComposer() {
     ...(repos.length > 4 ? [pill("+" + (repos.length - 4) + " more", repos.slice(4).join(", "))] : []),
     pill("started " + ago(thread[0].s.startedAt || thread[0].s.createdAt)));
   $("s-error").hidden = true;
+  if (typeof updateChatTask === "function") updateChatTask();
 }
 
 // The message box grows with what you type, up to a limit.
@@ -660,6 +661,7 @@ async function openSession(id) {
   $("s-error").hidden = true;
   $("chat").replaceChildren(el("p", { class: "muted" }, "Loading chat…"));
   resetPulls();
+  if (typeof resetChatTask === "function") resetChatTask();
   linksData = null;
   $("s-links").replaceChildren();
   resetSidePanel();
@@ -872,7 +874,14 @@ async function sendReply(text) {
   const token = pollToken;
   guarded($("reply-send"), async () => {
     try {
-      const s = await api("POST", "/api/sessions/" + encodeURIComponent(tail.s.id) + "/reply", { prompt: text, agent, model, images });
+      const taskId = typeof takeChatTaskForReply === "function" ? takeChatTaskForReply() : "";
+      let s;
+      try {
+        s = await api("POST", "/api/sessions/" + encodeURIComponent(tail.s.id) + "/reply", { prompt: text, agent, model, images, taskId });
+      } catch (err) {
+        if (taskId) chatTaskNext = taskId; // still the next message's task
+        throw err;
+      }
       t.s = s;
       if (pollToken !== token || currentView !== "session") return;
       setComposer();

@@ -65,6 +65,7 @@ func (s *Server) autoFixOnce(ctx context.Context) int {
 // autoFixConversation starts one fix turn if the conversation is idle and one of its open
 // pull requests has finished checks that failed, on a commit not tried yet, with tries left.
 func (s *Server) autoFixConversation(ctx context.Context, rootID string) bool {
+	defer s.keep.lockConv(rootID)()
 	root, ok, err := s.store.Session(rootID)
 	if err != nil || !ok || !root.AutoFix {
 		return false

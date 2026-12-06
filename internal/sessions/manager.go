@@ -56,6 +56,8 @@ type Config struct {
 	// lines for the turn's log.
 	AutoPR    bool
 	AfterTurn func(ctx context.Context, sessionID string) []string
+	// AfterFinish is called after a turn finishes without error (nil: nothing).
+	AfterFinish func(sessionID string)
 	// Attachments is the folder images the owner attaches are kept in, one folder per
 	// session. Empty: messages cannot carry attachments.
 	Attachments string
@@ -538,6 +540,9 @@ func (m *Manager) run(ctx context.Context, j job) {
 			cancel()
 		}
 		m.finish(ctx, spec.ID, werr, secrets)
+		if cfg.AfterFinish != nil && werr == nil {
+			cfg.AfterFinish(spec.ID)
+		}
 	}
 	type outcome struct {
 		res workflow.Result

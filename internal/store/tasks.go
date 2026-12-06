@@ -1,7 +1,9 @@
 package store
 
 import (
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
@@ -25,6 +27,9 @@ func AutoTaskID(rootID string) string { return "t-" + rootID }
 
 // ErrNoTask is returned when a session names a task that does not exist.
 var ErrNoTask = errors.New("no such task")
+
+// ErrBadTaskChange is returned for a label or outcome that is not one of the known ones.
+var ErrBadTaskChange = errors.New("not a valid change")
 
 // assignTask fills in x.TaskID before x is saved: the task given (which must
 // exist), else the task of the turn before, else a new task for a new
@@ -182,4 +187,172 @@ func (s *Store) strings(q string, args ...any) ([]string, error) {
 		out = append(out, v)
 	}
 	return out, rows.Err()
+}
+
+// Labels are the kinds of work a task can be marked as. A fixed list, so tasks
+// can be compared across agents and models.
+var TaskLabels = []string{"small-fix", "feature", "ui", "deps", "refactor", "docs", "question", "other"}
+
+// Outcomes are how the owner marked a task: it worked, or it needed another go.
+const (
+	OutcomeWorked = "worked"
+	OutcomeRework = "rework"
+)
+
+// ValidLabel reports whether l is empty (not set) or one of TaskLabels.
+func ValidLabel(l string) bool {
+	if l == "" {
+		return true
+	}
+	for _, x := range TaskLabels {
+		if x == l {
+			return true
+		}
+	}
+	return false
+}
+
+// NewTask creates a task, shown in the conversation rootID (when not empty)
+// before any turn works on it.
+func (s *Store) NewTask(title, rootID string) (Task, error) {
+	b := make([]byte, 6)
+	if _, err := rand.Read(b); err != nil {
+		return Task{}, err
+	}
+	t := Task{ID: "t-n" + hex.EncodeToString(b), Title: title, CreatedAt: time.Unix(s.now().Unix(), 0)}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Task{}, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO tasks (id, title, created_at) VALUES (?, ?, ?)`, t.ID, t.Title, t.CreatedAt.Unix()); err != nil {
+		return Task{}, err
+	}
+	if rootID != "" {
+		if _, err := tx.Exec(`INSERT INTO task_chats (task_id, root_id, added_at) VALUES (?, ?, ?)`, t.ID, rootID, t.CreatedAt.Unix()); err != nil {
+			return Task{}, err
+		}
+	}
+	return t, tx.Commit()
+}
+
+// TaskChange is what the owner changed on a task; nil fields stay as they are.
+type TaskChange struct {
+	Title   *string
+	Label   *string
+	Outcome *string
+	Closed  *bool
+}
+
+// UpdateTask applies a change and notes the label, mark and closing in the task's
+// events. It reports false when there is no such task.
+func (s *Store) UpdateTask(id string, c TaskChange) (bool, error) {
+	t, ok, err := s.Task(id)
+	if err != nil || !ok {
+		return false, err
+	}
+	if c.Label != nil && !ValidLabel(*c.Label) {
+		return true, fmt.Errorf("%w: unknown label %q", ErrBadTaskChange, *c.Label)
+	}
+	if c.Outcome != nil && *c.Outcome != "" && *c.Outcome != OutcomeWorked && *c.Outcome != OutcomeRework {
+		return true, fmt.Errorf("%w: unknown outcome %q (worked, rework, or empty)", ErrBadTaskChange, *c.Outcome)
+	}
+	now := s.now().Unix()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return true, err
+	}
+	defer tx.Rollback()
+	note := func(kind, detail string) error {
+		_, err := tx.Exec(`INSERT INTO task_events (task_id, at, kind, detail) VALUES (?, ?, ?, ?)`, id, now, kind, detail)
+		return err
+	}
+	if c.Title != nil && *c.Title != t.Title {
+		if _, err := tx.Exec(`UPDATE tasks SET title = ? WHERE id = ?`, *c.Title, id); err != nil {
+			return true, err
+		}
+	}
+	if c.Label != nil && *c.Label != t.Label {
+		if _, err := tx.Exec(`UPDATE tasks SET label = ? WHERE id = ?`, *c.Label, id); err != nil {
+			return true, err
+		}
+		if err := note("labeled", *c.Label); err != nil {
+			return true, err
+		}
+	}
+	if c.Outcome != nil && *c.Outcome != t.Outcome {
+		if _, err := tx.Exec(`UPDATE tasks SET outcome = ? WHERE id = ?`, *c.Outcome, id); err != nil {
+			return true, err
+		}
+		if err := note("marked", *c.Outcome); err != nil {
+			return true, err
+		}
+	}
+	if c.Closed != nil && *c.Closed != !t.ClosedAt.IsZero() {
+		at, kind := int64(0), "reopened"
+		if *c.Closed {
+			at, kind = now, "closed"
+		}
+		if _, err := tx.Exec(`UPDATE tasks SET closed_at = ? WHERE id = ?`, at, id); err != nil {
+			return true, err
+		}
+		if err := note(kind, ""); err != nil {
+			return true, err
+		}
+	}
+	return true, tx.Commit()
+}
+
+// TaskEvent is one thing that happened to a task.
+type TaskEvent struct {
+	ID        int64
+	SessionID string // the turn it is about, if any
+	At        time.Time
+	Kind      string // pr_opened, pr_merged, pr_closed, checks_passed, checks_failed, auto_fix, automation_run, labeled, marked, closed, reopened
+	Detail    string
+}
+
+// AddTaskEvent notes something that happened to a task. A task id that is empty
+// (a pull request from before tasks whose conversation is gone) notes nothing.
+func (s *Store) AddTaskEvent(taskID, sessionID, kind, detail string) error {
+	if taskID == "" {
+		return nil
+	}
+	_, err := s.db.Exec(`INSERT INTO task_events (task_id, session_id, at, kind, detail) VALUES (?, ?, ?, ?, ?)`, taskID, sessionID, s.now().Unix(), kind, detail)
+	return err
+}
+
+// TaskEvents lists what happened to a task, oldest first.
+func (s *Store) TaskEvents(taskID string) ([]TaskEvent, error) {
+	rows, err := s.db.Query(`SELECT id, session_id, at, kind, detail FROM task_events WHERE task_id = ? ORDER BY id`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []TaskEvent
+	for rows.Next() {
+		var e TaskEvent
+		var at int64
+		if err := rows.Scan(&e.ID, &e.SessionID, &at, &e.Kind, &e.Detail); err != nil {
+			return nil, err
+		}
+		e.At = time.Unix(at, 0)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// SetRunModel records the model a turn's agent said it ran.
+func (s *Store) SetRunModel(id, model string) error {
+	_, err := s.db.Exec(`UPDATE sessions SET run_model = ? WHERE id = ? AND run_model != ?`, model, id, model)
+	return err
+}
+
+// AgentWrote reports whether the agent wrote anything in a turn. A turn that
+// failed before its agent said a word (a bad model name, the sandbox would not
+// start) says nothing about how well the agent works.
+func (s *Store) AgentWrote(sessionID string) (bool, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM session_events WHERE session_id = ? AND kind = 'out')`, sessionID).Scan(&n)
+	return n == 1, err
 }

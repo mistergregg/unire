@@ -102,6 +102,7 @@ type replyExtra struct {
 	Preamble   string
 	Notes      []string
 	Automation string
+	TaskID     string // the task the turn works on; empty: the turn before's
 }
 
 // startReplyWith is startReply with extra.
@@ -207,7 +208,7 @@ func (s *Server) startReplyWith(ctx context.Context, x store.Session, prompt, ag
 		Task: x.Task, Agent: agentID, Model: chosen, Prompt: prompt, Preamble: preamble, Branch: replyBranch(x),
 		Mode: agent.HandsOff, Network: mode, Memory: x.Memory, Repos: repos, Parent: x.ID, Notes: append(extra.Notes, pickNotes(picked)...),
 		Resume: resume, FallbackPreamble: fallback,
-		Attachments: images, Automation: extra.Automation,
+		Attachments: images, Automation: extra.Automation, TaskID: extra.TaskID,
 	})
 	if err != nil {
 		return store.Session{}, replyFail(http.StatusBadRequest, err.Error())
@@ -228,6 +229,7 @@ func (s *Server) replyToSession(w http.ResponseWriter, r *http.Request) {
 		Agent  string    `json:"agent"`  // empty: the same agent
 		Model  *string   `json:"model"`  // omitted: the same agent keeps its last model; empty: the agent's saved default
 		Images []imageIn `json:"images"` // attached to the message
+		TaskID string    `json:"taskId"` // move on to this task (one started with "new task from here", or another to carry on); empty: the same task
 	}
 	if !readMessage(w, r, &req) {
 		return
@@ -237,7 +239,7 @@ func (s *Server) replyToSession(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	started, err := s.startReply(r.Context(), x, req.Prompt, req.Agent, req.Model, images)
+	started, err := s.startReplyWith(r.Context(), x, req.Prompt, req.Agent, req.Model, images, replyExtra{TaskID: req.TaskID})
 	if err != nil {
 		var re replyError
 		if errors.As(err, &re) {

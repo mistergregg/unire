@@ -76,6 +76,8 @@ type Options struct {
 	Control   <-chan agent.Steer
 	OnMessage func(id, state string)
 	OnUsage   func(agent.AgentUsage)
+	// OnModel reports the model the agent says it is running, when its stream names it.
+	OnModel func(string)
 	// Files are copied into the sandbox before the agent starts: images the owner
 	// attached to the prompt, which names where they are.
 	Files []agent.File
@@ -340,6 +342,7 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 						opt.OnUsage(*u)
 					}
 				},
+				onModel: opt.OnModel,
 				onConv: func(id string) {
 					w.mu.Lock()
 					if w.conv == "" {

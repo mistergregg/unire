@@ -93,6 +93,9 @@ func (w *worker) runLive(ctx context.Context, live agent.Live, spec session.Spec
 // runLiveProcess runs one process until it ends. It returns the messages the
 // agent was never given, so the caller can start it again with them.
 func (w *worker) runLiveProcess(ctx context.Context, argv []string, drv agent.LiveDriver, prompt string, answers io.Writer, deliver []string, resuming bool, liveControl <-chan agent.Steer) ([]agent.Steer, bool, error) {
+	// The waits are read once, here: the timers below can fire after this run has
+	// returned, and must not read the package settings then (tests change them).
+	stopGrace, interruptGrace := stopGrace, interruptGrace
 	pr, pw := io.Pipe()
 	var closeOnce sync.Once
 	closeInput := func() { closeOnce.Do(func() { _ = pw.Close() }) }
@@ -147,7 +150,7 @@ func (w *worker) runLiveProcess(ctx context.Context, argv []string, drv agent.Li
 
 	sw := &streamWriter{
 		s: liveParser{drv}, out: answers, log: w.opt.Err, immediate: true,
-		onMessage: w.opt.OnMessage, exitMarker: agent.ExitMarker, onExit: closeInput,
+		onMessage: w.opt.OnMessage, onModel: w.opt.OnModel, exitMarker: agent.ExitMarker, onExit: closeInput,
 		onUsage: func(u *agent.AgentUsage) {
 			if w.opt.OnUsage != nil && u != nil {
 				w.opt.OnUsage(*u)

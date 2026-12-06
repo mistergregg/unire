@@ -87,6 +87,10 @@ type Options struct {
 	// OnWorkDone is called once the agent has finished and its work is pushed,
 	// before the memory step. It is not called when the session fails earlier.
 	OnWorkDone func(res Result, err error)
+	// PickBranch, when set, turns a clean title into the final branch name
+	// before the first push. It returns the branch name to push (unchanged when
+	// the branch is already in use or does not need renaming).
+	PickBranch func(title, current string) string
 }
 
 // MemoryPlan is the project memory for this session.
@@ -255,11 +259,8 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 		repo := repo
 		dir := workspace + "/" + repo.Name
 		if w.cloned(ctx, dir) {
-			// Already here: carry on from what is there. -B creates the branch, or
-			// moves to it when it exists, and keeps the work in the tree (a different
-			// agent gets its own branch name that starts from this work).
 			fmt.Fprintf(opt.Err, "using the existing copy of %s\n", repo.Name)
-			if _, err := w.git(ctx, dir, &repo, "checkout", "-B", spec.Branch()); err != nil {
+			if err := w.checkoutBranch(ctx, dir, &repo, spec.Branch(), spec.FreshBranch); err != nil {
 				return res, fmt.Errorf("branch %s: %w", repo.Name, err)
 			}
 		} else {
@@ -416,7 +417,22 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 	}
 	w.mu.Unlock()
 	w.ad, w.ref = adapter, ref
-	outcomes, err := w.finish(ctx, spec, startHeads)
+
+	branchTitle := requestedName
+	if branchTitle == "" {
+		if prTitle != "" {
+			branchTitle = prTitle
+		} else if ct := w.lastCommitTitle(ctx, spec, startHeads); ct != "" {
+			branchTitle = ct
+		} else if fb := tools.CleanFallbackTitle(spec.Prompt); fb != "" && fb != spec.Task {
+			branchTitle = fb
+		}
+	}
+	if requestedName == "" && w.hasTool(tools.Name.Name) {
+		requestedName = branchTitle
+	}
+
+	outcomes, err := w.finish(ctx, &spec, startHeads, branchTitle)
 	if err != nil {
 		return res, err
 	}
@@ -426,16 +442,6 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 	}
 	if !changed {
 		fmt.Fprintln(opt.Err, "no changes to push")
-	}
-
-	if requestedName == "" && w.hasTool(tools.Name.Name) {
-		if prTitle != "" {
-			requestedName = prTitle
-		} else if ct := w.lastCommitTitle(ctx, spec, startHeads); ct != "" {
-			requestedName = ct
-		} else if fb := tools.CleanFallbackTitle(spec.Prompt); fb != "" && fb != spec.Task {
-			requestedName = fb
-		}
 	}
 
 	if agentErr != nil && ctx.Err() == nil {
@@ -580,10 +586,38 @@ type outcome struct {
 	pushed  bool
 }
 
+// checkoutBranch switches an already-cloned repo to branch. When fresh is true,
+// branch is started cleanly from the repo's base branch on origin; otherwise an
+// existing local branch is checked out without overwriting it.
+func (w *worker) checkoutBranch(ctx context.Context, dir string, repo *session.Repo, branch string, fresh bool) error {
+	if fresh {
+		_, _ = w.git(ctx, dir, repo, "fetch", "origin")
+		baseRef := "origin/HEAD"
+		if repo.Base != "" {
+			baseRef = "origin/" + repo.Base
+		}
+		if _, err := w.git(ctx, dir, repo, "checkout", "-B", branch, baseRef); err == nil {
+			return nil
+		}
+		_, err := w.git(ctx, dir, repo, "checkout", "-B", branch)
+		return err
+	}
+	if _, err := w.git(ctx, dir, repo, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
+		_, err := w.git(ctx, dir, repo, "checkout", branch)
+		return err
+	}
+	_, err := w.git(ctx, dir, repo, "checkout", "-B", branch)
+	return err
+}
+
 // finish commits leftover changes in each repo and pushes every repo whose
-// HEAD moved. It reports what happened per repo directory.
-func (w *worker) finish(ctx context.Context, spec session.Spec, startHeads map[string]string) (map[string]outcome, error) {
+// HEAD moved. When a clean title is available for an unpushed branch, it renames
+// the local branch before pushing. It reports what happened per repo directory.
+func (w *worker) finish(ctx context.Context, spec *session.Spec, startHeads map[string]string, branchTitle string) (map[string]outcome, error) {
 	outcomes := map[string]outcome{}
+	heads := make(map[string]string, len(spec.Repos))
+	needsPush := make(map[string]bool, len(spec.Repos))
+	anyPush := false
 	for _, repo := range spec.Repos {
 		repo := repo
 		dir := workspace + "/" + repo.Name
@@ -600,17 +634,35 @@ func (w *worker) finish(ctx context.Context, spec session.Spec, startHeads map[s
 				return outcomes, err
 			}
 		}
-		// The agent may have put the same change on other branches (for example one
-		// for each release branch). They are named after the session branch with a
-		// suffix, and each started from the branch it is meant for.
-		extras := w.pushExtraBranches(ctx, dir, &repo, spec)
 		head, err := w.headOf(ctx, dir, &repo)
 		if err != nil {
 			return outcomes, err
 		}
+		heads[repo.Name] = head
 		// Nothing new this turn. But an earlier push may have failed (a token that cannot
 		// write, a network error) and left commits that were never pushed: push those.
-		if head == startHeads[repo.Name] && !w.hasUnpushedWork(ctx, dir, &repo, spec) {
+		np := head != startHeads[repo.Name] || w.hasUnpushedWork(ctx, dir, &repo, *spec)
+		needsPush[repo.Name] = np
+		anyPush = anyPush || np
+	}
+	if w.opt.PickBranch != nil && !spec.NoPush && branchTitle != "" && (anyPush || w.hasAnyExtraBranch(ctx, *spec)) {
+		oldBranch := spec.Branch()
+		if newBranch := w.opt.PickBranch(branchTitle, oldBranch); newBranch != "" && newBranch != oldBranch {
+			w.renameLocalBranch(ctx, *spec, heads, oldBranch, newBranch)
+			spec.BranchName = newBranch
+			w.mu.Lock()
+			w.spec.BranchName = newBranch
+			w.mu.Unlock()
+		}
+	}
+	for _, repo := range spec.Repos {
+		repo := repo
+		dir := workspace + "/" + repo.Name
+		// The agent may have put the same change on other branches (for example one
+		// for each release branch). They are named after the session branch with a
+		// suffix, and each started from the branch it is meant for.
+		extras := w.pushExtraBranches(ctx, dir, &repo, *spec)
+		if !needsPush[repo.Name] {
 			if extras > 0 {
 				outcomes[repo.Name] = outcome{changed: true, pushed: true}
 			}
@@ -636,6 +688,48 @@ func (w *worker) finish(ctx context.Context, spec session.Spec, startHeads map[s
 		fmt.Fprintf(w.opt.Err, "%s: pushed %s\n", repo.Name, spec.Branch())
 	}
 	return outcomes, nil
+}
+
+func (w *worker) hasAnyExtraBranch(ctx context.Context, spec session.Spec) bool {
+	prefix := spec.Branch() + "-"
+	for _, repo := range spec.Repos {
+		repo := repo
+		out, err := w.git(ctx, workspace+"/"+repo.Name, &repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/")
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(out, "\n") {
+			name := strings.TrimSpace(line)
+			if strings.HasPrefix(name, prefix) && name != prefix {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (w *worker) renameLocalBranch(ctx context.Context, spec session.Spec, heads map[string]string, oldBranch, newBranch string) {
+	prefix := oldBranch + "-"
+	for _, repo := range spec.Repos {
+		repo := repo
+		dir := workspace + "/" + repo.Name
+		if heads[repo.Name] == "" {
+			_, _ = w.git(ctx, dir, &repo, "symbolic-ref", "HEAD", "refs/heads/"+newBranch)
+		} else {
+			_, _ = w.git(ctx, dir, &repo, "branch", "-m", oldBranch, newBranch)
+		}
+		out, err := w.git(ctx, dir, &repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/")
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(out, "\n") {
+			name, _, _ := strings.Cut(strings.TrimSpace(line), "|")
+			if strings.HasPrefix(name, prefix) && name != prefix {
+				suffix := strings.TrimPrefix(name, prefix)
+				_, _ = w.git(ctx, dir, &repo, "branch", "-m", name, newBranch+"-"+suffix)
+			}
+		}
+	}
 }
 
 // rememberSession asks the agent to write down what it did. When it cannot
@@ -967,7 +1061,7 @@ func (w *worker) addRepo(ctx context.Context, query string) string {
 
 	dir := workspace + "/" + r.Dir
 	if w.cloned(ctx, dir) { // an earlier turn of the conversation already has it here
-		if _, err := w.git(ctx, dir, &repo, "checkout", "-B", spec.Branch()); err != nil {
+		if err := w.checkoutBranch(ctx, dir, &repo, spec.Branch(), spec.FreshBranch); err != nil {
 			return "Could not use " + r.Dir + ": " + err.Error()
 		}
 	} else {

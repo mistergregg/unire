@@ -149,7 +149,7 @@ func (s *Service) Proposals(ctx context.Context, thread []store.Session) ([]Prop
 	for _, p := range order {
 		base := p.base
 		if base == "" {
-			base = baseOf(thread[0], p)
+			base = baseOf(thread[0], last[p], p)
 		}
 		if covered(have, p, base, last[p]) || isDismissed(dismissed, p, base, last[p]) {
 			continue
@@ -254,7 +254,7 @@ func (s *Service) Dismiss(thread []store.Session, want Proposal) error {
 		}
 		effBase := order[i].base
 		if effBase == "" {
-			effBase = baseOf(thread[0], order[i])
+			effBase = baseOf(thread[0], last[order[i]], order[i])
 		}
 		if found == nil || (want.Base != "" && effBase == want.Base) {
 			found = &order[i]
@@ -268,7 +268,7 @@ func (s *Service) Dismiss(thread []store.Session, want Proposal) error {
 	}
 	base := found.base
 	if base == "" {
-		base = baseOf(thread[0], *found)
+		base = baseOf(thread[0], last[*found], *found)
 	}
 	return s.Store.DismissProposal(store.DismissedProposal{
 		RootID:   thread[0].ID,
@@ -307,9 +307,15 @@ func covered(have []store.PullRequest, p pushed, base string, turn store.Session
 }
 
 // baseOf is the branch the conversation started from in a repo: what the owner
-// chose for its first turn (empty means the repo's default branch).
-func baseOf(first store.Session, p pushed) string {
+// chose for its first turn (or the pushing turn when added later; empty means
+// the repo's default branch).
+func baseOf(first, turn store.Session, p pushed) string {
 	for _, r := range first.Repos {
+		if r.ServerID == p.serverID && r.FullName == p.repo {
+			return r.Base
+		}
+	}
+	for _, r := range turn.Repos {
 		if r.ServerID == p.serverID && r.FullName == p.repo {
 			return r.Base
 		}
@@ -331,11 +337,19 @@ func since(thread []store.Session, t store.Session) []store.Session {
 }
 
 // titleOf is the title offered for a pull request: the newest one the agent suggested
-// (pr tool) in the turn that pushed the branch or a later one, else the conversation's
-// title.
+// (pr tool) in the turn that pushed the branch or a later one on the same branch,
+// else the task's title, else the conversation's title.
 func titleOf(st *store.Store, thread []store.Session, t store.Session) string {
 	title := thread[0].Task
+	if t.TaskID != "" {
+		if task, ok, _ := st.Task(t.TaskID); ok && task.Title != "" {
+			title = task.Title
+		}
+	}
 	for _, x := range since(thread, t) {
+		if t.Branch != "" && x.Branch != "" && x.Branch != t.Branch {
+			continue
+		}
 		if w, _ := written(st, x.ID); w != "" {
 			title = w
 		}
@@ -344,14 +358,17 @@ func titleOf(st *store.Store, thread []store.Session, t store.Session) string {
 }
 
 // bodyOf is the description offered for a pull request: the newest one the agent
-// wrote (pr-body) in the turn that pushed the branch or a later one, else the end of
-// the pushing turn's final answer, which usually says what it did. It is never taken
-// from an earlier turn: a later turn's work would be described by the first turn's
-// text. The owner sees and can edit it before anything is opened.
+// wrote (pr-body) in the turn that pushed the branch or a later one on the same branch,
+// else the end of the pushing turn's final answer, which usually says what it did. It is
+// never taken from an earlier turn: a later turn's work would be described by the first
+// turn's text. The owner sees and can edit it before anything is opened.
 func bodyOf(st *store.Store, thread []store.Session, t store.Session, task string) string {
 	footer := "\n\n---\n_Opened from a Unire conversation: " + task + "_"
 	var wrote string
 	for _, x := range since(thread, t) {
+		if t.Branch != "" && x.Branch != "" && x.Branch != t.Branch {
+			continue
+		}
 		if _, w := written(st, x.ID); w != "" {
 			wrote = w
 		}
@@ -438,7 +455,7 @@ func (s *Service) Open(ctx context.Context, thread []store.Session, want Proposa
 		base = found.base
 	}
 	if base == "" {
-		base = baseOf(thread[0], *found)
+		base = baseOf(thread[0], last[*found], *found)
 	}
 	have, err := s.Store.PullRequests(thread[0].ID)
 	if err != nil {

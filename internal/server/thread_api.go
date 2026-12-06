@@ -1,12 +1,14 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/mistergregg/unire/internal/agent"
 	"github.com/mistergregg/unire/internal/egress"
@@ -152,17 +154,34 @@ func (s *Server) startReplyWith(ctx context.Context, x store.Session, prompt, ag
 	if msg := s.requireSignedIn(ctx, ad); msg != "" {
 		return store.Session{}, replyFail(http.StatusBadRequest, msg)
 	}
-	// Build on the branch the last turn pushed; a repo it left alone starts as before.
+	targetTask := extra.TaskID
+	if targetTask == "" {
+		targetTask = x.TaskID
+	}
+	plan := s.replyBranchPlan(ctx, thread, x, targetTask)
+
+	origBase := map[string]string{}
+	if len(thread) > 0 {
+		for _, r := range thread[0].Repos {
+			origBase[r.ServerID+"\x00"+r.FullName] = r.Base
+		}
+	}
 	pushed := map[string]bool{}
-	if events, err := s.store.PushEvents(x.ID); err == nil {
-		for _, name := range pushedFrom(events, x.Repos) {
-			pushed[name] = true
+	if !plan.Fresh && plan.Prev != nil {
+		if events, err := s.store.PushEvents(plan.Prev.ID); err == nil {
+			for _, name := range pushedFrom(events, plan.Prev.Repos) {
+				pushed[name] = true
+			}
 		}
 	}
 	refs := make([]store.RepoRef, len(x.Repos))
 	for i, ref := range x.Repos {
-		if pushed[ref.FullName] {
-			ref.Base = x.Branch
+		if !plan.Fresh && pushed[ref.FullName] {
+			ref.Base = plan.Branch
+		} else if b, ok := origBase[ref.ServerID+"\x00"+ref.FullName]; ok {
+			ref.Base = b
+		} else if ref.Base == x.Branch {
+			ref.Base = ""
 		}
 		refs[i] = ref
 	}
@@ -212,8 +231,22 @@ func (s *Server) startReplyWith(ctx context.Context, x store.Session, prompt, ag
 			fallback = extra.Preamble + fallback
 		}
 	}
+	if plan.Fresh && x.Branch != "" {
+		note := "Note: this turn starts a new branch from the base branch (earlier work in this chat was on " + x.Branch + ").\n\n"
+		preamble = note + preamble
+		if fallback != "" {
+			fallback = note + fallback
+		}
+	} else if !plan.Fresh && plan.Branch != "" && plan.Branch != x.Branch {
+		note := "Note: this turn switches back to branch " + plan.Branch + ".\n\n"
+		preamble = note + preamble
+		if fallback != "" {
+			fallback = note + fallback
+		}
+	}
 	started, err := s.sessions.Start(sessions.Request{
-		Task: x.Task, Agent: agentID, Model: chosen, Prompt: prompt, Preamble: preamble, Branch: replyBranch(x),
+		Task: x.Task, Agent: agentID, Model: chosen, Prompt: prompt, Preamble: preamble,
+		Branch: plan.Branch, BranchTitle: plan.BranchTitle, Label: plan.Label, FreshBranch: plan.Fresh,
 		Mode: agent.HandsOff, Network: mode, Memory: x.Memory, Repos: repos, Parent: x.ID, Notes: append(extra.Notes, pickNotes(picked)...),
 		Resume: resume, FallbackPreamble: fallback,
 		Attachments: images, Automation: extra.Automation, TaskID: extra.TaskID,
@@ -446,11 +479,80 @@ func (s *Server) answerQuestion(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// replyBranch is the branch a reply continues on: the conversation's own, whichever agent
-// answers. A conversation is one branch and so one pull request: a later turn (even by a
-// different agent) adds commits to it, which updates the pull request, instead of starting
-// a second branch and a second pull request that repeats the first one's changes.
-func replyBranch(prev store.Session) string { return prev.Branch }
+type branchPlan struct {
+	Branch      string
+	BranchTitle string
+	Label       string
+	Fresh       bool
+	Prev        *store.Session
+}
+
+// replyBranchPlan decides which branch a reply works on. A reply on an active
+// task continues that task's branch so follow-ups update its pull request; a new
+// task or a task whose previous pull request merged starts a fresh branch from
+// the repo's base branch.
+func (s *Server) replyBranchPlan(ctx context.Context, thread []store.Session, x store.Session, targetTask string) branchPlan {
+	var taskTitle, label string
+	if targetTask != "" {
+		if t, ok, _ := s.store.Task(targetTask); ok {
+			taskTitle, label = t.Title, t.Label
+		}
+	}
+	var prev *store.Session
+	if targetTask == "" {
+		p := x
+		prev = &p
+	} else {
+		for i := len(thread) - 1; i >= 0; i-- {
+			if thread[i].TaskID == targetTask {
+				p := thread[i]
+				prev = &p
+				break
+			}
+		}
+	}
+	if prev == nil {
+		return branchPlan{BranchTitle: cmp.Or(taskTitle, x.Task), Label: label, Fresh: true}
+	}
+	rootID := x.ID
+	if len(thread) > 0 {
+		rootID = thread[0].ID
+	}
+	prs, _ := s.store.PullRequests(rootID)
+	if hasOpenPRForBranch(prs, prev.Branch) && s.pulls != nil {
+		rctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		_, _ = s.pulls.List(rctx, rootID)
+		cancel()
+		if updated, err := s.store.PullRequests(rootID); err == nil {
+			prs = updated
+		}
+	}
+	if branchPRMerged(prs, prev.Branch) {
+		return branchPlan{BranchTitle: cmp.Or(taskTitle, prev.Task), Label: label, Fresh: true}
+	}
+	return branchPlan{Branch: prev.Branch, Label: label, Prev: prev}
+}
+
+func hasOpenPRForBranch(prs []store.PullRequest, branch string) bool {
+	for _, pr := range prs {
+		if pr.Branch == branch && (pr.State == "" || pr.State == "open") {
+			return true
+		}
+	}
+	return false
+}
+
+func branchPRMerged(prs []store.PullRequest, branch string) bool {
+	if branch == "" || hasOpenPRForBranch(prs, branch) {
+		return false
+	}
+	for _, pr := range prs {
+		if pr.Branch == branch && pr.State == "merged" {
+			return true
+		}
+	}
+	return false
+}
 
 // steerSession gives a running agent a message (see sessions.Manager.Steer).
 func (s *Server) steerSession(w http.ResponseWriter, r *http.Request) {

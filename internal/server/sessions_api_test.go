@@ -235,7 +235,7 @@ func TestLaunchSessionRunsAndLogsWithoutLeakingTokens(t *testing.T) {
 	e.box.out = "agent says hello " + token + "\n"
 
 	code, sess := e.launch(base, nil)
-	if code != http.StatusCreated || sess["branch"] != "agent/claude/add-login" {
+	if code != http.StatusCreated || sess["branch"] != "feat/add-login" {
 		t.Fatalf("launch = %d %v", code, sess)
 	}
 	id := sess["id"].(string)

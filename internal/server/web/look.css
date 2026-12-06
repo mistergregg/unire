@@ -668,6 +668,10 @@ button.tiny:hover { color: var(--text); border-color: var(--muted); }
   flex: none; display: flex; flex-direction: column; gap: 2px;
   padding-top: 8px; border-top: 1px solid var(--line);
 }
+/* The button is phone-only. Wide screens keep the label and always list the items. */
+.side-nav-toggle { display: none; }
+.side-nav-items { display: contents; }
+.side-nav-chevron { width: 16px; height: 16px; flex: none; }
 .side-nav-item {
   display: flex; align-items: center; gap: 9px; width: 100%;
   padding: 6px 10px; min-height: 32px; border-radius: 6px;
@@ -687,9 +691,8 @@ button.tiny:hover { color: var(--text); border-color: var(--muted); }
   stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
 }
 @media (max-width: 800px) {
-  /* The chat list is the whole screen. Pin Workspace under it, and scroll the
-     chats inside the list, instead of growing the page until Workspace is off
-     the bottom. An open chat still scrolls the page (the sidebar is hidden). */
+  /* The chat list is the whole screen. Workspace is one button at the bottom
+     until it is opened. An open chat still scrolls the page (the sidebar is hidden). */
   html:has(.workspace:not([hidden]):not(.chat-open)),
   body:has(.workspace:not([hidden]):not(.chat-open)) {
     height: 100%;
@@ -727,15 +730,59 @@ button.tiny:hover { color: var(--text); border-color: var(--muted); }
     overflow-y: auto;
     overscroll-behavior: contain;
   }
+  /* Closed: one Workspace button, so the chat list keeps the screen.
+     Open: that button stays put and the options scroll under it. */
   .workspace:not(.chat-open) .side-nav {
-    flex: 0 1 auto;
+    flex: none;
     min-height: 0;
     margin-top: 0;
-    max-height: 46dvh;
+    max-height: none;
+    overflow: visible;
+    padding-top: 8px;
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
+  }
+  .workspace:not(.chat-open) .side-nav > .side-group { display: none; }
+  .workspace:not(.chat-open) .side-nav-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 8px;
+    width: 100%;
+    min-height: 40px;
+    margin: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel);
+    box-shadow: none;
+    color: var(--text);
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0;
+    text-transform: none;
+    text-align: left;
+  }
+  .workspace:not(.chat-open) .side-nav-toggle:hover:not(:disabled) {
+    background: var(--panel-subtle);
+    border-color: var(--muted);
+  }
+  .workspace:not(.chat-open) .side-nav-chevron { margin-left: auto; transition: transform .15s ease; }
+  .workspace:not(.chat-open) .side-nav.is-open .side-nav-chevron { transform: rotate(180deg); }
+  .workspace:not(.chat-open) .side-nav:not(.is-open) .side-nav-items { display: none; }
+  .workspace:not(.chat-open) .side-nav.is-open {
+    flex: 0 1 auto;
+    max-height: 70dvh;
+    overflow: hidden;
+  }
+  .workspace:not(.chat-open) .side-nav.is-open .side-nav-items {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    flex: 1 1 auto;
+    min-height: 0;
+    margin-top: 4px;
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding-top: 8px;
-    padding-bottom: max(12px, env(safe-area-inset-bottom));
   }
 }
 

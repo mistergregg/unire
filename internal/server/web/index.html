@@ -69,7 +69,13 @@
     </div>
 
     <nav id="nav" class="side-nav" aria-label="Navigation" hidden>
+      <button type="button" id="side-nav-toggle" class="side-nav-toggle" aria-expanded="false" aria-controls="side-nav-items">
+        <span>Workspace</span>
+        <span id="side-nav-toggle-badge" class="tab-badge nav-badge" hidden>0</span>
+        <svg class="side-nav-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
       <div class="side-group">Workspace</div>
+      <div id="side-nav-items" class="side-nav-items">
       <button class="tab side-nav-item" data-view="sessions" title="Chats">
         <svg class="tab-icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>
         <span>Chats</span>
@@ -107,6 +113,7 @@
         <svg class="tab-icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
         <span>Health</span>
       </button>
+      </div>
     </nav>
   </aside>
   <div id="side-resizer" class="panel-resizer left-resizer" role="separator" aria-orientation="vertical" tabindex="0" title="Drag to resize sidebar · Locks to default (270px) · Double-click to reset"></div>

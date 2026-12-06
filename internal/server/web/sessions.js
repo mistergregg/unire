@@ -97,6 +97,11 @@ function renderSidebar(list) {
     navPrsBadge.textContent = openPRsTotal;
     navPrsBadge.hidden = openPRsTotal === 0;
   }
+  const navToggleBadge = $("side-nav-toggle-badge");
+  if (navToggleBadge) {
+    navToggleBadge.textContent = openPRsTotal;
+    navToggleBadge.hidden = openPRsTotal === 0;
+  }
 
   const activeTotal = list.filter(isActiveSession).length;
   const activeBadge = $("side-filter-active-count");

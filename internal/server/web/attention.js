@@ -1,13 +1,14 @@
 "use strict";
 
-// Tells you when an agent is waiting for your answer, wherever you are in
-// Unire: a count on the Chats tab and in the page title, and a browser
-// notification when the tab is in the background. It checks the session list
-// every few seconds while Unire is open. Browsers only allow notifications on
-// https (or localhost); the count and the title work everywhere.
+// Tells you when an agent is waiting for your answer, or a chat finished while you
+// were not looking at it, wherever you are in Unire: a count on the Chats tab and in
+// the page title, a dot on the tab's icon, and a browser notification when the tab is
+// in the background. It checks the session list every few seconds while Unire is
+// open. Browsers only allow notifications on https (or localhost); the count, the
+// title and the icon work everywhere.
 
 const attention = { started: false, notified: new Set(), knownPRs: new Set(), prsInitialized: false,
-  autoTurns: null, autoStarts: null, ticks: 0 };
+  autoTurns: null, autoStarts: null, ticks: 0, finished: null };
 
 function playPRChime() {
   try {
@@ -32,26 +33,86 @@ function playPRChime() {
   } catch (_) { /* audio disabled or not allowed yet */ }
 }
 
+// A softer single tone for a chat that finished; new pull requests keep the bell.
+function playDoneTone() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(659.25, now); // E5
+    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.42);
+  } catch (_) { /* audio disabled or not allowed yet */ }
+}
+
 function startAttention() {
   if (attention.started) return;
   attention.started = true;
   checkAttention();
   setInterval(checkAttention, 5000);
+  // Coming back to the tab counts as looking at the chat that is open.
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) checkAttention(); });
+}
+
+// Is the owner looking at this chat right now?
+const lookingAt = (rootId) => !document.hidden && currentView === "session" && typeof selectedRoot !== "undefined" && selectedRoot === rootId;
+
+// Records that the owner looked at these chats, here and on the server (so other
+// devices stop showing them too).
+function markChatsViewed(ids) {
+  ids = ids.filter(Boolean);
+  if (!ids.length) return;
+  let changed = false;
+  if (typeof sideList !== "undefined") {
+    for (const s of sideList) {
+      if (s.unviewed && ids.includes(s.id)) { s.unviewed = false; changed = true; }
+    }
+  }
+  if (changed) {
+    if (typeof renderSidebar === "function" && !$("workspace").hidden) renderSidebar(sideList);
+    showAttentionCounts(sideList);
+  }
+  api("POST", "/api/sessions/viewed", { ids }).catch(() => { /* the next look marks it */ });
+}
+function markChatViewed(id) { markChatsViewed([id]); }
+
+// The count on the Chats tab, in the page title and on the tab's icon: questions
+// waiting for you, plus chats that finished since you last looked at them.
+function showAttentionCounts(list) {
+  const questions = list.reduce((n, s) => n + (s.waiting || 0), 0);
+  const unviewed = list.filter((s) => s.unviewed && !s.waiting).length;
+  const count = questions + unviewed;
+  document.title = !count ? "Unire" : "(" + count + ") Unire" + (questions ? ": needs you" : "");
+  const tab = document.querySelector('.tab[data-view="sessions"]');
+  // Only the label changes: replacing the tab's text would also remove its icon.
+  const label = tab && (tab.querySelector("span") || tab);
+  if (label) label.textContent = count ? "Chats (" + count + ")" : "Chats";
+  const icon = document.querySelector('link[rel="icon"]');
+  const href = count ? "/logo-dot.svg" : "/logo.svg";
+  if (icon && icon.getAttribute("href") !== href) icon.setAttribute("href", href);
+  const all = $("side-mark-read");
+  if (all) all.hidden = !list.some((s) => s.unviewed);
 }
 
 async function checkAttention() {
   if (currentView === "auth") return;
   let list;
   try { list = await api("GET", "/api/sessions"); } catch (_) { return; }
+  // The chat on the screen is seen as soon as it finishes.
+  const seenNow = list.filter((s) => s.unviewed && lookingAt(s.id));
+  for (const s of seenNow) s.unviewed = false;
+  if (seenNow.length) markChatsViewed(seenNow.map((s) => s.id));
   if (typeof renderSidebar === "function" && !$("workspace").hidden) renderSidebar(list);
+  showAttentionCounts(list);
   const waiting = list.filter((s) => s.waiting > 0);
-  const count = waiting.reduce((n, s) => n + s.waiting, 0);
-
-  document.title = count ? "(" + count + ") Unire: needs you" : "Unire";
-  const tab = document.querySelector('.tab[data-view="sessions"]');
-  // Only the label changes: replacing the tab's text would also remove its icon.
-  const label = tab && (tab.querySelector("span") || tab);
-  if (label) label.textContent = count ? "Chats (" + count + ")" : "Chats";
 
   const now = new Set();
   for (const s of waiting) {
@@ -66,17 +127,33 @@ async function checkAttention() {
 
   // Track pull requests and alert when a new one is opened
   const currentPRs = new Set();
+  let chimed = false;
   for (const s of list) {
     for (const p of (s.pulls || [])) {
       const prKey = s.id + "/" + p.serverId + "/" + p.repo + "/" + p.number;
       currentPRs.add(prKey);
       if (attention.prsInitialized && !attention.knownPRs.has(prKey)) {
         tellOwnerNewPR(s, p);
+        chimed = true;
       }
     }
   }
   attention.knownPRs = currentPRs;
   attention.prsInitialized = true;
+
+  // A chat that finished while you were not looking at it. Only turns seen finishing
+  // while Unire is open count, so opening Unire does not announce old ones.
+  const finished = new Set();
+  let toned = false;
+  for (const s of list) {
+    if (!s.unviewed) continue;
+    const key = (s.latest || s.id) + "/" + (s.latestStatus || s.status);
+    finished.add(key);
+    if (!attention.finished || attention.finished.has(key) || s.automation) continue; // automations tell of failures themselves
+    tellOwnerFinished(s);
+    if (!chimed && !toned) { playDoneTone(); toned = true; }
+  }
+  attention.finished = finished;
 
   checkAutomationTurns(list);
   if (attention.ticks++ % 6 === 0) checkAutomationStarts(); // every 30 seconds
@@ -137,6 +214,18 @@ function tellOwner(s, tail) {
   }
 }
 
+function tellOwnerFinished(s) {
+  const status = s.latestStatus || s.status;
+  const what = status === "done" ? "finished" : status === "failed" ? "failed" : "stopped";
+  const text = "“" + s.task + "” " + what + ".";
+  if (document.hidden && "Notification" in window && Notification.permission === "granted") {
+    const n = new Notification("Unire: chat " + what, { body: s.task, tag: "done/" + (s.latest || s.id) });
+    n.onclick = () => { window.focus(); guarded(null, () => openSession(s.id)); n.close(); };
+  } else if (!document.hidden) {
+    banner(text);
+  }
+}
+
 function tellOwnerNewPR(s, p) {
   playPRChime();
   const text = "Pull request #" + p.number + " opened in " + p.repo + " for “" + s.task + "”";
@@ -162,7 +251,7 @@ function tellOwnerNewPR(s, p) {
 // ---- Settings: turn notifications on ----
 function notificationsText() {
   if (!("Notification" in window)) return "This browser cannot show notifications here (they need https). The tab count and title still work.";
-  if (Notification.permission === "granted") return "On. You get a notification when an agent is waiting for you, or an automation's run fails, and Unire is in the background.";
+  if (Notification.permission === "granted") return "On. You get a notification when an agent is waiting for you, a chat finishes, or an automation's run fails, and Unire is in the background.";
   if (Notification.permission === "denied") return "Blocked in the browser's settings for this site.";
   return "Off. Turn them on to hear about questions while you are in another tab.";
 }

@@ -712,6 +712,7 @@ async function openSession(id) {
     if (typeof renderSidebar === "function" && sideList.length) renderSidebar(sideList);
   }
   setHash(selectedRoot);
+  if (typeof markChatViewed === "function") markChatViewed(rootId);
   try {
     const draft = localStorage.getItem("unire_draft_reply_" + selectedRoot);
     if (draft) { $("reply-text").value = draft; autoGrow(); }

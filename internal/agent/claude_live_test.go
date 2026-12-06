@@ -1,0 +1,80 @@
+package agent
+
+import (
+	"io"
+	"testing"
+)
+
+// started tells the driver Claude has taken the messages written so far.
+func started(d *claudeLive) {
+	d.mu.Lock()
+	var ids []string
+	for id := range d.state {
+		ids = append(ids, id)
+	}
+	d.mu.Unlock()
+	for _, id := range ids {
+		d.Line(`{"type":"command_lifecycle","command_uuid":"` + id + `","state":"started"}`)
+	}
+}
+
+// The order Claude Code 2.1 writes these in when the agent starts a background
+// agent and ends its turn: the run must not count as done until the turn that
+// reports the background agent's result has ended.
+func TestClaudeLiveWaitsForBackgroundTasks(t *testing.T) {
+	_, drv, err := claude{}.StartLive(LiveOptions{Mode: HandsOff})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := drv.(*claudeLive)
+	if err := d.Begin(io.Discard, "review it"); err != nil {
+		t.Fatal(err)
+	}
+	started(d)
+	steps := []struct {
+		line string
+		done bool
+	}{
+		{`{"type":"system","subtype":"init","session_id":"s"}`, false},
+		{`{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a1","task_type":"local_agent"}]}`, false},
+		{`{"type":"system","subtype":"task_started","task_id":"a1","is_backgrounded":true}`, false},
+		{`{"type":"assistant","message":{"content":[{"type":"text","text":"A reviewer is looking."}]}}`, false},
+		{`{"type":"result","subtype":"success","result":"A reviewer is looking."}`, false}, // the reviewer still works
+		{`{"type":"system","subtype":"task_updated","task_id":"a1","patch":{"status":"completed"}}`, false},
+		{`{"type":"system","subtype":"task_notification","task_id":"a1","status":"completed"}`, false},
+		{`{"type":"system","subtype":"background_tasks_changed","tasks":[]}`, false}, // its report is still to come
+		{`{"type":"system","subtype":"init","session_id":"s"}`, false},
+		{`{"type":"assistant","message":{"content":[{"type":"text","text":"The reviewer found nothing."}]}}`, false},
+		{`{"type":"result","subtype":"success","result":"The reviewer found nothing.","origin":{"kind":"task-notification"}}`, true},
+	}
+	for i, s := range steps {
+		d.Line(s.line)
+		if got := d.Done(); got != s.done {
+			t.Fatalf("after line %d (%s): Done = %v, want %v", i, s.line, got, s.done)
+		}
+	}
+}
+
+// A task that finishes within the turn that started it is reported in a turn of
+// its own all the same.
+func TestClaudeLiveBackgroundTaskFinishedBeforeTheTurnEnded(t *testing.T) {
+	_, drv, _ := claude{}.StartLive(LiveOptions{Mode: HandsOff})
+	d := drv.(*claudeLive)
+	_ = d.Begin(io.Discard, "x")
+	started(d)
+	for _, l := range []string{
+		`{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a1"}]}`,
+		`{"type":"system","subtype":"task_notification","task_id":"a1","status":"completed"}`,
+		`{"type":"system","subtype":"background_tasks_changed","tasks":[]}`,
+		`{"type":"result","subtype":"success","result":"launched."}`,
+	} {
+		d.Line(l)
+	}
+	if d.Done() {
+		t.Fatal("done before the turn reporting the task")
+	}
+	d.Line(`{"type":"result","subtype":"success","result":"pong","origin":{"kind":"task-notification"}}`)
+	if !d.Done() {
+		t.Fatal("not done after the report")
+	}
+}

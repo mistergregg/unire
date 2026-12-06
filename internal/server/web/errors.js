@@ -54,9 +54,30 @@ function errorRow(e) {
     el("div", { class: "muted small" }, when),
     e.detail ? el("details", {}, el("summary", {}, "Details"), el("pre", { class: "error-detail" }, e.detail)) : "",
     el("div", { class: "error-actions" },
+      el("button", { class: "ghost", type: "button", title: "Start a new chat that looks into this error",
+        onclick: () => guarded(null, () => lookIntoError(e)) }, "Look into it"),
       e.status === "new" ? btn("Mark seen", setStatus("seen")) : "",
       e.status !== "fixed" ? btn("Mark fixed", setStatus("fixed")) : btn("Reopen", setStatus("new")),
       btn("Delete", () => api("DELETE", "/api/errors/" + e.id))));
+}
+
+// "Look into it": the New chat form with a message that describes the error, so an
+// agent can find the cause. The owner adds the repo it is about and sends it.
+function lookIntoError(e) {
+  const at = (unix) => new Date(unix * 1000).toISOString();
+  const lines = [
+    "Unire reported this error. Find out why it happens and fix the cause.",
+    "",
+    "Kind: " + (ERR_SOURCE[e.source] || e.source) + (e.where ? " (" + e.where + ")" : ""),
+    "Error: " + e.message,
+    "Seen: " + (e.count > 1 ? e.count + " times, first " + at(e.firstSeen) + ", last " + at(e.lastSeen) : "once, " + at(e.lastSeen)),
+  ];
+  if (e.reopened) lines.push("It came back " + e.reopened + " time" + (e.reopened === 1 ? "" : "s") + " after being marked fixed.");
+  if (e.detail) lines.push("", "Details:", e.detail);
+  return openNew({
+    task: "", repos: [], prompt: lines.join("\n"),
+    note: "This chat looks into an error from the Errors page. Add the repo it is about, then send.",
+  });
 }
 
 document.querySelectorAll("#health-pane-errors [data-errfilter]").forEach((b) =>

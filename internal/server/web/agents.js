@@ -66,7 +66,10 @@ function endpointTile(a, state) {
   const keyInput = el("input", {
     type: "password",
     placeholder: a.hasApiKey ? "Saved (leave blank to keep)" : "Optional",
-    autocomplete: "off",
+    name: "unire-endpoint-key",
+    autocomplete: "new-password",
+    "data-lpignore": "true",
+    "data-1p-ignore": "true",
     "aria-label": a.label + " API key",
   });
   const save = el("button", { type: "submit", class: a.endpointUrl ? "" : "primary" }, "Save & check");

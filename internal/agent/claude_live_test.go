@@ -105,3 +105,29 @@ func TestClaudeLiveReportCoversEveryNotification(t *testing.T) {
 		t.Fatal("still waiting after one turn reported both")
 	}
 }
+
+// A notice Claude folds into a turn already running gets no report turn of its
+// own: the run must still end, after a short silence.
+func TestClaudeLiveIdleWait(t *testing.T) {
+	_, drv, _ := claude{}.StartLive(LiveOptions{Mode: HandsOff})
+	d := drv.(*claudeLive)
+	_ = d.Begin(io.Discard, "x")
+	started(d)
+	if d.IdleWait() != 0 {
+		t.Fatal("waiting before the turn ended")
+	}
+	for _, l := range []string{
+		`{"type":"system","subtype":"init","session_id":"s"}`,
+		`{"type":"system","subtype":"task_notification","task_id":"a1","status":"completed"}`,
+		`{"type":"result","subtype":"success","result":"done"}`,
+	} {
+		d.Line(l)
+	}
+	if d.Done() || d.IdleWait() != reportWait {
+		t.Fatalf("done=%v wait=%v, want a short wait for the report", d.Done(), d.IdleWait())
+	}
+	d.Line(`{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b"}]}`)
+	if d.IdleWait() != backgroundWait {
+		t.Fatalf("wait = %v, want %v with a task running", d.IdleWait(), backgroundWait)
+	}
+}

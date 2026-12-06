@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"time"
 )
 
 // Steering Claude Code. `claude -p --input-format stream-json` stays open and
@@ -186,21 +187,34 @@ func (d *claudeLive) Done() bool {
 	return true
 }
 
-// Idle: the turn has ended and every message was taken, but the run is kept open
-// for background tasks.
-func (d *claudeLive) Idle() bool {
+// IdleWait: the turn has ended and every message was taken, but the run is kept
+// open only for background tasks. It says how long the agent may stay silent
+// before the run is ended anyway (0: the run is not waiting on background tasks).
+// A finished task is reported by a turn Claude starts within seconds, or not at
+// all (it may have folded the notice into a turn already running); a task that
+// is still running gets longer.
+func (d *claudeLive) IdleWait() time.Duration {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if !d.sawResult || (d.background == 0 && d.wake == 0) {
-		return false
+		return 0
 	}
 	for _, st := range d.state {
 		if st == "sent" || st == "queued" {
-			return false
+			return 0
 		}
 	}
-	return true
+	if d.background == 0 {
+		return reportWait
+	}
+	return backgroundWait
 }
+
+// How long a finished run may stay silent while it waits on background tasks.
+const (
+	reportWait     = 20 * time.Second
+	backgroundWait = 5 * time.Minute
+)
 
 func (d *claudeLive) Resume() string {
 	d.mu.Lock()

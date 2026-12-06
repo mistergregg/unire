@@ -551,6 +551,7 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {
 		ForkFrom string          `json:"forkFrom"` // start from this conversation: it is told what happened there
 		Parent   string          `json:"parent"`   // follow this conversation: it is told what happens there
 		Images   []imageIn       `json:"images"`   // attached to the prompt
+		TaskID   string          `json:"taskId"`   // carry on this task (a follow-up); empty: a new task
 	}
 	if !readMessage(w, r, &req) {
 		return
@@ -672,7 +673,7 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {
 	}
 	// Only unattended sessions exist so far; interactive ones need a terminal.
 	useMemory := req.Memory == nil || *req.Memory
-	x, err := s.sessions.Start(sessions.Request{Task: req.Task, Agent: req.Agent, Model: chosenModel, Prompt: req.Prompt, Mode: agent.HandsOff, Network: mode, Memory: useMemory, Repos: repos, Notes: append(pickNotes(picked), notes...), Preamble: preamble, ForkedFrom: forkedFrom, UpstreamID: upstreamID, Attachments: images})
+	x, err := s.sessions.Start(sessions.Request{Task: req.Task, Agent: req.Agent, Model: chosenModel, Prompt: req.Prompt, Mode: agent.HandsOff, Network: mode, Memory: useMemory, Repos: repos, Notes: append(pickNotes(picked), notes...), Preamble: preamble, ForkedFrom: forkedFrom, UpstreamID: upstreamID, Attachments: images, TaskID: req.TaskID})
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return

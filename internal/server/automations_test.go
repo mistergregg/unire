@@ -150,6 +150,18 @@ func TestAutomationRunsIntoItsOwnChatAndKeepsItsScheduleOverARestart(t *testing.
 		t.Fatalf("the second run is the chat's second turn: %d turns", len(thread))
 	}
 	e.waitStatus(thread[1].ID, "done")
+	// Each run is a task of its own in the chat, so each run's result counts on its own.
+	if thread[1].TaskID == thread[0].TaskID || thread[1].TaskID == "" {
+		t.Errorf("the second run has its own task: %q and %q", thread[0].TaskID, thread[1].TaskID)
+	}
+	if tasks, _ := e.srv.store.ChatTasks(a.RootID); len(tasks) != 2 || tasks[1].Title != "Nightly" {
+		t.Errorf("the chat holds both runs' tasks: %+v", tasks)
+	}
+	for _, x := range thread {
+		if evs, _ := e.srv.store.TaskEvents(x.TaskID); len(evs) != 1 || evs[0].Kind != "automation_run" || evs[0].SessionID != x.ID {
+			t.Errorf("run %s is noted as an automation's: %+v", x.ID, evs)
+		}
+	}
 
 	// Two runs a day: the third is skipped, and the history says why.
 	due()

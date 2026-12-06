@@ -144,6 +144,7 @@ func (claude) ParseEvent(line string) Event {
 		blocks, _ := msg["content"].([]any)
 		var ev Event
 		ev.Known = true
+		ev.Model, _ = msg["model"].(string)
 		var said []string
 		for _, b := range blocks {
 			blk, _ := b.(map[string]any)
@@ -172,7 +173,8 @@ func (claude) ParseEvent(line string) Event {
 		// Setup and tool results: nothing to show, but the init event is the
 		// first place the session id appears, so a resume works even if the
 		// turn never reaches its result event.
-		return Event{Known: true, Conversation: sessID}
+		model, _ := m["model"].(string) // the init event names the model in use
+		return Event{Known: true, Conversation: sessID, Model: model}
 	case "rate_limit_event":
 		ev := Event{Known: true, Progress: claudeUsage(m)}
 		if u := ParseClaudeUsage(m); u != nil {

@@ -550,6 +550,11 @@ func (s *Service) view(ctx context.Context, rec store.PullRequest) View {
 	for _, c := range v.Checks {
 		v.Pending = v.Pending || c.State == gitprovider.CheckPending
 	}
+	// Finished checks are noted in the task, once per commit, for how often work
+	// passes the first time.
+	if !v.Pending && (v.Summary == gitprovider.CheckSuccess || v.Summary == gitprovider.CheckFailure) {
+		_ = s.Store.NoteChecks(rec.ServerID, rec.Repo, rec.Number, v.HeadSHA, v.Summary == gitprovider.CheckSuccess)
+	}
 	if comments, err := prs.Comments(ctx, rec.Repo, rec.Number); err == nil && comments != nil {
 		if len(comments) > maxComments {
 			comments = comments[len(comments)-maxComments:]

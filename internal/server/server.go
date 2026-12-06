@@ -30,6 +30,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/mistergregg/unire/internal/egress"
+	"github.com/mistergregg/unire/internal/errlog"
 	"github.com/mistergregg/unire/internal/gitprovider"
 	"github.com/mistergregg/unire/internal/pulls"
 	"github.com/mistergregg/unire/internal/runner"
@@ -161,6 +162,7 @@ func NewWithEgress(dataDir string, rf RunnerFactory, proxy *egress.Proxy, info e
 	s.previews = newPreviewService()
 	s.stopCleanup = make(chan struct{})
 	s.probe = dockerProbe{}
+	s.connectErrorLog()
 	safe.Go("automatic fix", func() { s.runAutoFix(s.stopCleanup) })
 	safe.Go("automations", func() { s.runAutomations(s.stopCleanup) })
 	safe.Go("cleanup", func() { s.runCleanup(s.stopCleanup) })
@@ -181,6 +183,7 @@ func (s *Server) Close() error {
 		close(s.stopCleanup)
 	})
 	s.sessions.Shutdown()
+	errlog.SetSink(nil)
 	s.previews.shutdown()
 	s.usage.wg.Wait()
 	s.models.wg.Wait()
@@ -239,6 +242,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/repos/suggest", s.auth(s.suggestRepos))
 	mux.HandleFunc("GET /api/memory/stats", s.auth(s.memoryStats))
 	mux.HandleFunc("GET /api/health", s.auth(s.getHealth))
+	mux.HandleFunc("GET /api/errors", s.auth(s.listErrors))
+	mux.HandleFunc("POST /api/errors/{id}/status", s.auth(s.setErrorStatus))
+	mux.HandleFunc("DELETE /api/errors/{id}", s.auth(s.deleteError))
+	mux.HandleFunc("POST /api/client-errors", s.auth(s.clientError))
 	mux.HandleFunc("GET /api/pulls/settings", s.auth(s.getPullSettings))
 	mux.HandleFunc("GET /api/tasks", s.auth(s.listTasks))
 	mux.HandleFunc("GET /api/tasks/{id}", s.auth(s.getTask))
@@ -295,7 +302,7 @@ func (s *Server) Handler() http.Handler {
 
 	sub, _ := fs.Sub(webFS, "web")
 	mux.Handle("/", http.FileServer(http.FS(sub)))
-	return s.securityHeaders(s.csrf(mux))
+	return s.securityHeaders(s.csrf(s.recordErrors(mux)))
 }
 
 func previewFrameSource(r *http.Request) string {

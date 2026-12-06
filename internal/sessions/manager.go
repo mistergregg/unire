@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/mistergregg/unire/internal/errlog"
 	"path"
 	"regexp"
 	"sort"
@@ -755,6 +756,9 @@ func (m *Manager) finish(ctx context.Context, id string, err error, secrets []st
 	}
 	_ = m.st.AddEvent(id, "log", "session "+status)
 	_ = m.st.MarkFinished(id, status, msg)
+	if status == store.StatusFailed && msg != "" {
+		reportFailure(m.st, id, msg)
+	}
 }
 
 // ---- log writer ----
@@ -1169,4 +1173,20 @@ func (m *Manager) Cleanup(ctx context.Context, keepLogs, keepWorkspaces time.Dur
 // Upstream answers the parent tool of a conversation that follows another.
 type Upstream interface {
 	Latest(ctx context.Context, childRoot string) string
+}
+
+// reportFailure keeps a failed turn in the list of errors, by agent and reason.
+func reportFailure(st *store.Store, id, msg string) {
+	where := "a coding turn"
+	if rec, ok, _ := st.Session(id); ok && rec.Agent != "" {
+		where = "agent " + rec.Agent
+	}
+	detail := ""
+	switch {
+	case strings.Contains(msg, "exit status 143"), strings.Contains(msg, "signal: terminated"):
+		detail = "Exit 143 means the agent process was told to stop (SIGTERM) from outside, for example by a restart, a timeout or a cleanup, not by a failure in its own work."
+	case strings.Contains(msg, "exit status 137"), strings.Contains(msg, "signal: killed"):
+		detail = "Exit 137 means the agent process was killed (SIGKILL), often because the container ran out of memory."
+	}
+	errlog.Report(errlog.Entry{Source: errlog.SourceAgent, Message: msg, Detail: detail, Where: where})
 }

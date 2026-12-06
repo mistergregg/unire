@@ -203,6 +203,11 @@ func (o ollama) configArgs() ([]string, error) {
 		"-c", `model_providers.unire_ollama.name="Ollama"`,
 		"-c", `model_providers.unire_ollama.base_url="` + apiV1 + `"`,
 		"-c", `model_providers.unire_ollama.wire_api="responses"`,
+		// Codex adds extra tool definitions as "additional_tools" input items
+		// (from its ChatGPT apps/connectors). Ollama's Responses API rejects that
+		// item type, so keep them off; they need an OpenAI sign-in anyway.
+		"-c", "features.apps=false",
+		"-c", "features.incremental_tools=false",
 	}
 	if o.APIKey != "" {
 		args = append(args, "-c", `model_providers.unire_ollama.env_key="UNIRE_OLLAMA_KEY"`)

@@ -451,6 +451,14 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 	if agentErr != nil {
 		workErr = fmt.Errorf("agent exited with an error: %w", agentErr)
 	}
+	if prBody == "" && w.needsPRBody(ctx, spec, outcomes, prTitle, agentErr) {
+		if body := w.askAgentForPRBody(ctx, adapter, spec, ref); body != "" {
+			prBody = body
+		}
+		if w.conv != "" {
+			ref = w.conv
+		}
+	}
 	// The work is done and pushed. Tell the caller now, so the owner can carry on
 	// while the memory step below (which can take a while) finishes in the background.
 	if opt.OnWorkDone != nil {
@@ -582,8 +590,10 @@ func (w *worker) readFile(ctx context.Context, path string, max int) (string, er
 }
 
 type outcome struct {
-	changed bool
-	pushed  bool
+	changed     bool
+	pushed      bool
+	offersPR    bool
+	extraPushed bool
 }
 
 // checkoutBranch switches an already-cloned repo to branch. When fresh is true,
@@ -664,11 +674,11 @@ func (w *worker) finish(ctx context.Context, spec *session.Spec, startHeads map[
 		extras := w.pushExtraBranches(ctx, dir, &repo, *spec)
 		if !needsPush[repo.Name] {
 			if extras > 0 {
-				outcomes[repo.Name] = outcome{changed: true, pushed: true}
+				outcomes[repo.Name] = outcome{changed: true, pushed: true, offersPR: true, extraPushed: true}
 			}
 			continue
 		}
-		o := outcome{changed: true, pushed: extras > 0}
+		o := outcome{changed: true, pushed: extras > 0, offersPR: extras > 0, extraPushed: extras > 0}
 		if spec.NoPush {
 			fmt.Fprintf(w.opt.Err, "%s: changes committed, not pushing (--no-push)\n", repo.Name)
 			outcomes[repo.Name] = o
@@ -678,13 +688,15 @@ func (w *worker) finish(ctx context.Context, spec *session.Spec, startHeads map[
 			return outcomes, fmt.Errorf("push %s: %w%s", repo.Name, err, pushHint(err))
 		}
 		o.pushed = true
-		outcomes[repo.Name] = o
 		if !w.differsFromBase(ctx, dir, &repo) {
 			// The branch holds nothing the base lacks (its work was merged already), so
 			// there is nothing to open a pull request for: do not offer one.
+			outcomes[repo.Name] = o
 			fmt.Fprintf(w.opt.Err, "%s: branch %s has no changes beyond its base\n", repo.Name, spec.Branch())
 			continue
 		}
+		o.offersPR = true
+		outcomes[repo.Name] = o
 		fmt.Fprintf(w.opt.Err, "%s: pushed %s\n", repo.Name, spec.Branch())
 	}
 	return outcomes, nil
@@ -904,6 +916,67 @@ func (w *worker) cloned(ctx context.Context, dir string) bool {
 	var out bytes.Buffer
 	err := w.sb.Exec(ctx, runner.ExecOpts{Argv: []string{"ls", "-d", dir + "/.git"}, Stdout: &out})
 	return err == nil && strings.TrimSpace(out.String()) != ""
+}
+
+// needsPRBody reports whether Unire should ask the agent to write a pull request
+// description because it pushed PR-ready changes without calling unire pr-body.
+func (w *worker) needsPRBody(ctx context.Context, spec session.Spec, outcomes map[string]outcome, prTitle string, agentErr error) bool {
+	if ctx.Err() != nil || agentErr != nil || spec.Mode != agent.HandsOff || w.opt.Interactive {
+		return false
+	}
+	if !w.hasTool(tools.PRBody.Name) {
+		return false
+	}
+	offersPR, extraPushed := false, false
+	for _, o := range outcomes {
+		offersPR = offersPR || o.offersPR
+		extraPushed = extraPushed || o.extraPushed
+	}
+	if !offersPR {
+		return false
+	}
+	// Once a pull request is already open on the conversation, a small fix on
+	// its branch intentionally leaves pr and pr-body out so the existing
+	// description stays. Only require a body when no PR is open yet, or when
+	// the turn pushed a new extra branch or suggested a new title.
+	if w.hasPRUpdate() && prTitle == "" && !extraPushed {
+		return false
+	}
+	return true
+}
+
+func (w *worker) hasPRUpdate() bool {
+	for _, t := range w.opt.Tools {
+		if t.Name == tools.PRUpdate.Name && t.Usage == tools.PRUpdate.Usage {
+			return true
+		}
+	}
+	return false
+}
+
+// askAgentForPRBody asks the agent to write a pull request description via
+// `unire pr-body` when it pushed changes without writing one.
+func (w *worker) askAgentForPRBody(ctx context.Context, ad agent.Adapter, spec session.Spec, ref string) string {
+	timeout := 2 * time.Minute
+	if w.opt.MemoryTimeout > 0 && w.opt.MemoryTimeout < timeout {
+		timeout = w.opt.MemoryTimeout
+	}
+	bctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	prompt := fmt.Sprintf("You pushed changes on branch %s without writing a pull request description.\n\n"+
+		"Run `unire pr-body <<'EOF' ... EOF` now to write a concise markdown PR description for the reviewer: "+
+		"what changed and why, and how it was checked. Write only about the code changes (do not mention Unire, "+
+		"this conversation, unrelated Q&A, or questions you asked the owner). Do not edit any files, push, or use other `unire` tools.",
+		spec.Branch())
+	fresh := prompt + "\n\nThe task you were given was:\n<task>\n" + spec.Prompt + "\n</task>\n" +
+		"You are in a new conversation: run `git log` and `git diff` in each repo (branch " + spec.Branch() + ") to see what was done, then run `unire pr-body <<'EOF' ... EOF`."
+	fmt.Fprintln(w.opt.Err, "pr-body: asking the agent to write a pull request description")
+	if err := w.execFollowUp(bctx, ad, spec, ref, prompt, fresh); err != nil {
+		fmt.Fprintf(w.opt.Err, "pr-body: the agent could not write one (%v)\n", err)
+		return ""
+	}
+	return w.requestedBody(bctx)
 }
 
 // requestedBody is the pull request description the agent wrote with the pr-body

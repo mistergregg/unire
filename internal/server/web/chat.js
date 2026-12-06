@@ -1018,6 +1018,33 @@ function automationProposalCard(t, e) {
 // A "share" event is "<name>\n<text|image>\n<content>" (an image is base64). It
 // shows as a card you can expand, copy and download. Text goes through the same
 // markdown renderer as the reply, so nothing in it is ever run as HTML.
+const SHARE_FILES = {
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  odt: "application/vnd.oasis.opendocument.text",
+  ods: "application/vnd.oasis.opendocument.spreadsheet",
+  odp: "application/vnd.oasis.opendocument.presentation",
+  pdf: "application/pdf",
+};
+const SHARE_FILE_LABELS = { docx: "Word document", xlsx: "Excel spreadsheet", pptx: "PowerPoint presentation", odt: "Text document", ods: "Spreadsheet", odp: "Presentation", pdf: "PDF document" };
+
+// An office file is base64: it is shown as a box with a download button, never opened here.
+function officeFileBody(name, content, ext, actions) {
+  const mime = SHARE_FILES[ext] || "application/octet-stream";
+  const save = el("button", { type: "button", class: "tiny" }, "Download");
+  save.addEventListener("click", () => {
+    const bytes = Uint8Array.from(atob(content), (c) => c.charCodeAt(0));
+    download(name, new Blob([bytes], { type: mime }));
+  });
+  actions.append(save);
+  return el("div", { class: "muted" }, (SHARE_FILE_LABELS[ext] || "File") + " · " + shareSizeKB("file", content) + " KB. Use Download to open it.");
+}
+
+function shareSizeKB(kind, content) {
+  return Math.max(1, Math.round((kind === "file" ? content.length * 3 / 4 : content.length) / 1024));
+}
+
 const SHARE_IMAGES = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
 
 function download(name, blob) {
@@ -1064,6 +1091,8 @@ function shareCard(t, e) {
       share.addEventListener("click", doShare);
       actions.append(share);
     }
+  } else if (kind === "file") {
+    body = officeFileBody(name, content, ext, actions);
   } else {
     const isMd = /\.(md|markdown)$/i.test(name);
     body = isMd ? el("div", { class: "md" }, renderMarkdown(content)) : el("pre", { class: "log" }, content);
@@ -1073,7 +1102,7 @@ function shareCard(t, e) {
     save.addEventListener("click", () => download(name, new Blob([content], { type: "text/plain;charset=utf-8" })));
     actions.append(copy, save);
   }
-  const size = kind === "image" ? "" : " · " + Math.max(1, Math.round(content.length / 1024)) + " KB";
+  const size = kind === "image" ? "" : " · " + shareSizeKB(kind, content) + " KB";
   const card = el("details", { class: "share-card" },
     el("summary", {}, el("span", { class: "share-name" }, name), el("span", { class: "muted" }, size)),
     el("div", { class: "share-actions" }, actions),
@@ -1501,7 +1530,7 @@ function renderSideFilesList() {
   const items = [];
   for (const [name, file] of sessionFiles.entries()) {
     const isImg = file.kind === "image";
-    const sizeStr = isImg ? "Image preview" : Math.max(1, Math.round(file.content.length / 1024)) + " KB";
+    const sizeStr = isImg ? "Image preview" : shareSizeKB(file.kind, file.content) + " KB";
     const item = el("div", { class: "side-file-item", role: "button", tabindex: "0" },
       el("div", { class: "side-file-meta" },
         el("span", { class: "side-file-name" }, name),
@@ -1565,6 +1594,8 @@ function viewSideFile(name) {
       share.addEventListener("click", doShare);
       actions.append(share);
     }
+  } else if (file.kind === "file") {
+    body = officeFileBody(name, file.content, file.ext, actions);
   } else {
     const isMd = /\.(md|markdown)$/i.test(name);
     body = isMd ? el("div", { class: "md" }, renderMarkdown(file.content)) : el("pre", { class: "log" }, file.content);

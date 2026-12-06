@@ -186,6 +186,22 @@ func (d *claudeLive) Done() bool {
 	return true
 }
 
+// Idle: the turn has ended and every message was taken, but the run is kept open
+// for background tasks.
+func (d *claudeLive) Idle() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.sawResult || (d.background == 0 && d.wake == 0) {
+		return false
+	}
+	for _, st := range d.state {
+		if st == "sent" || st == "queued" {
+			return false
+		}
+	}
+	return true
+}
+
 func (d *claudeLive) Resume() string {
 	d.mu.Lock()
 	defer d.mu.Unlock()

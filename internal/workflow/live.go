@@ -27,7 +27,8 @@ const agentPidFile = "/tmp/unire-agent.pid"
 var (
 	exitGrace      = 10 * time.Second
 	interruptGrace = 5 * time.Second
-	stopGrace      = 3 * time.Second // between asking a process to end, killing it, and giving up on it
+	backgroundWait = 10 * time.Minute // silence from a finished agent that is only waiting for background tasks
+	stopGrace      = 3 * time.Second  // between asking a process to end, killing it, and giving up on it
 )
 
 // A process that dies with messages the agent never got is started again, from
@@ -95,7 +96,7 @@ func (w *worker) runLive(ctx context.Context, live agent.Live, spec session.Spec
 func (w *worker) runLiveProcess(ctx context.Context, argv []string, drv agent.LiveDriver, prompt string, answers io.Writer, deliver []string, resuming bool, liveControl <-chan agent.Steer) ([]agent.Steer, bool, error) {
 	// The waits are read once, here: the timers below can fire after this run has
 	// returned, and must not read the package settings then (tests change them).
-	stopGrace, interruptGrace := stopGrace, interruptGrace
+	stopGrace, interruptGrace, backgroundWait := stopGrace, interruptGrace, backgroundWait
 	pr, pw := io.Pipe()
 	var closeOnce sync.Once
 	closeInput := func() { closeOnce.Do(func() { _ = pw.Close() }) }
@@ -159,7 +160,26 @@ func (w *worker) runLiveProcess(ctx context.Context, argv []string, drv agent.Li
 	}
 	var leaving sync.Once
 	var held sync.Once
+	var quiet *time.Timer
+	var quietMu sync.Mutex
 	sw.afterLine = func() {
+		// A task left running in the background (a stuck command, a watcher) must
+		// not keep a finished run open for ever: when the agent has ended its turn
+		// and says nothing for backgroundWait, end it.
+		if i, ok := drv.(interface{ Idle() bool }); ok {
+			quietMu.Lock()
+			if quiet != nil {
+				quiet.Stop()
+				quiet = nil
+			}
+			if i.Idle() && !drv.Done() {
+				quiet = time.AfterFunc(backgroundWait, func() {
+					fmt.Fprintln(w.opt.Err, "the agent has finished and only background tasks remain, with no word from them: ending it")
+					stopHard()
+				})
+			}
+			quietMu.Unlock()
+		}
 		if drv.Done() {
 			closeInput()
 			leaving.Do(func() { after(exitGrace, stopHard) })

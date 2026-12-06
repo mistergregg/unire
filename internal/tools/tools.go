@@ -398,7 +398,7 @@ var Share = Tool{
 	Name: "share",
 	Usage: `unire share <file> - show a file to the owner in the chat, as a card they can expand, copy and download. ` +
 		`Use it for what they should read but that is not part of the change: a plan, a report, notes, a screenshot (png, jpg, gif, webp). ` +
-		`Text files up to 200 KB (markdown reads best) and images up to 1 MB; at most 10 per turn. Put the file outside the repo, for example in /tmp, so it is not committed. ` +
+		`Text files up to 200 KB (markdown reads best), images up to 1 MB, and office files (docx, xlsx, pptx, odt, ods, odp, pdf) up to 5 MB, which the owner can download; at most 10 per turn. Put the file outside the repo, for example in /tmp, so it is not committed. ` +
 		`The owner cannot open files in the sandbox, so share anything you want them to read. Do not output raw sandbox file:/// links; always share files with this command instead.`,
 }
 
@@ -406,6 +406,7 @@ var Share = Tool{
 const (
 	ShareMaxText  = 200 * 1024
 	ShareMaxImage = 1 << 20
+	ShareMaxFile  = 5 << 20
 	ShareMaxFiles = 10
 )
 
@@ -413,4 +414,8 @@ const (
 const (
 	ShareText  = "text"
 	ShareImage = "image"
+	ShareFile  = "file" // an office document or PDF, base64
 )
+
+// ShareFileExts are the extensions the "file" kind accepts.
+var ShareFileExts = []string{".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp", ".pdf"}

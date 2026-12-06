@@ -5,7 +5,7 @@
 #   unire ask "<question>"    ask the owner and wait for the answer
 #   unire wait <number>       keep waiting for the answer to an earlier question
 #   unire pr "<title>"        suggest a pull request title (read when the session ends)
-#   unire share <file>        show a file (text or image) to the owner in the chat
+#   unire share <file>        show a file (text, image or office file) to the owner in the chat
 #   unire pr-body <<EOF ... EOF   the pull request description, from standard input
 #   unire automation <<EOF {json} EOF   propose a scheduled task (the owner saves it)
 #   unire pr-status, pr-comments, pr-reply "<text>", pr-list, pr-update "<repo#n>", pr-merge "<repo#n>", memory "<words>", repo "<name>", parent   answered by Unire while the agent runs
@@ -62,17 +62,18 @@ case "$tool" in
     name=$(basename -- "$f" | tr -d '\r\n')
     case "$(printf '%s' "$name" | tr 'A-Z' 'a-z')" in
       *.png|*.jpg|*.jpeg|*.gif|*.webp) kind=image; max=1048576 ;;
+      *.docx|*.xlsx|*.pptx|*.odt|*.ods|*.odp|*.pdf) kind=file; max=5242880 ;;
       *) kind=text; max=204800 ;;
     esac
     size=$(wc -c < "$f")
     [ "$size" -le "$max" ] || { echo "unire share: $name is $size bytes; the limit is $max for this kind of file" >&2; exit 2; }
     if [ "$kind" = text ] && [ "$(head -c 8192 "$f" | tr -d '\000' | wc -c)" -ne "$(head -c 8192 "$f" | wc -c)" ]; then
-      echo "unire share: $name looks like a binary file; only text and png/jpg/gif/webp images can be shared" >&2; exit 2
+      echo "unire share: $name looks like a binary file; only text, png/jpg/gif/webp images and docx/xlsx/pptx/odt/ods/odp/pdf files can be shared" >&2; exit 2
     fi
     mkdir -p "$dir/share" || exit 1
     [ "$(ls -1 "$dir/share" | grep -c '\.s$')" -lt 10 ] || { echo "unire share: at most 10 files per turn" >&2; exit 2; }
     id=$(date +%s%N)
-    { printf '%s\n%s\n' "$name" "$kind"; if [ "$kind" = image ]; then base64 < "$f" | tr -d '\n'; else cat "$f"; fi; } > "$dir/share/$id.tmp" \
+    { printf '%s\n%s\n' "$name" "$kind"; if [ "$kind" != text ]; then base64 < "$f" | tr -d '\n'; else cat "$f"; fi; } > "$dir/share/$id.tmp" \
       && mv "$dir/share/$id.tmp" "$dir/share/$id.s" \
       && echo "ok: $name will be shown to the owner in the chat when your turn ends."
     ;;

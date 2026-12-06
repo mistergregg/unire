@@ -94,6 +94,7 @@ type grokLive struct {
 	failed     bool
 	sawTurn    bool // a prompt has finished (or the run failed)
 	retried    bool // a failed session/load already fell back to session/new
+	gap        bool // a tool call ran since the last text: the next text starts a new paragraph
 	loading    bool // session/load is outstanding: Grok replays the old conversation meanwhile
 }
 
@@ -486,6 +487,7 @@ func (d *grokLive) finishPrompt(ev *Event, promptID, failure string, result map[
 		ev.Text = text
 	}
 	d.buf = ""
+	d.gap = false
 	d.textFor = ""
 	if d.running == promptID {
 		d.running = ""
@@ -612,6 +614,18 @@ func (d *grokLive) onUpdate(ev *Event, params map[string]any) {
 		if d.textFor == "" {
 			d.textFor = d.producer()
 		}
+		if d.gap {
+			// Text before and after a tool call arrives as separate messages that
+			// are joined into one reply, so keep them apart.
+			d.gap = false
+			if d.buf != "" && !strings.HasSuffix(d.buf, "\n\n") {
+				sep := "\n\n"
+				if strings.HasSuffix(d.buf, "\n") {
+					sep = "\n"
+				}
+				delta = sep + delta
+			}
+		}
 		d.buf += delta
 		ev.Fragment = delta
 		ev.Text = d.buf
@@ -620,6 +634,9 @@ func (d *grokLive) onUpdate(ev *Event, params map[string]any) {
 		// already hides a repeat, so this does not grow with every token.
 		ev.Progress = "says: " + clip(d.buf, 200)
 	case "tool_call":
+		if d.buf != "" {
+			d.gap = true
+		}
 		if p := grokToolLine(upd); p != "" {
 			ev.Progress = p
 		}

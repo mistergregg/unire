@@ -555,3 +555,43 @@ func TestGrokLivePromptErrorFailsThatMessage(t *testing.T) {
 		t.Errorf("empty turn produced %q", ev.Answer)
 	}
 }
+
+func TestGrokLiveResumeIgnoresReplayedHistory(t *testing.T) {
+	s, _ := startGrok(t, "next", LiveOptions{Dir: "/workspace", Resume: "old-sess"})
+	s.one()
+	s.feed(`{"id":1,"result":{}}`)
+	if load := s.one(); load["method"] != "session/load" {
+		t.Fatalf("load = %v", load)
+	}
+	// Grok replays the earlier turns before it answers the load.
+	ev := s.feed(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"OLD REPLY"}}}}`)
+	if ev.Fragment != "" || ev.Text != "" || ev.Progress != "" {
+		t.Errorf("replayed text shown: %+v", ev)
+	}
+	s.feed(`{"id":2,"result":{}}`)
+	s.one() // the prompt
+	ev = s.feed(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"NEW"}}}}`)
+	if ev.Text != "NEW" {
+		t.Errorf("text after load = %q, want NEW", ev.Text)
+	}
+}
+
+func TestGrokLiveKeepsTextAroundAToolCallApart(t *testing.T) {
+	s, _ := startGrok(t, "task", LiveOptions{Dir: "/workspace"})
+	s.one()
+	s.feed(`{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}`)
+	s.one()
+	s.feed(`{"jsonrpc":"2.0","id":2,"result":{"sessionId":"sess-1"}}`)
+	s.one()
+	s.feed(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Before."}}}}`)
+	s.feed(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","title":"Run","kind":"execute"}}}`)
+	ev := s.feed(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"After."}}}}`)
+	if ev.Text != "Before.\n\nAfter." || ev.Fragment != "\n\nAfter." {
+		t.Errorf("text = %q fragment = %q", ev.Text, ev.Fragment)
+	}
+	// Chunks of one message are not split.
+	ev = s.feed(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" More"}}}}`)
+	if ev.Text != "Before.\n\nAfter. More" {
+		t.Errorf("text = %q", ev.Text)
+	}
+}

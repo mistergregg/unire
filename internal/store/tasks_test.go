@@ -3,7 +3,9 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -207,5 +209,136 @@ func TestExistingConversationsBecomeTasks(t *testing.T) {
 	// A reply after the upgrade stays on its conversation's task.
 	if x := newTurn(t, s, "a4", "a3", ""); x.TaskID != "t-a1" {
 		t.Errorf("a4 works on %q", x.TaskID)
+	}
+}
+
+func TestNewTaskFromHereAndTheOwnersChanges(t *testing.T) {
+	s, _ := open(t)
+	newTurn(t, s, "a1", "", "")
+	nt, err := s.NewTask("Second thing", "a1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tasks, _ := s.ChatTasks("a1"); len(tasks) != 2 || tasks[1].ID != nt.ID {
+		t.Fatalf("the chat shows the new task before any turn works on it: %+v", tasks)
+	}
+	if x := newTurn(t, s, "a2", "a1", nt.ID); x.TaskID != nt.ID {
+		t.Fatalf("a2 works on %q", x.TaskID)
+	}
+	if x := newTurn(t, s, "a3", "a2", ""); x.TaskID != nt.ID {
+		t.Errorf("the next reply stays on the new task: %q", x.TaskID)
+	}
+
+	label, outcome, closed := "feature", OutcomeRework, true
+	if ok, err := s.UpdateTask(nt.ID, TaskChange{Label: &label, Outcome: &outcome, Closed: &closed}); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	got, _, _ := s.Task(nt.ID)
+	if got.Label != "feature" || got.Outcome != OutcomeRework || got.ClosedAt.IsZero() {
+		t.Errorf("task = %+v", got)
+	}
+	// The same change again notes nothing new.
+	s.UpdateTask(nt.ID, TaskChange{Label: &label, Outcome: &outcome, Closed: &closed})
+	reopen := false
+	s.UpdateTask(nt.ID, TaskChange{Closed: &reopen})
+	evs, _ := s.TaskEvents(nt.ID)
+	var kinds []string
+	for _, e := range evs {
+		kinds = append(kinds, e.Kind+":"+e.Detail)
+	}
+	if want := "labeled:feature marked:rework closed: reopened:"; strings.Join(kinds, " ") != want {
+		t.Errorf("events = %v, want %s", kinds, want)
+	}
+
+	bad := "nonsense"
+	if _, err := s.UpdateTask(nt.ID, TaskChange{Label: &bad}); !errors.Is(err, ErrBadTaskChange) {
+		t.Errorf("a bad label: %v", err)
+	}
+	if _, err := s.UpdateTask(nt.ID, TaskChange{Outcome: &bad}); !errors.Is(err, ErrBadTaskChange) {
+		t.Errorf("a bad outcome: %v", err)
+	}
+	if ok, err := s.UpdateTask("t-none", TaskChange{Label: &label}); ok || err != nil {
+		t.Errorf("an unknown task: %v %v", ok, err)
+	}
+}
+
+func TestPullRequestEventsGoToTheirTask(t *testing.T) {
+	s, _ := open(t)
+	newTurn(t, s, "a1", "", "")
+	task := AutoTaskID("a1")
+	s.AddPullRequest(PullRequest{RootID: "a1", ServerID: "g", Repo: "o/r", Number: 5, Branch: "b", Title: "T", URL: "u"})
+	s.SetPullRequestState("g", "o/r", 5, "open") // no change
+	s.NoteChecks("g", "o/r", 5, "abc", false)
+	s.NoteChecks("g", "o/r", 5, "abc", false) // the same commit and result once
+	s.NoteChecks("g", "o/r", 5, "def", true)
+	s.SetPullRequestState("g", "o/r", 5, "merged")
+	s.SetPullRequestState("g", "o/r", 5, "merged")
+	s.SetPullRequestState("g", "o/r", 9, "merged") // not one of ours
+	evs, _ := s.TaskEvents(task)
+	var kinds []string
+	for _, e := range evs {
+		kinds = append(kinds, e.Kind+":"+e.Detail)
+	}
+	want := "pr_opened:o/r#5 checks_failed:o/r#5 abc checks_passed:o/r#5 def pr_merged:o/r#5"
+	if strings.Join(kinds, " ") != want {
+		t.Errorf("events = %v\nwant %s", kinds, want)
+	}
+}
+
+func TestRunModelAndWhetherTheAgentWrote(t *testing.T) {
+	s, _ := open(t)
+	newTurn(t, s, "a1", "", "")
+	if wrote, _ := s.AgentWrote("a1"); wrote {
+		t.Error("nothing written yet")
+	}
+	s.AddEvent("a1", "log", "queued")
+	if wrote, _ := s.AgentWrote("a1"); wrote {
+		t.Error("a log line is not the agent writing")
+	}
+	s.AddEvent("a1", "out", "hello")
+	if wrote, _ := s.AgentWrote("a1"); !wrote {
+		t.Error("the agent wrote")
+	}
+	if err := s.SetRunModel("a1", "model-x"); err != nil {
+		t.Fatal(err)
+	}
+	if x, _, _ := s.Session("a1"); x.RunModel != "model-x" {
+		t.Errorf("run model = %q", x.RunModel)
+	}
+}
+
+// A database from before task events gets an opened line for each pull request
+// that has a task, and a merged line for those known merged.
+func TestExistingPullRequestsGetTheirEvents(t *testing.T) {
+	dir := t.TempDir()
+	db, err := sql.Open("sqlite", filepath.Join(dir, DBFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)`)
+	for i, m := range migrations[:20] {
+		if _, err := db.Exec(m); err != nil {
+			t.Fatalf("migration %d: %v", i+1, err)
+		}
+		db.Exec(`INSERT INTO schema_migrations VALUES (?, 0)`, i+1)
+	}
+	db.Exec(`INSERT INTO tasks (id, title, created_at) VALUES ('t-a1', 'x', 1)`)
+	db.Exec(`INSERT INTO pull_requests (root_id, server_id, repo, number, branch, title, url, created_at, state, merged_at, task_id) VALUES
+		('a1', 'g', 'o/r', 1, 'b', 't', 'u', 10, 'merged', 20, 't-a1'),
+		('a1', 'g', 'o/r', 2, 'c', 't', 'u', 30, 'open', 0, 't-a1'),
+		('gone', 'g', 'o/r', 3, 'd', 't', 'u', 40, 'open', 0, '')`)
+	db.Close()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	evs, _ := s.TaskEvents("t-a1")
+	var kinds []string
+	for _, e := range evs {
+		kinds = append(kinds, fmt.Sprintf("%s:%s@%d", e.Kind, e.Detail, e.At.Unix()))
+	}
+	if want := "pr_opened:o/r#1@10 pr_opened:o/r#2@30 pr_merged:o/r#1@20"; strings.Join(kinds, " ") != want {
+		t.Errorf("events = %v\nwant %s", kinds, want)
 	}
 }

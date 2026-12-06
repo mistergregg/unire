@@ -110,10 +110,13 @@ func (s *Server) autoFixConversation(ctx context.Context, rootID string) bool {
 			v.Number, try, maxAutoFix, s.pulls.FailureMessage(ctx, v))
 		// Recorded first, so a start that is slow or fails is never repeated for this commit.
 		_ = s.store.RecordFixAttempt(rec.ServerID, rec.Repo, rec.Number, v.HeadSHA)
-		if _, err := s.startReply(ctx, last, prompt, "", nil, nil); err != nil { // nil model: the same agent keeps its model
+		// The fix works on the pull request's task, even if the chat moved on to another since.
+		started, err := s.startReplyWith(ctx, last, prompt, "", nil, nil, replyExtra{TaskID: rec.TaskID}) // nil model: the same agent keeps its model
+		if err != nil {
 			log.Printf("automatic fix of %s#%d could not start: %v", rec.Repo, rec.Number, err)
 			return false
 		}
+		_ = s.store.AddTaskEvent(started.TaskID, started.ID, "auto_fix", fmt.Sprintf("%s#%d try %d", rec.Repo, rec.Number, try))
 		return true // one turn per conversation at a time
 	}
 	return false

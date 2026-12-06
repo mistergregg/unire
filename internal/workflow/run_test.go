@@ -982,6 +982,19 @@ func TestStreamWriterCallsOnUsage(t *testing.T) {
 	}
 }
 
+func TestStreamWriterReportsTheModel(t *testing.T) {
+	var out, log bytes.Buffer
+	a, _ := agent.Get("claude")
+	var models []string
+	w := &streamWriter{s: a.(agent.Streamer), out: &out, log: &log, onModel: func(m string) { models = append(models, m) }}
+	w.Write([]byte(`{"type":"system","subtype":"init","session_id":"s","model":"model-a"}` + "\n"))
+	w.Write([]byte(`{"type":"result","subtype":"success","is_error":false,"result":"done"}` + "\n"))
+	w.Close()
+	if len(models) != 1 || models[0] != "model-a" {
+		t.Errorf("models = %v", models)
+	}
+}
+
 // A live tool (pr-status and the like) is answered by Unire while the agent runs,
 // and only when the session was given it.
 func TestLiveToolCallsAreAnsweredOnlyWhenGiven(t *testing.T) {

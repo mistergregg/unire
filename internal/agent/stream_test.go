@@ -180,3 +180,20 @@ func TestClip(t *testing.T) {
 		t.Errorf("clip long = %q", got)
 	}
 }
+
+// Claude names the model it runs in its init event and on each message, so a
+// turn on the default model still records which one that was.
+func TestClaudeEventsNameTheModel(t *testing.T) {
+	a, _ := Get("claude")
+	s := a.(Streamer)
+	for line, want := range map[string]string{
+		`{"type":"system","subtype":"init","session_id":"s","model":"model-a"}`:                        "model-a",
+		`{"type":"assistant","message":{"model":"model-b","content":[{"type":"text","text":"hi"}]}}`:   "model-b",
+		`{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}`:                "",
+		`{"type":"result","subtype":"success","is_error":false,"result":"All done.","session_id":"s"}`: "",
+	} {
+		if got := s.ParseEvent(line).Model; got != want {
+			t.Errorf("%s: model = %q, want %q", line, got, want)
+		}
+	}
+}

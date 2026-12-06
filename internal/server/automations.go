@@ -240,10 +240,18 @@ func (s *Server) startAutomation(ctx context.Context, a store.Automation, manual
 	model := a.Model
 	pre := automationPreamble(a)
 	if last != nil {
-		started, err := s.startReplyWith(ctx, *last, a.Prompt, a.Agent, &model, nil, replyExtra{Preamble: pre, Notes: notes, Automation: a.ID})
+		// Each run is a task of its own in the automation's chat, so each run's result counts on its own.
+		taskID := ""
+		if th, err := s.threadOf(last.ID); err == nil && len(th) > 0 {
+			if t, err := s.store.NewTask(a.Name, th[0].ID); err == nil {
+				taskID = t.ID
+			}
+		}
+		started, err := s.startReplyWith(ctx, *last, a.Prompt, a.Agent, &model, nil, replyExtra{Preamble: pre, Notes: notes, Automation: a.ID, TaskID: taskID})
 		if err != nil {
 			return "", "could not start: " + err.Error()
 		}
+		_ = s.store.AddTaskEvent(started.TaskID, started.ID, "automation_run", a.Name)
 		return started.ID, startedNote(manual)
 	}
 	// The first run (or the chat was deleted): a new chat.
@@ -267,6 +275,7 @@ func (s *Server) startAutomation(ctx context.Context, a store.Automation, manual
 		return "", "could not start: " + err.Error()
 	}
 	_ = s.store.SetAutomationChat(a.ID, x.ID)
+	_ = s.store.AddTaskEvent(x.TaskID, x.ID, "automation_run", a.Name)
 	return x.ID, startedNote(manual)
 }
 

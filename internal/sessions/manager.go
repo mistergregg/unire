@@ -101,6 +101,7 @@ type Request struct {
 	UpstreamID                       string       // the parent conversation it keeps getting updates from
 	Attachments                      []Attachment // images sent with the prompt
 	Automation                       string       // the scheduled task this turn runs for, or empty
+	TaskID                           string       // the task this turn works on; empty: the turn before's, or a new one
 }
 
 // Manager runs sessions.
@@ -206,7 +207,7 @@ func (m *Manager) Start(req Request) (store.Session, error) {
 		}
 	}
 	rec := store.Session{ID: spec.ID, Task: req.Task, Agent: req.Agent, Model: req.Model, Mode: req.Mode, Prompt: req.Prompt, // what the owner wrote, without the preamble
-		Branch: spec.Branch(), Network: string(req.Network), Memory: req.Memory, Repos: refs, ParentID: req.Parent, ForkedFrom: req.ForkedFrom, UpstreamID: req.UpstreamID}
+		Branch: spec.Branch(), Network: string(req.Network), Memory: req.Memory, Repos: refs, ParentID: req.Parent, ForkedFrom: req.ForkedFrom, UpstreamID: req.UpstreamID, TaskID: req.TaskID}
 
 	m.mu.Lock()
 	if m.closing {
@@ -361,6 +362,12 @@ func (m *Manager) run(ctx context.Context, j job) {
 	wo.Resume, wo.Fallback = j.resume, j.fallback
 	wo.Skills = cfg.Skills
 	wo.Files = j.files
+	var lastModel atomic.Value
+	wo.OnModel = func(model string) {
+		if prev, _ := lastModel.Swap(model).(string); prev != model {
+			_ = m.st.SetRunModel(spec.ID, model)
+		}
+	}
 	wo.OnUsage = func(u agent.AgentUsage) {
 		if u.AgentID == "" {
 			u.AgentID = spec.Agent

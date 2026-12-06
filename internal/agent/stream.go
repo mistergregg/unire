@@ -39,6 +39,8 @@ type Event struct {
 	Usage *AgentUsage
 	// Conversation carries the agent's own conversation id when reported on a stream event.
 	Conversation string
+	// Model is the model the agent says it is running, when its stream reports it.
+	Model string
 }
 
 // clip makes s a single short line.

@@ -240,6 +240,24 @@ var migrations = []string{
 		dismissed_at INTEGER NOT NULL,
 		PRIMARY KEY (root_id, server_id, repo, branch, base)
 	);`,
+	// 21: what happened on each task: the model each turn actually ran (as the agent reported it; empty when it
+	// did not say), and a line for each thing that happened to the task (a pull request opened or merged, checks
+	// that passed or failed, a fix Unire started by itself, the owner's mark). Existing pull requests get their
+	// opened and merged lines.
+	`ALTER TABLE sessions ADD COLUMN run_model TEXT NOT NULL DEFAULT '';
+	CREATE TABLE task_events (
+		id         INTEGER PRIMARY KEY AUTOINCREMENT,
+		task_id    TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+		session_id TEXT NOT NULL DEFAULT '', -- the turn it is about, if any
+		at         INTEGER NOT NULL,
+		kind       TEXT NOT NULL,
+		detail     TEXT NOT NULL DEFAULT ''
+	);
+	CREATE INDEX task_events_by_task ON task_events (task_id, id);
+	INSERT INTO task_events (task_id, at, kind, detail)
+		SELECT task_id, created_at, 'pr_opened', repo || '#' || number FROM pull_requests WHERE task_id IN (SELECT id FROM tasks);
+	INSERT INTO task_events (task_id, at, kind, detail)
+		SELECT task_id, merged_at, 'pr_merged', repo || '#' || number FROM pull_requests WHERE merged_at > 0 AND task_id IN (SELECT id FROM tasks);`,
 }
 
 // DBFileName is the database file inside the data directory.

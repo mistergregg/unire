@@ -109,20 +109,21 @@ type Session struct {
 	AutoFixSet   bool   // CreateSession: AutoFix was chosen on purpose (otherwise the default, on, applies)
 	AgentConv    string // the agent's own conversation id (its session or thread) for this turn, to carry it on
 	TaskID       string // the task this turn worked on; CreateSession fills it in when empty
+	RunModel     string // the model the agent said it ran (empty: it did not say)
 	Repos        []RepoRef
 	CreatedAt    time.Time
 	StartedAt    time.Time // zero until it starts
 	FinishedAt   time.Time // zero until it ends
 }
 
-const sessionCols = `id, task, agent, mode, prompt, branch, status, error, repos, created_at, started_at, finished_at, network, memory, parent_id, forked_from, upstream_id, upstream_seen, auto_fix, agent_conv, model, task_id`
+const sessionCols = `id, task, agent, mode, prompt, branch, status, error, repos, created_at, started_at, finished_at, network, memory, parent_id, forked_from, upstream_id, upstream_seen, auto_fix, agent_conv, model, task_id, run_model`
 
 func scanSession(sc interface{ Scan(...any) error }) (Session, error) {
 	var x Session
 	var repos string
 	var created, started, finished int64
 	var mem, autoFix int
-	if err := sc.Scan(&x.ID, &x.Task, &x.Agent, &x.Mode, &x.Prompt, &x.Branch, &x.Status, &x.Error, &repos, &created, &started, &finished, &x.Network, &mem, &x.ParentID, &x.ForkedFrom, &x.UpstreamID, &x.UpstreamSeen, &autoFix, &x.AgentConv, &x.Model, &x.TaskID); err != nil {
+	if err := sc.Scan(&x.ID, &x.Task, &x.Agent, &x.Mode, &x.Prompt, &x.Branch, &x.Status, &x.Error, &repos, &created, &started, &finished, &x.Network, &mem, &x.ParentID, &x.ForkedFrom, &x.UpstreamID, &x.UpstreamSeen, &autoFix, &x.AgentConv, &x.Model, &x.TaskID, &x.RunModel); err != nil {
 		return x, err
 	}
 	x.Memory = mem != 0
@@ -163,7 +164,7 @@ func (s *Store) CreateSession(x Session) error {
 	if err := assignTask(tx, &x, now); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT INTO sessions (`+sessionCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	if _, err := tx.Exec(`INSERT INTO sessions (`+sessionCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '')`,
 		x.ID, x.Task, x.Agent, x.Mode, x.Prompt, x.Branch, StatusQueued, "", string(b), now, x.Network, mem, x.ParentID, x.ForkedFrom, x.UpstreamID, x.UpstreamSeen, autoFixInt(x), x.AgentConv, x.Model, x.TaskID); err != nil {
 		return err
 	}

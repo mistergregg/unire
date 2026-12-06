@@ -161,6 +161,25 @@ func TestFailingChecksStartAFixWithTheLogAndStopAfterFourTries(t *testing.T) {
 	if recs[0].FixAttempts != 4 || recs[0].FixSHA != "sha4" {
 		t.Errorf("the tries are recorded: %+v", recs[0])
 	}
+	// The task notes each failure it saw and each fix it started, and the fix turns
+	// count as started by Unire, not the owner.
+	evs, _ := e.srv.store.TaskEvents(recs[0].TaskID)
+	fixes, failed := 0, 0
+	for _, ev := range evs {
+		switch ev.Kind {
+		case "auto_fix":
+			fixes++
+		case "checks_failed":
+			failed++
+		}
+	}
+	if fixes != 4 || failed < 4 {
+		t.Errorf("events: %d fixes, %d failures: %+v", fixes, failed, evs)
+	}
+	code, body := e.do("GET", "/api/tasks/"+recs[0].TaskID, nil)
+	if code != 200 || strings.Count(body, `"startedBy":"auto-fix"`) != 4 {
+		t.Errorf("the fix turns are marked as Unire's: %s", body)
+	}
 }
 
 func TestAnOwnerReplyGivesTheTriesBack(t *testing.T) {

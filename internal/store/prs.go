@@ -1,6 +1,10 @@
 package store
 
-import "time"
+import (
+	"database/sql"
+	"fmt"
+	"time"
+)
 
 // PullRequest is a pull request a conversation opened, found again by the
 // server it is on, its repo and its number.
@@ -33,7 +37,10 @@ func (s *Store) AddPullRequest(p PullRequest) error {
 	_, err := s.db.Exec(`INSERT OR REPLACE INTO pull_requests (root_id, server_id, repo, number, branch, base, title, url, created_at, state, task_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(NULLIF(?, ''), (SELECT task_id FROM sessions WHERE id = ?), ''))`,
 		p.RootID, p.ServerID, p.Repo, p.Number, p.Branch, p.Base, p.Title, p.URL, s.now().Unix(), state, p.TaskID, p.RootID)
-	return err
+	if err != nil {
+		return err
+	}
+	return s.AddTaskEvent(s.pullTask(p.ServerID, p.Repo, p.Number), "", "pr_opened", prName(p.Repo, p.Number))
 }
 
 // PullRequests lists a conversation's pull requests, oldest first.
@@ -83,13 +90,59 @@ func (s *Store) queryPullRequests(q string, args ...any) ([]PullRequest, error) 
 // SetPullRequestState remembers the last state seen of a pull request (open,
 // merged or closed), so how conversations turned out can be counted without asking
 // the git servers.
+// A change of state is noted in the pull request's task.
 func (s *Store) SetPullRequestState(serverID, repo string, number int, state string) error {
-	_, err := s.db.Exec(`UPDATE pull_requests SET state = ? WHERE server_id = ? AND repo = ? AND number = ?`, state, serverID, repo, number)
+	var was, task string
+	err := s.db.QueryRow(`SELECT state, task_id FROM pull_requests WHERE server_id = ? AND repo = ? AND number = ?`, serverID, repo, number).Scan(&was, &task)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if was == "" {
+		was = "open"
+	}
+	_, err = s.db.Exec(`UPDATE pull_requests SET state = ? WHERE server_id = ? AND repo = ? AND number = ?`, state, serverID, repo, number)
 	if err == nil && state == "merged" {
 		_, err = s.db.Exec(`UPDATE pull_requests SET merged_at = ? WHERE server_id = ? AND repo = ? AND number = ? AND merged_at = 0`, s.now().Unix(), serverID, repo, number)
 	}
+	if err != nil || state == was {
+		return err
+	}
+	kind := map[string]string{"merged": "pr_merged", "closed": "pr_closed", "open": "pr_reopened"}[state]
+	if kind == "" {
+		return nil
+	}
+	return s.AddTaskEvent(task, "", kind, prName(repo, number))
+}
+
+// NoteChecks notes in a pull request's task that its checks finished on a commit,
+// passed or failed, once per commit and result.
+func (s *Store) NoteChecks(serverID, repo string, number int, sha string, passed bool) error {
+	task := s.pullTask(serverID, repo, number)
+	if task == "" || sha == "" {
+		return nil
+	}
+	kind := "checks_failed"
+	if passed {
+		kind = "checks_passed"
+	}
+	detail := prName(repo, number) + " " + sha
+	_, err := s.db.Exec(`INSERT INTO task_events (task_id, at, kind, detail) SELECT ?, ?, ?, ?
+		WHERE NOT EXISTS (SELECT 1 FROM task_events WHERE task_id = ? AND kind = ? AND detail = ?)`,
+		task, s.now().Unix(), kind, detail, task, kind, detail)
 	return err
 }
+
+// pullTask is the task a pull request belongs to ("" when unknown).
+func (s *Store) pullTask(serverID, repo string, number int) string {
+	var task string
+	_ = s.db.QueryRow(`SELECT task_id FROM pull_requests WHERE server_id = ? AND repo = ? AND number = ?`, serverID, repo, number).Scan(&task)
+	return task
+}
+
+func prName(repo string, number int) string { return fmt.Sprintf("%s#%d", repo, number) }
 
 // RecordFixAttempt notes that a fix was started by itself for a pull request's commit.
 func (s *Store) RecordFixAttempt(serverID, repo string, number int, sha string) error {

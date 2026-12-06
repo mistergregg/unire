@@ -428,3 +428,35 @@ table.stats th { color: var(--muted); font-weight: 600; font-size: 12px; text-tr
 .scheme-btn[data-scheme-choice="lavender"] { --sw-light: #f5f3ff; --sw-dark: #0f0c18; --sw-accent: #8b5cf6; }
 .scheme-btn[data-scheme-choice="forest"] { --sw-light: #ecfdf3; --sw-dark: #0a120e; --sw-accent: #22c55e; }
 .scheme-btn[data-scheme-choice="amber"] { --sw-light: #fef6ec; --sw-dark: #13100d; --sw-accent: #f97316; }
+
+/* ---- tasks (tasks.js) ---- */
+.task-filters { gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.task-filters select, .task-filters input { width: auto; margin-top: 0; }
+.task-filters input { flex: 1; min-width: 160px; }
+.task-item { cursor: pointer; }
+.task-item:hover, .task-item:focus-visible { border-color: var(--accent); }
+.task-item .tile-head { gap: 8px; }
+.badge.task-label { color: var(--text); }
+.badge.task-label.guess { color: var(--muted); border-style: dashed; }
+.badge.task-worked { color: var(--ok); border-color: var(--ok); }
+.badge.task-rework { color: var(--warn); border-color: var(--warn); }
+.badge.task-review { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
+.task-controls .row { gap: 8px; align-items: center; flex-wrap: wrap; }
+.task-controls label.inline { display: inline-flex; align-items: center; gap: 8px; margin: 0; }
+.task-controls label.inline select { width: auto; margin-top: 0; }
+.task-controls button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--accent-subtle); font-weight: 600; }
+.task-controls .item-actions { margin-top: 12px; }
+.task-timeline { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 2px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+.task-timeline li { position: relative; line-height: 1.5; }
+.task-timeline li::before { content: ""; position: absolute; left: -20px; top: 7px; width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
+.task-timeline li.task-turn { cursor: pointer; }
+.task-timeline li.task-turn:hover { color: var(--accent); }
+.task-timeline li.task-turn::before { background: var(--accent); }
+.task-timeline li.good::before { background: var(--ok); }
+.task-timeline li.bad::before { background: var(--danger); }
+#task-chats .item.link, #tasks-list .item { cursor: pointer; }
+
+/* the task strip above a chat's message box */
+.chat-task { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 2px 4px 6px; font-size: 13px; }
+.chat-task .chat-task-name { background: none; border: none; padding: 0; color: var(--text); font-weight: 600; cursor: pointer; width: auto; max-width: 50ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-task .chat-task-name:hover { color: var(--accent); text-decoration: underline; }

@@ -254,6 +254,7 @@ async function openNew(prefill) {
   lastResults = [];
   $("n-note").hidden = true;
   forkFrom = (prefill && prefill.forkFrom) || "";
+  newTaskId = (prefill && prefill.taskId) || "";
   $("n-results").replaceChildren(); $("n-results").hidden = true;
   $("n-parent").replaceChildren(el("option", { value: "" }, "None"), ...sideList.map((c) => el("option", { value: c.id }, c.task)));
   $("n-suggest").hidden = true;
@@ -442,14 +443,17 @@ $("n-agent").addEventListener("change", () => newModel.fill(newAgents.find((a) =
 // Files attached to the first message.
 const newAttach = attachPicker($("n-files"), $("n-attach"), $("n-prompt"), $("n-previews"));
 
+let newTaskId = ""; // the task the new chat carries on ("Continue in a new chat"), or a new one
+
 $("new-form").addEventListener("submit", (e) => {
   e.preventDefault();
   guarded($("n-submit"), async () => {
     const s = await api("POST", "/api/sessions", {
       task: $("n-task").value, agent: $("n-agent").value, model: newModel.value(), prompt: $("n-prompt").value,
       network: $("n-network").value, memory: $("n-memory").checked, repos: refsOf(),
-      forkFrom, parent: $("n-parent").value, images: newAttach.list(),
+      forkFrom, parent: $("n-parent").value, images: newAttach.list(), taskId: newTaskId,
     });
+    newTaskId = "";
     newAttach.clear();
     try { localStorage.removeItem("unire_draft_new"); } catch (_) {}
     await openSession(s.id);

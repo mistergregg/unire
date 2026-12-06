@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os/exec"
 	"strconv"
@@ -161,6 +162,14 @@ func (s *Server) cachedAgentStatus(ctx context.Context, ad agent.Adapter) status
 
 func (s *Server) agentStatusMode(ctx context.Context, ad agent.Adapter, allowStale bool) statusEntry {
 	info := ad.Info()
+	if info.Endpoint {
+		ep := s.agentEndpoint(info.ID)
+		note := ""
+		if ep.URL == "" {
+			note = "Not configured yet — enter your server URL."
+		}
+		return statusEntry{known: true, loggedIn: ep.URL != "", note: note, at: s.timeNow()}
+	}
 	if len(info.StatusArgv) == 0 {
 		return statusEntry{note: "this agent has no way to report its sign-in"}
 	}
@@ -223,6 +232,10 @@ func (s *Server) putAgentModel(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "no such agent")
 		return
 	}
+	if info := ad.Info(); info.Endpoint {
+		writeErr(w, http.StatusBadRequest, info.Label+" uses a server URL rather than a terminal sign-in")
+		return
+	}
 	var req struct {
 		Model string `json:"model"`
 	}
@@ -252,6 +265,138 @@ type agentView struct {
 	ModelsUpdatedAt int64             `json:"modelsUpdatedAt,omitempty"`
 	ModelsNote      string            `json:"modelsNote,omitempty"`
 	DefaultModel    string            `json:"defaultModel,omitempty"`
+	EndpointURL     string            `json:"endpointUrl,omitempty"`
+	HasAPIKey       bool              `json:"hasApiKey,omitempty"`
+}
+
+func (s *Server) agentEndpoint(agentID string) agent.EndpointConfig {
+	url, _, _ := s.store.Setting("agent_endpoint_url_" + agentID)
+	url = strings.TrimSpace(url)
+	var key string
+	if url != "" && s.vault != nil {
+		key, _ = s.vault.Get("agent_endpoint_key_" + agentID)
+	}
+	return agent.EndpointConfig{URL: url, APIKey: key}
+}
+
+func (s *Server) endpointHTTPClient() *http.Client {
+	if s.httpClient != nil {
+		return s.httpClient
+	}
+	return &http.Client{Timeout: 10 * time.Second}
+}
+
+func (s *Server) clearAgentEndpoint(agentID string) error {
+	if err := s.store.SetSetting("agent_endpoint_url_"+agentID, ""); err != nil {
+		return err
+	}
+	if s.vault != nil {
+		_ = s.vault.Delete("agent_endpoint_key_" + agentID)
+	}
+	_ = s.store.DeleteModels(agentID)
+	_ = s.setAgentDefaultModel(agentID, "")
+	s.invalidateStatus()
+	return nil
+}
+
+func (s *Server) putAgentEndpoint(w http.ResponseWriter, r *http.Request) {
+	ad, err := agent.Get(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "no such agent")
+		return
+	}
+	info := ad.Info()
+	if !info.Endpoint {
+		writeErr(w, http.StatusBadRequest, info.Label+" does not use a server URL")
+		return
+	}
+	var req struct {
+		URL      string `json:"url"`
+		APIKey   string `json:"apiKey"`
+		ClearKey bool   `json:"clearKey"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	rawURL := strings.TrimSpace(req.URL)
+	if rawURL == "" {
+		if err := s.clearAgentEndpoint(info.ID); err != nil {
+			serverError(w)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"agent": info.ID, "endpointUrl": "", "hasApiKey": false, "models": []string{}})
+		return
+	}
+	base, _, err := agent.NormalizeOllamaURL(rawURL)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	key := strings.TrimSpace(req.APIKey)
+	if req.ClearKey {
+		key = ""
+	} else if key == "" {
+		key = s.agentEndpoint(info.ID).APIKey
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	models, fetchErr := agent.FetchOllamaModels(ctx, s.endpointHTTPClient(), agent.EndpointConfig{URL: base, APIKey: key})
+	note := ""
+	if fetchErr != nil {
+		if !errors.Is(fetchErr, agent.ErrNoOllamaModels) {
+			writeErr(w, http.StatusBadRequest, "could not connect to "+info.Label+": "+fetchErr.Error())
+			return
+		}
+		note = "Connected, but no models are installed on this server yet."
+	}
+	if err := s.store.SetSetting("agent_endpoint_url_"+info.ID, base); err != nil {
+		serverError(w)
+		return
+	}
+	if s.vault != nil {
+		if key != "" {
+			if err := s.vault.Set("agent_endpoint_key_"+info.ID, key); err != nil {
+				serverError(w)
+				return
+			}
+		} else {
+			_ = s.vault.Delete("agent_endpoint_key_" + info.ID)
+		}
+	}
+	if len(models) > 0 {
+		_ = s.store.SaveModels(info.ID, models, s.timeNow().Unix())
+	} else {
+		_ = s.store.DeleteModels(info.ID)
+	}
+	s.invalidateStatus()
+	if models == nil {
+		models = []string{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"agent":       info.ID,
+		"endpointUrl": base,
+		"hasApiKey":   key != "",
+		"models":      models,
+		"note":        note,
+	})
+}
+
+func (s *Server) deleteAgentEndpoint(w http.ResponseWriter, r *http.Request) {
+	ad, err := agent.Get(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "no such agent")
+		return
+	}
+	info := ad.Info()
+	if !info.Endpoint {
+		writeErr(w, http.StatusBadRequest, info.Label+" does not use a server URL")
+		return
+	}
+	if err := s.clearAgentEndpoint(info.ID); err != nil {
+		serverError(w)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"agent": info.ID, "endpointUrl": "", "hasApiKey": false, "models": []string{}})
 }
 
 func (s *Server) listAgents(w http.ResponseWriter, r *http.Request) {
@@ -266,6 +411,9 @@ func (s *Server) listAgents(w http.ResponseWriter, r *http.Request) {
 			ad, _ := agent.Get(in.ID)
 			st := s.cachedAgentStatus(r.Context(), ad)
 			models, updatedAt, modelsNote := s.modelsMetaFor(in)
+			if models == nil {
+				models = []string{}
+			}
 			in.Models = models
 			u := s.usageFor(in.ID)
 			v := agentView{
@@ -275,6 +423,11 @@ func (s *Server) listAgents(w http.ResponseWriter, r *http.Request) {
 				ModelsUpdatedAt: updatedAt,
 				ModelsNote:      modelsNote,
 				DefaultModel:    s.agentDefaultModel(in.ID),
+			}
+			if in.Endpoint {
+				ep := s.agentEndpoint(in.ID)
+				v.EndpointURL = ep.URL
+				v.HasAPIKey = s.vault != nil && s.vault.Has("agent_endpoint_key_"+in.ID)
 			}
 			if st.known {
 				v.LoggedIn = &st.loggedIn
@@ -297,6 +450,10 @@ func (s *Server) agentTool(reset bool) http.HandlerFunc {
 			return
 		}
 		info := ad.Info()
+		if info.Endpoint {
+			writeErr(w, http.StatusBadRequest, info.Label+" uses a server URL rather than a terminal sign-in")
+			return
+		}
 		argv := info.InspectArgv
 		if reset {
 			argv = info.ResetArgv
@@ -330,6 +487,10 @@ func (s *Server) lastSignin(w http.ResponseWriter, r *http.Request) {
 	ad, err := agent.Get(r.PathValue("id"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "no such agent")
+		return
+	}
+	if info := ad.Info(); info.Endpoint {
+		writeErr(w, http.StatusBadRequest, info.Label+" uses a server URL rather than a terminal sign-in")
 		return
 	}
 	text, at, ok := s.transcripts.get(ad.Info().ID)
@@ -377,6 +538,10 @@ func (s *Server) loginTerminal(w http.ResponseWriter, r *http.Request) {
 	ad, err := agent.Get(r.PathValue("id"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "no such agent")
+		return
+	}
+	if info := ad.Info(); info.Endpoint {
+		writeErr(w, http.StatusBadRequest, info.Label+" uses a server URL rather than a terminal sign-in")
 		return
 	}
 	if !s.termBusy.CompareAndSwap(false, true) {

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -75,7 +77,7 @@ func TestAgentsPageListsAgentsWithSignInStatus(t *testing.T) {
 		t.Errorf("sign-in states wrong: claude=%v codex=%v antigravity=%v", got["claude"]["loggedIn"], got["codex"]["loggedIn"], got["antigravity"]["loggedIn"])
 	}
 	for _, a := range list {
-		if a["label"] == "" || a["description"] == "" || a["loginHelp"] == "" {
+		if a["label"] == "" || a["description"] == "" || (a["endpoint"] != true && a["loginHelp"] == "") {
 			t.Errorf("incomplete agent: %v", a)
 		}
 		if _, leaked := a["LoginArgv"]; leaked {
@@ -95,6 +97,9 @@ func TestStatusUnknownIsNotReportedAsSignedOut(t *testing.T) {
 	var list []map[string]any
 	json.Unmarshal([]byte(body), &list)
 	for _, a := range list {
+		if a["endpoint"] == true {
+			continue
+		}
 		if a["loggedIn"] != nil {
 			t.Errorf("%v: when the check itself fails the answer is unknown, not %v", a["id"], a["loggedIn"])
 		}
@@ -576,5 +581,121 @@ func TestExpiredStatusRefreshesInBackgroundAndCoalesces(t *testing.T) {
 		if a["id"] == "claude" && a["loggedIn"] != true {
 			t.Errorf("after background refresh, claude loggedIn = %v, want true", a["loggedIn"])
 		}
+	}
+}
+
+func TestOllamaEndpointConfigModelsAndLaunch(t *testing.T) {
+	var mu sync.Mutex
+	var authSeen []string
+	modelsJSON := `{"models":[{"name":"qwen2.5-coder:32b"},{"name":"llama3.3:70b"}]}`
+	ollamaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/tags" {
+			http.NotFound(w, r)
+			return
+		}
+		mu.Lock()
+		authSeen = append(authSeen, r.Header.Get("Authorization"))
+		body := modelsJSON
+		mu.Unlock()
+		_, _ = w.Write([]byte(body))
+	}))
+	defer ollamaSrv.Close()
+
+	e := newEnv(t)
+	e.setup()
+
+	// Unconfigured Ollama cannot start a session and cannot open a login terminal.
+	if code, body := e.do("POST", "/api/sessions", map[string]any{"agent": "ollama", "prompt": "hi"}); code != 400 || !strings.Contains(body, "not configured") {
+		t.Fatalf("unconfigured start = %d %s", code, body)
+	}
+	if code, _ := e.do("POST", "/api/agents/ollama/inspect", nil); code != 400 {
+		t.Fatalf("ollama inspect = %d; want 400", code)
+	}
+	if code, _ := e.do("PUT", "/api/agents/claude/endpoint", map[string]any{"url": ollamaSrv.URL}); code != 400 {
+		t.Fatalf("claude endpoint = %d; want 400", code)
+	}
+
+	// Bad URL is rejected cleanly.
+	if code, _ := e.do("PUT", "/api/agents/ollama/endpoint", map[string]any{"url": "not-a-url"}); code != 400 {
+		t.Fatalf("bad URL = %d; want 400", code)
+	}
+
+	// Save Ollama URL without API key: probes /api/tags and saves models.
+	code, body := e.do("PUT", "/api/agents/ollama/endpoint", map[string]any{"url": ollamaSrv.URL + "/v1"})
+	if code != 200 {
+		t.Fatalf("PUT endpoint = %d %s", code, body)
+	}
+	var res struct {
+		EndpointURL string   `json:"endpointUrl"`
+		HasAPIKey   bool     `json:"hasApiKey"`
+		Models      []string `json:"models"`
+	}
+	if err := json.Unmarshal([]byte(body), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.EndpointURL != ollamaSrv.URL || res.HasAPIKey || !slices.Equal(res.Models, []string{"qwen2.5-coder:32b", "llama3.3:70b"}) {
+		t.Fatalf("unexpected endpoint response: %+v", res)
+	}
+	mu.Lock()
+	if len(authSeen) != 1 || authSeen[0] != "" {
+		t.Errorf("expected no auth header without API key, got %v", authSeen)
+	}
+	mu.Unlock()
+
+	// Save an API key, then update URL without re-sending key: key is preserved.
+	code, body = e.do("PUT", "/api/agents/ollama/endpoint", map[string]any{"url": ollamaSrv.URL, "apiKey": "tok-abc"})
+	if code != 200 || !strings.Contains(body, `"hasApiKey":true`) {
+		t.Fatalf("PUT with apiKey = %d %s", code, body)
+	}
+	code, body = e.do("PUT", "/api/agents/ollama/endpoint", map[string]any{"url": ollamaSrv.URL + "/"})
+	if code != 200 || !strings.Contains(body, `"hasApiKey":true`) {
+		t.Fatalf("PUT keeping apiKey = %d %s", code, body)
+	}
+	mu.Lock()
+	if len(authSeen) < 3 || authSeen[1] != "Bearer tok-abc" || authSeen[2] != "Bearer tok-abc" {
+		t.Errorf("expected Bearer tok-abc preserved, got %v", authSeen)
+	}
+	mu.Unlock()
+
+	// Refreshing models hits /api/tags over HTTP and updates the agent's model list.
+	mu.Lock()
+	modelsJSON = `{"models":[{"name":"deepseek-r1:14b"}]}`
+	mu.Unlock()
+	if code, _ := e.do("POST", "/api/agents/models/refresh", nil); code != 200 {
+		t.Fatalf("refresh = %d", code)
+	}
+	e.srv.models.wg.Wait()
+	_, agentsBody := e.do("GET", "/api/agents", nil)
+	var list []map[string]any
+	_ = json.Unmarshal([]byte(agentsBody), &list)
+	var ollamaView map[string]any
+	for _, a := range list {
+		if a["id"] == "ollama" {
+			ollamaView = a
+		}
+	}
+	if ollamaView == nil || ollamaView["loggedIn"] != true || ollamaView["endpointUrl"] != ollamaSrv.URL {
+		t.Fatalf("unexpected ollama view: %v", ollamaView)
+	}
+	if gotModels, _ := ollamaView["models"].([]any); len(gotModels) != 1 || gotModels[0] != "deepseek-r1:14b" {
+		t.Fatalf("ollama models after refresh = %v", ollamaView["models"])
+	}
+
+	// Launching an Ollama session succeeds once configured.
+	if code, sbody := e.do("POST", "/api/sessions", map[string]any{"agent": "ollama", "model": "deepseek-r1:14b", "prompt": "hi", "network": "full"}); code != 201 {
+		t.Fatalf("POST /api/sessions = %d %s", code, sbody)
+	}
+	e.srv.sessions.Wait()
+
+	// Clear API key, then delete endpoint altogether.
+	code, body = e.do("PUT", "/api/agents/ollama/endpoint", map[string]any{"url": ollamaSrv.URL, "clearKey": true})
+	if code != 200 || !strings.Contains(body, `"hasApiKey":false`) {
+		t.Fatalf("clearKey = %d %s", code, body)
+	}
+	if code, body := e.do("DELETE", "/api/agents/ollama/endpoint", nil); code != 200 || !strings.Contains(body, `"endpointUrl":""`) {
+		t.Fatalf("DELETE endpoint = %d %s", code, body)
+	}
+	if code, _ := e.do("POST", "/api/sessions", map[string]any{"agent": "ollama", "prompt": "hi"}); code != 400 {
+		t.Fatalf("start after DELETE = %d; want 400", code)
 	}
 }

@@ -124,8 +124,7 @@ function automationCard(a) {
 // ---- the form ----
 
 function fillAutoAgents(agentId, model) {
-  $("a-agent").replaceChildren(...autoAgents.map((a) => el("option", { value: a.id },
-    a.label + (a.loggedIn === false ? " (not signed in)" : ""))));
+  $("a-agent").replaceChildren(...autoAgents.map((a) => el("option", { value: a.id }, agentOptionLabel(a))));
   if (agentId && autoAgents.some((a) => a.id === agentId)) $("a-agent").value = agentId;
   autoModel.fill(autoAgents.find((a) => a.id === $("a-agent").value), model || "");
 }

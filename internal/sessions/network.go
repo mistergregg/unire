@@ -61,6 +61,15 @@ func (m *Manager) policyFor(spec session.Spec, mode egress.Mode, cfg Config) (eg
 	// The owner's allowed addresses apply in both protected modes. In agent-only
 	// mode they are also the way to add a host the agent turns out to need.
 	entries := append(gitEntries(spec.Repos), cfg.Egress.Allow...)
+	if ad.Info().Endpoint && cfg.AgentEndpoint != nil {
+		if ep := cfg.AgentEndpoint(spec.Agent); ep.URL != "" {
+			if hp, err := agent.OllamaHostPort(ep.URL); err == nil {
+				if e, err := egress.ParseEntry(hp); err == nil {
+					entries = append(entries, e)
+				}
+			}
+		}
+	}
 	return egress.Policy{SessionID: spec.ID, Mode: mode, Entries: entries, AgentHosts: ad.Hosts()}, nil
 }
 

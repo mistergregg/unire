@@ -45,10 +45,12 @@ type claudeLive struct {
 	writeMu sync.Mutex // one message at a time on stdin
 	in      io.Writer
 
-	mu        sync.Mutex
-	state     map[string]string // message uuid -> sent, queued, started, cancelled, done
-	owner     map[string]string // message uuid -> the owner's id for it ("" for the first prompt)
-	sawResult bool              // a turn has ended since the last one began
+	mu         sync.Mutex
+	state      map[string]string // message uuid -> sent, queued, started, cancelled, done
+	owner      map[string]string // message uuid -> the owner's id for it ("" for the first prompt)
+	sawResult  bool              // a turn has ended since the last one began
+	background int               // background tasks (agents, shells) still running
+	wake       bool              // a background task finished: Claude starts a turn to report it
 }
 
 func newUUID() string {
@@ -128,19 +130,39 @@ func (d *claudeLive) Line(line string) Event {
 			}
 		}
 		return ev
+	case "system":
+		// A background task (an agent started with run_in_background, say) keeps
+		// working after the turn that started it has ended. When it finishes,
+		// Claude starts a turn of its own to report what it found. Until then the
+		// run is not over: ending it would kill the task and lose its result.
+		switch m["subtype"] {
+		case "background_tasks_changed":
+			tasks, _ := m["tasks"].([]any)
+			d.mu.Lock()
+			d.background = len(tasks)
+			d.mu.Unlock()
+		case "task_notification":
+			d.mu.Lock()
+			d.wake = true
+			d.mu.Unlock()
+		}
 	case "result":
 		d.mu.Lock()
 		d.sawResult = true
+		if o, _ := m["origin"].(map[string]any); o != nil && o["kind"] == "task-notification" {
+			d.wake = false
+		}
 		d.mu.Unlock()
 	}
 	return d.c.ParseEvent(line)
 }
 
-// Done: a turn has ended and every message has been taken (or dropped).
+// Done: a turn has ended, every message has been taken (or dropped), and no
+// background task is still working or waiting to be reported.
 func (d *claudeLive) Done() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if !d.sawResult {
+	if !d.sawResult || d.background > 0 || d.wake {
 		return false
 	}
 	for _, st := range d.state {

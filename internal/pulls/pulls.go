@@ -467,7 +467,8 @@ func (s *Service) Open(ctx context.Context, thread []store.Session, want Proposa
 	if err != nil {
 		return View{}, err
 	}
-	rec := store.PullRequest{RootID: thread[0].ID, ServerID: found.serverID, Repo: found.repo, Number: pr.Number, Branch: found.branch, Base: base, Title: title, URL: pr.URL}
+	// It belongs to the task of the last turn that pushed its branch.
+	rec := store.PullRequest{RootID: thread[0].ID, ServerID: found.serverID, Repo: found.repo, Number: pr.Number, Branch: found.branch, Base: base, Title: title, URL: pr.URL, TaskID: last[*found].TaskID}
 	if err := s.Store.AddPullRequest(rec); err != nil {
 		return View{}, err
 	}

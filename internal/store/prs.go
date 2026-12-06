@@ -19,7 +19,10 @@ type PullRequest struct {
 	FixSHA      string    // the commit that was last tried (a new commit may be tried again)
 	MergedAt    time.Time // when it was first seen merged (zero if unknown, such as for older records)
 	DescribedAt time.Time // when its title and description were last set (the time it was opened, until updated)
+	TaskID      string    // the task it was opened for; AddPullRequest takes the conversation's when empty
 }
+
+const prCols = `root_id, server_id, repo, number, branch, base, title, url, created_at, state, fix_attempts, fix_sha, described_at, merged_at, task_id`
 
 // AddPullRequest records a pull request a conversation opened.
 func (s *Store) AddPullRequest(p PullRequest) error {
@@ -27,44 +30,29 @@ func (s *Store) AddPullRequest(p PullRequest) error {
 	if state == "" {
 		state = "open"
 	}
-	_, err := s.db.Exec(`INSERT OR REPLACE INTO pull_requests (root_id, server_id, repo, number, branch, base, title, url, created_at, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		p.RootID, p.ServerID, p.Repo, p.Number, p.Branch, p.Base, p.Title, p.URL, s.now().Unix(), state)
+	_, err := s.db.Exec(`INSERT OR REPLACE INTO pull_requests (root_id, server_id, repo, number, branch, base, title, url, created_at, state, task_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(NULLIF(?, ''), (SELECT task_id FROM sessions WHERE id = ?), ''))`,
+		p.RootID, p.ServerID, p.Repo, p.Number, p.Branch, p.Base, p.Title, p.URL, s.now().Unix(), state, p.TaskID, p.RootID)
 	return err
 }
 
 // PullRequests lists a conversation's pull requests, oldest first.
 func (s *Store) PullRequests(rootID string) ([]PullRequest, error) {
-	rows, err := s.db.Query(`SELECT root_id, server_id, repo, number, branch, base, title, url, created_at, state, fix_attempts, fix_sha, described_at, merged_at FROM pull_requests WHERE root_id = ? ORDER BY created_at, number`, rootID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []PullRequest
-	for rows.Next() {
-		var p PullRequest
-		var at, described, merged int64
-		if err := rows.Scan(&p.RootID, &p.ServerID, &p.Repo, &p.Number, &p.Branch, &p.Base, &p.Title, &p.URL, &at, &p.State, &p.FixAttempts, &p.FixSHA, &described, &merged); err != nil {
-			return nil, err
-		}
-		if p.State == "" {
-			p.State = "open"
-		}
-		p.CreatedAt = time.Unix(at, 0)
-		if merged > 0 {
-			p.MergedAt = time.Unix(merged, 0)
-		}
-		p.DescribedAt = p.CreatedAt
-		if described > 0 {
-			p.DescribedAt = time.Unix(described, 0)
-		}
-		out = append(out, p)
-	}
-	return out, rows.Err()
+	return s.queryPullRequests(`SELECT `+prCols+` FROM pull_requests WHERE root_id = ? ORDER BY created_at, number`, rootID)
 }
 
 // AllPullRequests lists all pull requests across all conversations, oldest first.
 func (s *Store) AllPullRequests() ([]PullRequest, error) {
-	rows, err := s.db.Query(`SELECT root_id, server_id, repo, number, branch, base, title, url, created_at, state, fix_attempts, fix_sha, described_at, merged_at FROM pull_requests ORDER BY created_at, number`)
+	return s.queryPullRequests(`SELECT ` + prCols + ` FROM pull_requests ORDER BY created_at, number`)
+}
+
+// TaskPullRequests lists the pull requests opened for a task, oldest first.
+func (s *Store) TaskPullRequests(taskID string) ([]PullRequest, error) {
+	return s.queryPullRequests(`SELECT `+prCols+` FROM pull_requests WHERE task_id = ? ORDER BY created_at, number`, taskID)
+}
+
+func (s *Store) queryPullRequests(q string, args ...any) ([]PullRequest, error) {
+	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +61,7 @@ func (s *Store) AllPullRequests() ([]PullRequest, error) {
 	for rows.Next() {
 		var p PullRequest
 		var at, described, merged int64
-		if err := rows.Scan(&p.RootID, &p.ServerID, &p.Repo, &p.Number, &p.Branch, &p.Base, &p.Title, &p.URL, &at, &p.State, &p.FixAttempts, &p.FixSHA, &described, &merged); err != nil {
+		if err := rows.Scan(&p.RootID, &p.ServerID, &p.Repo, &p.Number, &p.Branch, &p.Base, &p.Title, &p.URL, &at, &p.State, &p.FixAttempts, &p.FixSHA, &described, &merged, &p.TaskID); err != nil {
 			return nil, err
 		}
 		if p.State == "" {

@@ -403,6 +403,7 @@ type sessionView struct {
 	Network      string          `json:"network"`
 	Memory       bool            `json:"memory"`
 	Parent       string          `json:"parent,omitempty"`
+	TaskID       string          `json:"taskId,omitempty"`       // the task this turn worked on
 	CanSteer     bool            `json:"canSteer"`               // the agent takes messages while it works
 	Latest       string          `json:"latest,omitempty"`       // list only: the newest turn of this conversation
 	LatestStatus string          `json:"latestStatus,omitempty"` // list only
@@ -419,7 +420,7 @@ type sessionView struct {
 
 func toView(x store.Session) sessionView {
 	v := sessionView{ID: x.ID, Task: x.Task, Agent: x.Agent, Model: x.Model, Mode: x.Mode, Prompt: x.Prompt, Branch: x.Branch, Status: x.Status, Error: x.Error,
-		Network: x.Network, Memory: x.Memory, Parent: x.ParentID, Repos: x.Repos, CreatedAt: x.CreatedAt.Unix(),
+		Network: x.Network, Memory: x.Memory, Parent: x.ParentID, TaskID: x.TaskID, Repos: x.Repos, CreatedAt: x.CreatedAt.Unix(),
 		CanSteer: x.Mode == agent.HandsOff && agent.CanSteer(x.Agent)}
 	if v.Repos == nil {
 		v.Repos = []store.RepoRef{} // a chat without repos; the page expects a list

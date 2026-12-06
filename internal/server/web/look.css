@@ -1222,3 +1222,8 @@ body { font-size: 14px; line-height: 1.5; }
     grid-column: 3; grid-row: 1 / -1; margin: -10px -20px -16px 0; width: auto; min-width: 0; max-width: none; height: 100vh; height: 100dvh;
   }
 }
+
+/* The open chat uses the full width of its column, so it grows when the side panel is closed
+   or resized (the 1000px cap left an empty gap beside it). */
+.chat-main-col .chat, .chat-main-col .composer, .chat-main-col .pulls,
+.chat-main-col .usage-strip, .chat-main-col .chat-task { max-width: none; }

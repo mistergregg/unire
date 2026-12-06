@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="/pages.css">
 <link rel="stylesheet" href="/previews.css">
 <script src="/theme.js"></script>
+<script src="/errors-report.js"></script>
 </head>
 <body>
 <main>
@@ -112,6 +113,10 @@
       <button class="tab side-nav-item" data-view="health" id="tab-health" title="Health">
         <svg class="tab-icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
         <span>Health</span>
+      </button>
+      <button class="tab side-nav-item" data-view="errors" id="tab-errors" title="Errors">
+        <svg class="tab-icon" viewBox="0 0 24 24"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/></svg>
+        <span>Errors</span>
       </button>
       </div>
     </nav>
@@ -494,6 +499,26 @@
     </header>
     <div id="health-summary" class="muted"></div>
     <div id="health-list" class="health"></div>
+  </section>
+
+  <!-- Errors -->
+  <section id="view-errors" hidden>
+    <header class="page-head">
+      <button class="ghost back page-back" type="button">&larr; Menu</button>
+      <span class="icon-tile" data-icon="alert"></span>
+      <div class="grow">
+        <h1>Errors</h1>
+        <p class="muted">Everything that went wrong in Unire, the web page and the agents, grouped and counted, so you can tell what needs a fix. Secrets and personal details are removed before anything is kept.</p>
+      </div>
+      <button id="errors-refresh" class="ghost">Refresh</button>
+    </header>
+    <div class="settings-tabs errors-filter" role="group" aria-label="Show">
+      <button type="button" class="settings-tab active" data-errfilter="new">New</button>
+      <button type="button" class="settings-tab" data-errfilter="">All</button>
+      <button type="button" class="settings-tab" data-errfilter="fixed">Fixed</button>
+    </div>
+    <div id="errors-summary" class="muted"></div>
+    <div id="errors-list" class="errors"></div>
   </section>
 
   <!-- Agents -->
@@ -922,6 +947,7 @@
 <script src="/memory.js" defer></script>
 <script src="/agents.js" defer></script>
 <script src="/health.js" defer></script>
+<script src="/errors.js" defer></script>
 <script src="/usage.js" defer></script>
 <script src="/automations.js" defer></script>
 <script src="/tasks.js" defer></script>

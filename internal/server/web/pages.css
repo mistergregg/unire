@@ -58,7 +58,7 @@ h2 { letter-spacing: -.01em; font-weight: 650; }
 .avatar-wrap .state.bad { background: var(--danger); }
 
 /* sections of a settings page */
-#view-health, #view-agents, #view-memory, #view-repomem, #view-servers, #view-prs { max-width: 1100px; }
+#view-health, #view-errors, #view-agents, #view-memory, #view-repomem, #view-servers, #view-prs { max-width: 1100px; }
 .prs-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
 .prs-search { flex: 1; min-width: 200px; margin: 0 !important; }
 .pr-overview-card {
@@ -460,3 +460,15 @@ table.stats th { color: var(--muted); font-weight: 600; font-size: 12px; text-tr
 .chat-task { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 2px 4px 6px; font-size: 13px; }
 .chat-task .chat-task-name { background: none; border: none; padding: 0; color: var(--text); font-weight: 600; cursor: pointer; width: auto; max-width: 50ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-task .chat-task-name:hover { color: var(--accent); text-decoration: underline; }
+
+/* errors */
+.errors { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.errors-filter { margin: 12px 0 4px; }
+.error-row { padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: var(--shadow); }
+.error-row.new { border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
+.error-row.fixed { opacity: .7; }
+.badge.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+.error-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.error-msg { margin: 6px 0 2px; font-family: ui-monospace, monospace; font-size: 13px; overflow-wrap: anywhere; }
+.error-detail { max-height: 260px; overflow: auto; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.error-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }

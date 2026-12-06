@@ -24,6 +24,7 @@ const ICONS = {
   git: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="9" r="2"/><path d="M6 7v10M18 11c0 4-6 3-12 6"/>',
   settings: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
   box: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>',
+  alert: '<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/>',
   shield: '<path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
   layers: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>',
   monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
@@ -129,8 +130,8 @@ function ago(unix) {
 }
 
 // ---- views ----
-const VIEWS = ["auth", "sessions", "new", "session", "prs", "tasks", "task", "automations", "agents", "memory", "repomem", "servers", "settings", "health"];
-const TAB_OF = { sessions: "sessions", new: "sessions", session: "sessions", prs: "prs", tasks: "tasks", task: "tasks", automations: "automations", agents: "agents", memory: "memory", repomem: "memory", servers: "servers", settings: "settings", health: "health" };
+const VIEWS = ["auth", "sessions", "new", "session", "prs", "tasks", "task", "automations", "agents", "memory", "repomem", "servers", "settings", "health", "errors"];
+const TAB_OF = { sessions: "sessions", new: "sessions", session: "sessions", prs: "prs", tasks: "tasks", task: "tasks", automations: "automations", agents: "agents", memory: "memory", repomem: "memory", servers: "servers", settings: "settings", health: "health", errors: "errors" };
 let currentView = "";
 function setViewHash(hash) {
   const target = hash ? "#" + hash : location.pathname + location.search;
@@ -213,7 +214,7 @@ async function navigateHash() {
   if (sm) return await openSettings(sm[1] || "general");
   const byHash = {
     "#new": openNew, "#prs": openPullsOverview, "#tasks": openTasks, "#automations": openAutomations, "#agents": openAgents,
-    "#memory": openMemory, "#servers": openServers, "#health": openHealth,
+    "#memory": openMemory, "#servers": openServers, "#health": openHealth, "#errors": openErrors,
   };
   if (byHash[h]) return await byHash[h]();
   await openSessions();
@@ -236,6 +237,7 @@ async function enter() {
   $("f-type").replaceChildren(...typeInfos.map((t) => el("option", { value: t.type }, t.label)));
   updateUrlHint();
   loadAppearance();
+  if (typeof refreshErrorsBadge === "function") refreshErrorsBadge();
   await navigateHash();
 }
 window.addEventListener("hashchange", () => {
@@ -257,7 +259,7 @@ $("logout").addEventListener("click", () => guarded($("logout"), async () => {
 }));
 document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => {
   banner("");
-  const open = { sessions: openSessions, prs: openPullsOverview, tasks: openTasks, automations: openAutomations, agents: openAgents, memory: openMemory, servers: openServers, settings: openSettings, health: openHealth }[t.dataset.view];
+  const open = { sessions: openSessions, prs: openPullsOverview, tasks: openTasks, automations: openAutomations, agents: openAgents, memory: openMemory, servers: openServers, settings: openSettings, health: openHealth, errors: openErrors }[t.dataset.view];
   guarded(null, open);
 }));
 

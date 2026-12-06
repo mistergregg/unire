@@ -78,6 +78,7 @@ func (s *Server) runCleanup(stop <-chan struct{}) {
 		defer cancel()
 		day := 24 * time.Hour
 		logs, ws := s.sessions.Cleanup(ctx, time.Duration(l.KeepLogsDays)*day, time.Duration(l.KeepWorkspaceDays)*day)
+		_ = s.store.PruneErrors(time.Now().Add(-keepErrorsFor).Unix())
 		s.cleanup.mu.Lock()
 		s.cleanup.at, s.cleanup.logs, s.cleanup.workspaces = time.Now(), logs, ws
 		s.cleanup.mu.Unlock()

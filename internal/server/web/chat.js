@@ -1154,7 +1154,7 @@ function initRightResizer() {
     ws.classList.add("resizing");
     resizer.classList.add("dragging");
 
-    const sessionBody = document.querySelector(".session-body");
+    const sessionBody = $("chat-side-panel");
 
     const onPointerMove = (ev) => {
       if (!dragging || !sessionBody) return;

@@ -58,6 +58,9 @@ type Config struct {
 	// Skills are the skills of the add-ons turned on in Settings, installed in
 	// the agents' skills folders for each turn (see workflow.Skill).
 	Skills []workflow.Skill
+	// AgentEndpoint returns the configured URL and optional API key for an
+	// endpoint-configured agent (such as Ollama).
+	AgentEndpoint func(agentID string) agent.EndpointConfig
 	// Automations gives the chat of a scheduled task its extra tools (listing and
 	// merging pull requests). Nil: no chat gets them.
 	Automations Automations
@@ -173,8 +176,9 @@ func (m *Manager) Start(req Request) (store.Session, error) {
 	if _, ok := egress.ParseMode(string(req.Network)); !ok {
 		return store.Session{}, fmt.Errorf("unknown network mode %q", req.Network)
 	}
+	cfg := m.config()
 	// Fail closed: never run a protected mode without the protection.
-	if cfg := m.config(); req.Network != egress.ModeFull && !cfg.Egress.Info.Available {
+	if req.Network != egress.ModeFull && !cfg.Egress.Info.Available {
 		return store.Session{}, fmt.Errorf("network protection is not available (%s). Choose \"full\" network access to run without it", cfg.Egress.Info.Reason)
 	}
 	if req.Model != "" {
@@ -182,8 +186,18 @@ func (m *Manager) Start(req Request) (store.Session, error) {
 			return store.Session{}, err
 		}
 	}
-	if _, err := agent.Get(req.Agent); err != nil {
+	ad, err := agent.Get(req.Agent)
+	if err != nil {
 		return store.Session{}, err
+	}
+	if ad.Info().Endpoint {
+		var ep agent.EndpointConfig
+		if cfg.AgentEndpoint != nil {
+			ep = cfg.AgentEndpoint(req.Agent)
+		}
+		if _, _, err := agent.NormalizeOllamaURL(ep.URL); err != nil {
+			return store.Session{}, fmt.Errorf("%s is not configured (%v)", ad.Info().Label, err)
+		}
 	}
 	id := newID()
 	saved, err := m.saveAttachments(id, req.Attachments)
@@ -358,6 +372,13 @@ func (m *Manager) run(ctx context.Context, j job) {
 	}
 	_ = m.st.AddEvent(spec.ID, "log", "network: "+networkLabel(network))
 	wo := workflow.Options{Out: out, Err: info, GitTokens: tokens, Memory: cfg.Memory, CPUs: cfg.CPUs, Workspace: workspaceName(j.root)}
+	if cfg.AgentEndpoint != nil {
+		ep := cfg.AgentEndpoint(spec.Agent)
+		wo.AgentEndpoint = ep
+		if ep.APIKey != "" {
+			secrets = append(secrets, ep.APIKey)
+		}
+	}
 	if j.memory {
 		wo.Mem = m.memoryPlan(&j)
 		_ = m.st.SetMemoryStats(spec.ID, len(wo.Mem.Context), 0)

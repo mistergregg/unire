@@ -68,11 +68,19 @@ func (s *Server) getThread(w http.ResponseWriter, r *http.Request) {
 }
 
 // requireSignedIn refuses when an agent whose sign-in check is verified is
-// known to be signed out. A guess never blocks anyone.
+// known to be signed out, or when an endpoint-configured agent has no URL yet.
+// A guess never blocks anyone.
 func (s *Server) requireSignedIn(ctx context.Context, ad agent.Adapter) string {
-	if ad.Info().Verified.Status {
+	info := ad.Info()
+	if info.Endpoint {
+		if s.agentEndpoint(info.ID).URL == "" {
+			return info.Label + " is not configured. Open the Agents page and add its server URL first."
+		}
+		return ""
+	}
+	if info.Verified.Status {
 		if st := s.agentStatus(ctx, ad); st.known && !st.loggedIn {
-			return ad.Info().Label + " is not signed in. Open the Agents page and sign in first."
+			return info.Label + " is not signed in. Open the Agents page and sign in first."
 		}
 	}
 	return ""

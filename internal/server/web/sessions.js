@@ -333,8 +333,7 @@ async function openNew(prefill) {
       const prevAgent = $("n-agent").value;
       const prevModel = newModel.value();
       newAgents = agents;
-      $("n-agent").replaceChildren(...agents.map((a) => el("option", { value: a.id },
-        a.label + (a.loggedIn === false ? " (not signed in)" : ""))));
+      $("n-agent").replaceChildren(...agents.map((a) => el("option", { value: a.id }, agentOptionLabel(a))));
       if (prevAgent && agents.some((a) => a.id === prevAgent)) $("n-agent").value = prevAgent;
       newModel.fill(agents.find((a) => a.id === $("n-agent").value), prevModel);
     }),

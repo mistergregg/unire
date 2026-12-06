@@ -152,7 +152,7 @@ function show(name) {
   if ((name === "new" || name === "session") && typeof refreshUsage === "function") refreshUsage();
 }
 
-// Phone only. Wide screens ignore .is-open and keep every item listed.
+// The same control on a phone and a wide screen. .is-open shows the pages.
 function setSideNavOpen(open) {
   const nav = $("nav");
   const btn = $("side-nav-toggle");

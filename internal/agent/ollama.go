@@ -65,35 +65,35 @@ func (ollama) Hosts() []string { return nil }
 func NormalizeOllamaURL(raw string) (base string, apiV1 string, err error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return "", "", errors.New("Ollama URL is required")
+		return "", "", errors.New("ollama URL is required")
 	}
 	for _, r := range raw {
 		if r <= 0x20 || r == 0x7f || r == '"' || r == '\\' {
-			return "", "", errors.New("Ollama URL contains invalid characters")
+			return "", "", errors.New("ollama URL contains invalid characters")
 		}
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return "", "", fmt.Errorf("invalid Ollama URL: %v", err)
+		return "", "", fmt.Errorf("invalid ollama URL: %v", err)
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "http" && scheme != "https" {
-		return "", "", errors.New("Ollama URL must start with http:// or https://")
+		return "", "", errors.New("ollama URL must start with http:// or https://")
 	}
 	if u.User != nil {
-		return "", "", errors.New("Ollama URL must not include a username or password; put any key in the API key field")
+		return "", "", errors.New("ollama URL must not include a username or password; put any key in the API key field")
 	}
 	if u.RawQuery != "" || u.Fragment != "" {
-		return "", "", errors.New("Ollama URL must not include a query string or fragment")
+		return "", "", errors.New("ollama URL must not include a query string or fragment")
 	}
 	host := u.Hostname()
 	if host == "" {
-		return "", "", errors.New("Ollama URL must include a host name or IP address")
+		return "", "", errors.New("ollama URL must include a host name or IP address")
 	}
 	if p := u.Port(); p != "" {
 		n, perr := strconv.Atoi(p)
 		if perr != nil || n < 1 || n > 65535 {
-			return "", "", errors.New("Ollama URL has an invalid port")
+			return "", "", errors.New("ollama URL has an invalid port")
 		}
 	}
 	path := strings.TrimRight(u.Path, "/")
@@ -183,16 +183,16 @@ func FetchOllamaModels(ctx context.Context, client *http.Client, cfg EndpointCon
 	if resp.StatusCode != http.StatusOK {
 		msg := strings.TrimSpace(string(body))
 		if msg != "" {
-			return nil, fmt.Errorf("Ollama returned HTTP %d: %s", resp.StatusCode, clip(msg, 120))
+			return nil, fmt.Errorf("ollama returned HTTP %d: %s", resp.StatusCode, clip(msg, 120))
 		}
-		return nil, fmt.Errorf("Ollama returned HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("ollama returned HTTP %d", resp.StatusCode)
 	}
 	return ParseOllamaTags(body)
 }
 
 func (o ollama) configArgs() ([]string, error) {
 	if strings.TrimSpace(o.URL) == "" {
-		return nil, errors.New("Ollama is not configured. Open the Agents page and add its server URL first.")
+		return nil, errors.New("ollama is not configured; open the Agents page and add its server URL first")
 	}
 	_, apiV1, err := NormalizeOllamaURL(o.URL)
 	if err != nil {

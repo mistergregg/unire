@@ -64,6 +64,7 @@ func TestClaudeLiveBackgroundTaskFinishedBeforeTheTurnEnded(t *testing.T) {
 	started(d)
 	for _, l := range []string{
 		`{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a1"}]}`,
+		`{"type":"system","subtype":"task_started","task_id":"a1","is_backgrounded":true}`,
 		`{"type":"system","subtype":"task_notification","task_id":"a1","status":"completed"}`,
 		`{"type":"system","subtype":"background_tasks_changed","tasks":[]}`,
 		`{"type":"result","subtype":"success","result":"launched."}`,
@@ -89,6 +90,8 @@ func TestClaudeLiveReportCoversEveryNotification(t *testing.T) {
 	started(d)
 	for _, l := range []string{
 		`{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a1"},{"task_id":"a2"}]}`,
+		`{"type":"system","subtype":"task_started","task_id":"a1","is_backgrounded":true}`,
+		`{"type":"system","subtype":"task_started","task_id":"a2","is_backgrounded":true}`,
 		`{"type":"result","subtype":"success","result":"launched."}`,
 		`{"type":"system","subtype":"task_notification","task_id":"a1","status":"completed"}`,
 		`{"type":"system","subtype":"task_notification","task_id":"a2","status":"completed"}`,
@@ -106,28 +109,51 @@ func TestClaudeLiveReportCoversEveryNotification(t *testing.T) {
 	}
 }
 
-// A notice Claude folds into a turn already running gets no report turn of its
-// own: the run must still end, after a short silence.
-func TestClaudeLiveIdleWait(t *testing.T) {
+// Claude Code 2.1.325: a foreground subagent runs a command in the background.
+// Both send task_notification when they end, but neither is reported in a turn
+// of its own: the run is done when the agent's turn ends.
+func TestClaudeLiveNotificationsWithoutAReport(t *testing.T) {
 	_, drv, _ := claude{}.StartLive(LiveOptions{Mode: HandsOff})
 	d := drv.(*claudeLive)
 	_ = d.Begin(io.Discard, "x")
 	started(d)
-	if d.IdleWait() != 0 {
-		t.Fatal("waiting before the turn ended")
-	}
 	for _, l := range []string{
 		`{"type":"system","subtype":"init","session_id":"s"}`,
-		`{"type":"system","subtype":"task_notification","task_id":"a1","status":"completed"}`,
-		`{"type":"result","subtype":"success","result":"done"}`,
+		`{"type":"system","subtype":"task_started","task_id":"a8","is_backgrounded":false,"task_type":"local_agent"}`,
+		`{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b0","task_type":"local_bash"}]}`,
+		`{"type":"system","subtype":"task_started","task_id":"b0","owned_by_subagent":true,"is_backgrounded":true,"task_type":"local_bash"}`,
+		`{"type":"system","subtype":"task_notification","task_id":"b0","status":"completed"}`,
+		`{"type":"system","subtype":"background_tasks_changed","tasks":[]}`,
+		`{"type":"system","subtype":"task_notification","task_id":"a8","status":"completed"}`,
 	} {
 		d.Line(l)
 	}
-	if d.Done() || d.IdleWait() != reportWait {
-		t.Fatalf("done=%v wait=%v, want a short wait for the report", d.Done(), d.IdleWait())
+	if d.Done() {
+		t.Fatal("done before the turn ended")
 	}
-	d.Line(`{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b"}]}`)
-	if d.IdleWait() != backgroundWait {
-		t.Fatalf("wait = %v, want %v with a task running", d.IdleWait(), backgroundWait)
+	d.Line(`{"type":"result","subtype":"success","result":"hi"}`)
+	if !d.Done() {
+		t.Fatal("still waiting for a report that never comes")
+	}
+}
+
+// Claude Code 2.1.325 registers a plain foreground command that runs for a few
+// seconds as a task, and sends task_notification when it ends. No report turn
+// follows: the run is done when the turn ends.
+func TestClaudeLiveForegroundCommandIsNotReported(t *testing.T) {
+	_, drv, _ := claude{}.StartLive(LiveOptions{Mode: HandsOff})
+	d := drv.(*claudeLive)
+	_ = d.Begin(io.Discard, "x")
+	started(d)
+	for _, l := range []string{
+		`{"type":"system","subtype":"init","session_id":"s"}`,
+		`{"type":"system","subtype":"task_started","task_id":"bz","is_backgrounded":false,"task_type":"local_bash"}`,
+		`{"type":"system","subtype":"task_notification","task_id":"bz","status":"completed"}`,
+		`{"type":"result","subtype":"success","result":"ok"}`,
+	} {
+		d.Line(l)
+	}
+	if !d.Done() {
+		t.Fatal("waiting for a report after a foreground command")
 	}
 }

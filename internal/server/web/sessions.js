@@ -194,6 +194,7 @@ function sessionRow(s) {
         el("span", { class: "pr-state-label" }, stateText)
       );
       pill.addEventListener("click", (e) => {
+        e.preventDefault(); // the row is a link: this opens the pull requests instead
         e.stopPropagation();
         guarded(null, async () => {
           await openSession(s.id);
@@ -206,15 +207,21 @@ function sessionRow(s) {
     pullsRow = el("div", { class: "item-pulls" }, ...pills);
   }
 
-  const row = el("div", { class: "side-item " + light + (s.id === selectedRoot ? " selected" : ""), role: "button", tabindex: "0" },
+  // A link to the chat, so a middle click, Ctrl/Cmd+click or the right-click menu opens it
+  // in a new tab or window. A plain click opens it here without reloading the page.
+  const row = el("a", { class: "side-item " + light + (s.id === selectedRoot ? " selected" : ""), href: "#c=" + encodeURIComponent(s.id) },
     el("span", { class: "dot" }),
     el("div", { class: "side-item-content" },
       el("div", { class: "item-head" }, s.automation ? automationMark(s.automation) : "", el("span", { class: "name", title: s.task }, s.task), el("span", { class: "when" }, ago(lastTouched(s)))),
       el("div", { class: "muted small-line" }, s.agent + " · " + s.repos.map((r) => r.fullName.split("/").pop()).join(", ")),
       pullsRow,
       s.waiting ? el("span", { class: "badge st-attention" }, "needs you") : ""));
-  row.addEventListener("click", open);
-  row.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
+  row.addEventListener("click", (e) => {
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return; // the browser opens it elsewhere
+    e.preventDefault();
+    open();
+  });
+  row.addEventListener("keydown", (e) => { if (e.key === " ") { e.preventDefault(); open(); } });
   return row;
 }
 
@@ -245,7 +252,8 @@ let forkFrom = ""; // the conversation the New chat form starts from, if any
 
 let newLoadToken = null;
 
-// prefill (optional): { task, repos, note } for continuing an earlier session.
+// prefill (optional): { task, repos, note, prompt } for continuing an earlier session,
+// or for starting one with the message already written.
 async function openNew(prefill) {
   stopPolling();
   const token = (newLoadToken = {});
@@ -267,6 +275,7 @@ async function openNew(prefill) {
     $("n-task").value = prefill.task;
     selected = prefill.repos;
     if (prefill.note) { $("n-note").textContent = prefill.note; $("n-note").hidden = false; }
+    if (prefill.prompt) $("n-prompt").value = prefill.prompt;
   } else {
     try {
       const draft = localStorage.getItem("unire_draft_new");

@@ -1237,3 +1237,12 @@ body { font-size: 14px; line-height: 1.5; }
    or resized (the 1000px cap left an empty gap beside it). */
 .chat-main-col .chat, .chat-main-col .composer, .chat-main-col .pulls,
 .chat-main-col .usage-strip, .chat-main-col .chat-task { max-width: none; }
+
+/* A second agent (subagent) the main agent started: its own window in the chat. */
+.subagent { border: 1px solid var(--line); border-radius: 6px; background: var(--panel); overflow: hidden; }
+.subagent.running { border-color: var(--accent); box-shadow: 0 0 0 1px var(--ring); }
+.subagent > summary { list-style: none; display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-size: 12.5px; cursor: pointer; user-select: none; }
+.subagent > summary::-webkit-details-marker { display: none; }
+.subagent .sub-title { font-weight: 500; flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.subagent .sub-state { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.subagent .sub-steps { padding: 6px 10px 8px; border-top: 1px solid var(--line); max-height: 28vh; overflow: auto; color: var(--muted); font: 12px/1.45 ui-monospace, "SF Mono", Monaco, Consolas, monospace; }

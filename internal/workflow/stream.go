@@ -17,6 +17,15 @@ import (
 // U+001F so a trailing space survives the log's trim.
 const thinkPrefix = "thinking-block:"
 
+// A subagent (a second agent the main agent starts) gets its own window in the
+// chat. Its log lines are "<prefix><tool call id>\t<text>"; the chat lifts them
+// out of the steps, like the thinking lines.
+const (
+	subStartPrefix = "subagent-start:"
+	subLinePrefix  = "subagent-line:"
+	subDonePrefix  = "subagent-done:"
+)
+
 // eventParser turns one line of an agent's output into an event. A Streamer
 // (an agent run once) and a LiveDriver (an agent that is steered) both are one.
 type eventParser interface {
@@ -60,8 +69,9 @@ type streamWriter struct {
 	last     string // the last thing the agent wrote, used if there was no final answer
 	frag     string // a reply that arrived in pieces, used if there is nothing better
 	fragStep int
-	progress string // the last progress line, so a repeat is not shown twice
-	thinkGap bool   // the next piece of reasoning starts a new paragraph
+	progress string          // the last progress line, so a repeat is not shown twice
+	thinkGap bool            // the next piece of reasoning starts a new paragraph
+	subs     map[string]bool // subagents started and not yet finished
 }
 
 func (w *streamWriter) Write(p []byte) (int, error) {
@@ -105,6 +115,27 @@ func (w *streamWriter) line(l string) {
 	defer w.mu.Unlock()
 	if !ev.Known {
 		fmt.Fprintln(w.out, l)
+		return
+	}
+	for _, st := range ev.SubStarts {
+		if w.subs == nil {
+			w.subs = map[string]bool{}
+		}
+		w.subs[st.ID] = true
+		fmt.Fprintln(w.log, subStartPrefix+st.ID+"\t"+st.Label)
+	}
+	for _, id := range ev.SubDone {
+		if w.subs[id] {
+			delete(w.subs, id)
+			fmt.Fprintln(w.log, subDonePrefix+id+"\t")
+		}
+	}
+	if ev.Sub != "" {
+		// Inside a subagent: its steps go to its window, and what it says is not
+		// the main agent's reply.
+		if ev.Progress != "" {
+			fmt.Fprintln(w.log, subLinePrefix+ev.Sub+"\t"+ev.Progress)
+		}
 		return
 	}
 	if ev.Progress != "" && ev.Progress != w.progress {

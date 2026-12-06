@@ -554,10 +554,6 @@ func branchPRMerged(prs []store.PullRequest, branch string) bool {
 	return false
 }
 
-// replyBranch is the branch a reply continues on when staying on the same task
-// and its branch has not been merged.
-func replyBranch(prev store.Session) string { return prev.Branch }
-
 // steerSession gives a running agent a message (see sessions.Manager.Steer).
 func (s *Server) steerSession(w http.ResponseWriter, r *http.Request) {
 	x, ok := s.lookupSession(w, r)

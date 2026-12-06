@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"sync"
-	"time"
 )
 
 // Steering Claude Code. `claude -p --input-format stream-json` stays open and
@@ -36,7 +35,7 @@ func (c claude) StartLive(o LiveOptions) ([]string, LiveDriver, error) {
 	case o.Ref != "":
 		argv = append(argv, "--session-id", o.Ref)
 	}
-	return argv, &claudeLive{c: c, conv: conv, state: map[string]string{}, owner: map[string]string{}}, nil
+	return argv, &claudeLive{c: c, conv: conv, state: map[string]string{}, owner: map[string]string{}, reported: map[string]bool{}}, nil
 }
 
 type claudeLive struct {
@@ -51,8 +50,9 @@ type claudeLive struct {
 	owner      map[string]string // message uuid -> the owner's id for it ("" for the first prompt)
 	sawResult  bool              // a turn has ended since the last one began
 	background int               // background tasks (agents, shells) still running
-	wake       int               // background tasks that finished and are not yet reported by a turn
-	covered    int               // of those, how many were already there when the current turn began
+	reported   map[string]bool   // tasks Claude reports in a turn of its own when they finish
+	wake       int               // such tasks that finished and are not yet reported
+	covered    int               // of those, how many had finished when the current turn began
 }
 
 func newUUID() string {
@@ -143,28 +143,43 @@ func (d *claudeLive) Line(line string) Event {
 			d.mu.Lock()
 			d.background = len(tasks)
 			d.mu.Unlock()
+		case "task_started":
+			// Only a task the agent itself sent to the background is reported in a
+			// turn of its own. A foreground subagent, or a command a subagent runs,
+			// also sends task_notification when it ends, but no turn follows it:
+			// waiting for one would keep the run open for ever.
+			id, _ := m["task_id"].(string)
+			bg, _ := m["is_backgrounded"].(bool)
+			sub, _ := m["owned_by_subagent"].(bool)
+			if id != "" && bg && !sub {
+				d.mu.Lock()
+				d.reported[id] = true
+				d.mu.Unlock()
+			}
 		case "init":
-			// A turn begins: it sees every notification that has arrived so far,
-			// whether or not it is the turn Claude starts just for the report.
+			// A turn begins: it is given every notification that has arrived.
 			d.mu.Lock()
 			d.covered = d.wake
 			d.mu.Unlock()
 		case "task_notification":
+			id, _ := m["task_id"].(string)
 			d.mu.Lock()
-			d.wake++
+			if d.reported[id] {
+				delete(d.reported, id)
+				d.wake++
+			}
 			d.mu.Unlock()
 		}
 	case "result":
 		d.mu.Lock()
 		d.sawResult = true
+		// The turn that ended reported what had finished when it began; a turn
+		// Claude started just for a report covers at least that one.
 		n := d.covered
 		if o, _ := m["origin"].(map[string]any); o != nil && o["kind"] == "task-notification" && n == 0 {
 			n = 1
 		}
-		d.wake -= n
-		if d.wake < 0 {
-			d.wake = 0
-		}
+		d.wake = max(d.wake-n, 0)
 		d.covered = 0
 		d.mu.Unlock()
 	}
@@ -186,35 +201,6 @@ func (d *claudeLive) Done() bool {
 	}
 	return true
 }
-
-// IdleWait: the turn has ended and every message was taken, but the run is kept
-// open only for background tasks. It says how long the agent may stay silent
-// before the run is ended anyway (0: the run is not waiting on background tasks).
-// A finished task is reported by a turn Claude starts within seconds, or not at
-// all (it may have folded the notice into a turn already running); a task that
-// is still running gets longer.
-func (d *claudeLive) IdleWait() time.Duration {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if !d.sawResult || (d.background == 0 && d.wake == 0) {
-		return 0
-	}
-	for _, st := range d.state {
-		if st == "sent" || st == "queued" {
-			return 0
-		}
-	}
-	if d.background == 0 {
-		return reportWait
-	}
-	return backgroundWait
-}
-
-// How long a finished run may stay silent while it waits on background tasks.
-const (
-	reportWait     = 20 * time.Second
-	backgroundWait = 5 * time.Minute
-)
 
 func (d *claudeLive) Resume() string {
 	d.mu.Lock()

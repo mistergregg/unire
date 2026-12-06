@@ -94,6 +94,7 @@ type grokLive struct {
 	failed     bool
 	sawTurn    bool // a prompt has finished (or the run failed)
 	retried    bool // a failed session/load already fell back to session/new
+	loading    bool // session/load is outstanding: Grok replays the old conversation meanwhile
 }
 
 func (d *grokLive) flush(o out) error {
@@ -344,6 +345,9 @@ func (d *grokLive) onResponse(ev *Event, o *out, m map[string]any) {
 	}
 	kind := d.kinds[int(n)]
 	delete(d.kinds, int(n))
+	if kind == "load" {
+		d.loading = false
+	}
 	failure := ""
 	if _, bad := m["error"]; bad {
 		failure = grokErrorText(m)
@@ -388,6 +392,7 @@ func (d *grokLive) onResponse(ev *Event, o *out, m map[string]any) {
 // startSession sends session/load or session/new. The caller holds mu.
 func (d *grokLive) startSession(o *out) {
 	if d.resume != "" && !d.retried {
+		d.loading = true
 		d.request(o, "session/load", "load", d.sessionParams(d.resume))
 		return
 	}
@@ -592,7 +597,9 @@ func grokEntryIDs(params map[string]any) []string {
 
 func (d *grokLive) onUpdate(ev *Event, params map[string]any) {
 	upd, _ := params["update"].(map[string]any)
-	if upd == nil {
+	if upd == nil || d.loading {
+		// While session/load runs, Grok replays the earlier turns as updates.
+		// They are already in the chat, so they are not shown again.
 		return
 	}
 	kind, _ := upd["sessionUpdate"].(string)

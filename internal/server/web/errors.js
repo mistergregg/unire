@@ -1,14 +1,12 @@
 "use strict";
 
-// The Errors page: what went wrong, grouped and counted. Uses helpers from app.js.
+// The Errors tab under Health: what went wrong, grouped and counted. Uses helpers from app.js.
 
 let errorsFilter = "new";
 const ERR_SOURCE = { server: "Server", http: "Request", agent: "Agent", browser: "Browser" };
 
-async function openErrors() {
-  stopPolling();
-  show("errors");
-  document.querySelectorAll("#view-errors [data-errfilter]").forEach((b) =>
+async function loadErrors() {
+  document.querySelectorAll("#health-pane-errors [data-errfilter]").forEach((b) =>
     b.classList.toggle("active", b.dataset.errfilter === errorsFilter));
   $("errors-summary").textContent = "Loading…";
   let res;
@@ -22,20 +20,28 @@ async function openErrors() {
   updateErrorsBadge(res.new);
 }
 
+async function openErrors() {
+  return openHealth("errors");
+}
+
 async function refreshErrorsBadge() {
   try { updateErrorsBadge((await api("GET", "/api/errors?status=new")).new); } catch (_) { /* the badge is optional */ }
 }
 
 function updateErrorsBadge(newCount) {
-  const tab = $("tab-errors");
-  if (!tab || newCount === undefined) return;
-  tab.title = newCount ? "Errors (" + newCount + " new)" : "Errors";
-  const label = tab.querySelector("span");
-  if (label) label.textContent = newCount ? "Errors (" + newCount + ")" : "Errors";
+  if (newCount === undefined) return;
+  const nav = $("tab-health");
+  if (nav) nav.title = newCount ? "Health (" + newCount + " new error" + (newCount === 1 ? "" : "s") + ")" : "Health";
+  for (const id of ["nav-errors-count", "health-tab-errors-count"]) {
+    const badge = $(id);
+    if (!badge) continue;
+    badge.textContent = newCount;
+    badge.hidden = !newCount;
+  }
 }
 
 function errorRow(e) {
-  const act = async (fn) => { try { await fn(); } catch (err) { banner(err.message, true); return; } openErrors(); };
+  const act = async (fn) => { try { await fn(); } catch (err) { banner(err.message, true); return; } loadErrors(); };
   const btn = (text, fn) => el("button", { class: "ghost", type: "button", onclick: () => act(fn) }, text);
   const setStatus = (status) => () => api("POST", "/api/errors/" + e.id + "/status", { status });
   const when = e.count > 1 ? e.count + " times, first " + ago(e.firstSeen) + ", last " + ago(e.lastSeen) : "once, " + ago(e.lastSeen);
@@ -53,6 +59,6 @@ function errorRow(e) {
       btn("Delete", () => api("DELETE", "/api/errors/" + e.id))));
 }
 
-document.querySelectorAll("#view-errors [data-errfilter]").forEach((b) =>
-  b.addEventListener("click", () => { errorsFilter = b.dataset.errfilter; openErrors(); }));
-$("errors-refresh").addEventListener("click", () => guarded($("errors-refresh"), openErrors));
+document.querySelectorAll("#health-pane-errors [data-errfilter]").forEach((b) =>
+  b.addEventListener("click", () => { errorsFilter = b.dataset.errfilter; guarded(null, loadErrors); }));
+$("errors-refresh").addEventListener("click", () => guarded($("errors-refresh"), loadErrors));

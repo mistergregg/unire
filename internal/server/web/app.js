@@ -130,8 +130,8 @@ function ago(unix) {
 }
 
 // ---- views ----
-const VIEWS = ["auth", "sessions", "new", "session", "prs", "tasks", "task", "automations", "agents", "memory", "repomem", "servers", "settings", "health", "errors"];
-const TAB_OF = { sessions: "sessions", new: "sessions", session: "sessions", prs: "prs", tasks: "tasks", task: "tasks", automations: "automations", agents: "agents", memory: "memory", repomem: "memory", servers: "servers", settings: "settings", health: "health", errors: "errors" };
+const VIEWS = ["auth", "sessions", "new", "session", "prs", "tasks", "task", "automations", "agents", "memory", "repomem", "servers", "settings", "health"];
+const TAB_OF = { sessions: "sessions", new: "sessions", session: "sessions", prs: "prs", tasks: "tasks", task: "tasks", automations: "automations", agents: "agents", memory: "memory", repomem: "memory", servers: "servers", settings: "settings", health: "health" };
 let currentView = "";
 function setViewHash(hash) {
   const target = hash ? "#" + hash : location.pathname + location.search;
@@ -153,7 +153,7 @@ function show(name) {
   if (name === "sessions") setSideNavOpen(false);
   document.querySelectorAll(".tab").forEach((t) => t.setAttribute("aria-current", String(TAB_OF[name] === t.dataset.view)));
   if (name === "sessions") setViewHash("");
-  else if (name !== "auth" && name !== "session" && name !== "repomem" && name !== "settings" && name !== "task") setViewHash(name);
+  else if (name !== "auth" && name !== "session" && name !== "repomem" && name !== "settings" && name !== "health" && name !== "task") setViewHash(name);
   if (name === "sessions" || name === "auth") window.scrollTo(0, 0);
   if ((name === "new" || name === "session") && typeof refreshUsage === "function") refreshUsage();
 }
@@ -212,9 +212,12 @@ async function navigateHash() {
   }
   const sm = /^#settings(?:\/(general|sandboxes|account))?$/.exec(h);
   if (sm) return await openSettings(sm[1] || "general");
+  const hm = /^#health(?:\/(checks|errors))?$/.exec(h);
+  if (hm) return await openHealth(hm[1] || "checks");
+  if (h === "#errors") return await openHealth("errors");
   const byHash = {
     "#new": openNew, "#prs": openPullsOverview, "#tasks": openTasks, "#automations": openAutomations, "#agents": openAgents,
-    "#memory": openMemory, "#servers": openServers, "#health": openHealth, "#errors": openErrors,
+    "#memory": openMemory, "#servers": openServers,
   };
   if (byHash[h]) return await byHash[h]();
   await openSessions();
@@ -259,7 +262,7 @@ $("logout").addEventListener("click", () => guarded($("logout"), async () => {
 }));
 document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => {
   banner("");
-  const open = { sessions: openSessions, prs: openPullsOverview, tasks: openTasks, automations: openAutomations, agents: openAgents, memory: openMemory, servers: openServers, settings: openSettings, health: openHealth, errors: openErrors }[t.dataset.view];
+  const open = { sessions: openSessions, prs: openPullsOverview, tasks: openTasks, automations: openAutomations, agents: openAgents, memory: openMemory, servers: openServers, settings: openSettings, health: openHealth }[t.dataset.view];
   guarded(null, open);
 }));
 
@@ -311,8 +314,10 @@ function serverCard(s) {
   const status = el("span", { class: "muted" });
   const testBtn = el("button", {}, "Test");
   const prBtn = el("button", { title: "Check that the token can open and follow pull requests (changes nothing)" }, "Check pull requests");
+  const auditBtn = el("button", { title: "Read-only check of repo visibility, default-branch protection, and collaborators" }, "Audit repos");
   const prResult = el("ul", { class: "pr-perms" });
-  const prRepo = el("input", { type: "text", placeholder: "Check one repo: owner/name (optional)", spellcheck: "false", "aria-label": "Repo to check pull request access on" });
+  const auditResult = el("div", { class: "repo-audits" });
+  const prRepo = el("input", { type: "text", placeholder: "One repo: owner/name (optional)", spellcheck: "false", "aria-label": "Repo to check pull requests or audit" });
   const replaceBtn = el("button", {}, "Replace token");
   const removeBtn = el("button", { class: "danger" }, "Remove");
 
@@ -327,6 +332,13 @@ function serverCard(s) {
       prResult.replaceChildren(el("li", { class: "muted" }, "Checked on " + r.repo),
         ...r.capabilities.map((c) => el("li", { class: c.ok ? "ok" : "bad" }, (c.ok ? "✓ " : "✗ ") + c.name + (c.note ? " (" + c.note + ")" : ""))));
     } catch (e) { prResult.replaceChildren(); throw e; }
+  }));
+  auditBtn.addEventListener("click", () => guarded(auditBtn, async () => {
+    auditResult.replaceChildren(el("div", { class: "muted small" }, "Auditing repos…"));
+    try {
+      const r = await api("POST", "/api/servers/" + encodeURIComponent(s.id) + "/audit-repos", { repo: prRepo.value.trim() });
+      auditResult.replaceChildren(...renderRepoAudits(r));
+    } catch (e) { auditResult.replaceChildren(); throw e; }
   }));
   replaceBtn.addEventListener("click", () => guarded(replaceBtn, async () => {
     if (!tokenInput.value) throw new Error("Enter the new token first.");
@@ -350,8 +362,56 @@ function serverCard(s) {
       el("span", { class: "badge" }, s.type)),
     el("div", { class: "tile-body" }, s.tokenSet ? "Token saved and encrypted." : "No token saved yet."),
     el("div", { class: "item-actions" }, tokenInput, replaceBtn),
-    el("div", { class: "item-actions" }, testBtn, prBtn, removeBtn, status),
-    prRepo, prResult);
+    el("div", { class: "item-actions" }, testBtn, prBtn, auditBtn, removeBtn, status),
+    prRepo, prResult, auditResult);
+}
+
+function renderRepoAudits(r) {
+  const audits = r.audits || [];
+  if (!audits.length) {
+    return [el("div", { class: "muted small" }, "No repositories visible to this token.")];
+  }
+  const nodes = audits.map((a) => {
+    const vis = a.visibility || (a.private ? "private" : "public");
+    const meta = [vis];
+    if (a.archived) meta.push("archived");
+    if (a.defaultBranch) meta.push("default: " + a.defaultBranch);
+
+    const p = a.protection || {};
+    let protLine;
+    if (!p.known) {
+      protLine = el("div", { class: "muted" }, "? Protection unknown" + (p.note ? " — " + p.note : ""));
+    } else if (!p.protected) {
+      protLine = el("div", { class: "bad" }, "✗ Default branch is unprotected");
+    } else {
+      const detail = (p.rules && p.rules.length) ? " — " + p.rules.join("; ") : (p.note ? " — " + p.note : "");
+      protLine = el("div", { class: "ok" }, "✓ Default branch protected" + detail);
+    }
+
+    const c = a.collaborators || {};
+    let collabText;
+    if (!c.known) {
+      collabText = "Collaborators: unknown" + (c.note ? " (" + c.note + ")" : "");
+    } else if (!c.members || !c.members.length) {
+      collabText = "Collaborators: none listed";
+    } else {
+      collabText = "Collaborators: " + c.members.map((m) => m.role ? m.login + " (" + m.role + ")" : m.login).join(", ");
+    }
+
+    return el("div", { class: "repo-audit-item" },
+      el("div", { class: "repo-audit-head" },
+        el("strong", {}, a.fullName),
+        el("span", { class: "muted" }, " · " + meta.join(" · "))),
+      protLine,
+      el("div", { class: "muted" }, collabText));
+  });
+  if (r.truncated) {
+    nodes.push(el("div", { class: "muted small" }, "Showing first " + audits.length + " of " + r.total + " repos. Enter owner/name above to check a specific repo."));
+  }
+  if (r.errors && r.errors.length) {
+    nodes.push(el("div", { class: "bad small" }, "Could not audit: " + r.errors.join("; ")));
+  }
+  return nodes;
 }
 
 $("add-form").addEventListener("submit", (e) => {
@@ -475,15 +535,14 @@ function selectSettingsTab(tab, updateHash) {
   }
 }
 
-const settingsTabBar = document.querySelector("#view-settings .settings-tabs");
-if (settingsTabBar) {
-  settingsTabBar.addEventListener("click", (e) => {
-    const btn = e.target.closest(".settings-tab");
-    if (!btn) return;
-    selectSettingsTab(btn.dataset.settingsTab, true);
+function bindTabBar(bar, selector, onSelect) {
+  if (!bar) return;
+  bar.addEventListener("click", (e) => {
+    const btn = e.target.closest(selector);
+    if (btn) onSelect(btn);
   });
-  settingsTabBar.addEventListener("keydown", (e) => {
-    const tabs = [...settingsTabBar.querySelectorAll(".settings-tab")];
+  bar.addEventListener("keydown", (e) => {
+    const tabs = [...bar.querySelectorAll(selector)];
     const idx = tabs.indexOf(document.activeElement);
     if (idx < 0) return;
     let nextIdx = -1;
@@ -494,9 +553,11 @@ if (settingsTabBar) {
     if (nextIdx < 0) return;
     e.preventDefault();
     tabs[nextIdx].focus();
-    selectSettingsTab(tabs[nextIdx].dataset.settingsTab, true);
+    onSelect(tabs[nextIdx]);
   });
 }
+
+bindTabBar(document.querySelector("#view-settings .settings-tabs"), ".settings-tab", (btn) => selectSettingsTab(btn.dataset.settingsTab, true));
 
 async function openSettings(tab) {
   show("settings");

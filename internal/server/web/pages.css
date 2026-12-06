@@ -58,7 +58,7 @@ h2 { letter-spacing: -.01em; font-weight: 650; }
 .avatar-wrap .state.bad { background: var(--danger); }
 
 /* sections of a settings page */
-#view-health, #view-errors, #view-agents, #view-memory, #view-repomem, #view-servers, #view-prs { max-width: 1100px; }
+#view-health, #view-agents, #view-memory, #view-repomem, #view-servers, #view-prs { max-width: 1100px; }
 .prs-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
 .prs-search { flex: 1; min-width: 200px; margin: 0 !important; }
 .pr-overview-card {
@@ -308,6 +308,13 @@ a.button.primary:hover { background: var(--primary-bg-hover); border-color: var(
 .pr-perms .ok { color: var(--ok); }
 .pr-perms .bad { color: var(--danger); }
 
+/* read-only repository protection and collaborator audit */
+.repo-audits { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; font-size: 13px; }
+.repo-audits:empty { display: none; }
+.repo-audit-item { padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); display: flex; flex-direction: column; gap: 2px; }
+.repo-audit-item .ok { color: var(--ok); }
+.repo-audit-item .bad { color: var(--danger); }
+
 .pr-base { display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 500; font-size: 13px; }
 .pr-base input { margin: 0; flex: 1; }
 .pr-another { display: flex; gap: 6px; align-items: center; flex: 1; min-width: 200px; }
@@ -330,6 +337,9 @@ table.stats th { color: var(--muted); font-weight: 600; font-size: 12px; text-tr
 #s-links select { margin: 0; padding: 2px 8px; width: auto; min-height: 0; font-size: 12px; border-radius: 4px; }
 
 /* health */
+.health-tabs { margin-bottom: 14px; }
+.health-tabs .tab-badge { margin-left: 0; }
+.health-errors-note { margin: 0; }
 .health { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .health-row { display: flex; gap: 12px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: var(--shadow); }
 .health-row .dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 6px; flex: none; background: var(--muted); }

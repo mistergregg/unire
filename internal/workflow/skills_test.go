@@ -27,7 +27,7 @@ func TestSkillsAreInstalledNotPrompted(t *testing.T) {
 	}
 	var prompt string
 	for _, c := range sb.calls {
-		if len(c.Argv) > 0 && c.Argv[0] == "claude" {
+		if len(c.Argv) > 0 && c.Argv[0] == "claude" && !contains(c.Argv, "--resume") {
 			prompt = c.Argv[len(c.Argv)-1]
 		}
 	}

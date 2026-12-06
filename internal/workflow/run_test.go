@@ -618,7 +618,7 @@ func TestAgentCanNameTheConversationOnlyWhenGivenTheTool(t *testing.T) {
 		}
 		prompt := ""
 		for _, c := range sb.calls {
-			if len(c.Argv) > 0 && c.Argv[0] == "claude" {
+			if len(c.Argv) > 0 && c.Argv[0] == "claude" && !contains(c.Argv, "--resume") {
 				prompt = c.Argv[len(c.Argv)-1]
 			}
 		}
@@ -1143,6 +1143,114 @@ func TestTheAgentCanWriteAPullRequestDescription(t *testing.T) {
 	o.Tools = nil
 	if res, _ := run(t, sb, baseSpec(), o); res.PRBody != "" {
 		t.Errorf("a session without the tool ignores it: %q", res.PRBody)
+	}
+}
+
+func TestMissingPRBodyAsksTheAgentToWriteOne(t *testing.T) {
+	askedForPRBody := func(sb *fakeSandbox) int {
+		n := 0
+		for _, c := range sb.calls {
+			if len(c.Argv) > 0 && c.Argv[0] == "claude" && contains(c.Argv, "--resume") &&
+				strings.Contains(c.Argv[len(c.Argv)-1], "unire pr-body") {
+				n++
+			}
+		}
+		return n
+	}
+
+	// Pushed changes without pr-body: Unire asks the agent to write one before OnWorkDone.
+	sb := &fakeSandbox{
+		fixHook: func(f *fakeSandbox) {
+			if f.outFiles == nil {
+				f.outFiles = map[string]string{}
+			}
+			f.outFiles[tools.Dir+"/pr-body"] = "Fix autocomplete.\n\n- verified with node --check\n"
+		},
+	}
+	var doneBody string
+	o := opts(nil)
+	o.Tools = tools.ForNewConversation()
+	o.OnWorkDone = func(r Result, err error) {
+		if err != nil {
+			t.Errorf("OnWorkDone err = %v", err)
+		}
+		doneBody = r.PRBody
+	}
+	res, err := run(t, sb, baseSpec(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if askedForPRBody(sb) != 1 {
+		t.Errorf("expected 1 pr-body follow-up, got %d", askedForPRBody(sb))
+	}
+	want := "Fix autocomplete.\n\n- verified with node --check"
+	if res.PRBody != want || doneBody != want {
+		t.Errorf("PRBody = %q, OnWorkDone = %q; want %q", res.PRBody, doneBody, want)
+	}
+
+	// Already wrote pr-body: no follow-up.
+	sb = &fakeSandbox{outFiles: map[string]string{tools.Dir + "/pr-body": "Already written.\n"}}
+	o = opts(nil)
+	o.Tools = tools.ForNewConversation()
+	if _, err := run(t, sb, baseSpec(), o); err != nil {
+		t.Fatal(err)
+	}
+	if askedForPRBody(sb) != 0 {
+		t.Errorf("already wrote pr-body, got %d follow-ups", askedForPRBody(sb))
+	}
+
+	// Nothing offered for a PR (no changes or same as base): no follow-up.
+	for _, s := range []*fakeSandbox{{noChange: true}, {sameAsBase: true}} {
+		o = opts(nil)
+		o.Tools = tools.ForNewConversation()
+		if _, err := run(t, s, baseSpec(), o); err != nil {
+			t.Fatal(err)
+		}
+		if askedForPRBody(s) != 0 {
+			t.Errorf("nothing to PR, got %d follow-ups", askedForPRBody(s))
+		}
+	}
+
+	// Open PR reply: a small fix without pr or an extra branch leaves the PR text alone.
+	sb = &fakeSandbox{}
+	o = opts(nil)
+	o.Tools = tools.ForReplyWithPR()
+	if _, err := run(t, sb, baseSpec(), o); err != nil {
+		t.Fatal(err)
+	}
+	if askedForPRBody(sb) != 0 {
+		t.Errorf("small fix on open PR should not force pr-body, got %d follow-ups", askedForPRBody(sb))
+	}
+
+	// Open PR reply that suggests a new PR title or pushes an extra branch does ask for pr-body.
+	for name, s := range map[string]*fakeSandbox{
+		"new title":    {outFiles: map[string]string{tools.Dir + "/pr": "New PR title\n"}},
+		"extra branch": {refs: baseSpec().Branch() + "|\n" + baseSpec().Branch() + "-release|origin/release/1.2\n"},
+	} {
+		o = opts(nil)
+		o.Tools = tools.ForReplyWithPR()
+		if _, err := run(t, s, baseSpec(), o); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if askedForPRBody(s) != 1 {
+			t.Errorf("%s: expected 1 pr-body follow-up, got %d", name, askedForPRBody(s))
+		}
+	}
+
+	// Failed or timed-out pr-body follow-up does not fail the run.
+	sb = &fakeSandbox{followErr: errors.New("exit status 1")}
+	o = opts(nil)
+	o.Tools = tools.ForNewConversation()
+	if res, err := run(t, sb, baseSpec(), o); err != nil || res.PRBody != "" {
+		t.Errorf("failed follow-up: res=%+v err=%v", res, err)
+	}
+	sb = &fakeSandbox{block: true}
+	o = opts(nil)
+	o.Tools = tools.ForNewConversation()
+	o.MemoryTimeout = 50 * time.Millisecond
+	start := time.Now()
+	if res, err := run(t, sb, baseSpec(), o); err != nil || res.PRBody != "" || time.Since(start) > 3*time.Second {
+		t.Errorf("timed-out follow-up: res=%+v err=%v after %v", res, err, time.Since(start))
 	}
 }
 

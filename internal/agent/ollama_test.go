@@ -116,6 +116,7 @@ func TestOllamaCommandsAndLive(t *testing.T) {
 		"-c", `model_providers.unire_ollama.name="Ollama"`,
 		"-c", `model_providers.unire_ollama.base_url="http://192.168.1.50:11434/v1"`,
 		"-c", `model_providers.unire_ollama.wire_api="responses"`,
+		"-c", "features.apps=false", "-c", "features.incremental_tools=false",
 	}
 	want := append(append([]string{"codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check"}, wantCfg...), "--model", "qwen2.5-coder:32b", "--", "--help me")
 	if !reflect.DeepEqual(argv, want) {

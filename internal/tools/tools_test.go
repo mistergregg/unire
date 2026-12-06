@@ -37,6 +37,9 @@ func TestCleanFallbackTitle(t *testing.T) {
 	if !IsCall("name") {
 		t.Error("name must be in CallTools so agents can name conversations live")
 	}
+	if !IsCall("repo-audit") {
+		t.Error("repo-audit must be in CallTools so agents can run host-side repo audits live")
+	}
 }
 
 func TestPromptListsOnlyTheToolsGiven(t *testing.T) {
@@ -78,5 +81,17 @@ func TestReplyWithPRAllowsDescribingNewBranch(t *testing.T) {
 	p := Prompt(ForReplyWithPR())
 	if !strings.Contains(p, "new branch or pull request pushed this turn") {
 		t.Errorf("prompt does not mention new branch or pull request: %q", p)
+	}
+}
+
+func TestPRToolsPairTitleAndBody(t *testing.T) {
+	for _, set := range [][]Tool{ForNewConversation(), WithAutoOpen(ForNewConversation()), ForReply()} {
+		p := Prompt(set)
+		if !strings.Contains(p, "together with pr-body") {
+			t.Errorf("pr tool should tell the agent to pair with pr-body:\n%s", p)
+		}
+		if !strings.Contains(p, "chat reply is not used as the PR description") {
+			t.Errorf("pr-body tool should warn against falling back to the chat reply:\n%s", p)
+		}
 	}
 }

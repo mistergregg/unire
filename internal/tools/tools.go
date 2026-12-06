@@ -207,14 +207,14 @@ func ForReply() []Tool { return []Tool{Ask, PR, PRBody, Share, Branches} }
 var PR = Tool{
 	Name: "pr",
 	Usage: `unire pr "<title>" - suggest a title (under 70 characters) for a pull request with your changes. ` +
-		`Run it once, when you have finished. You cannot open the pull request yourself: Unire asks the owner whether to.`,
+		`Run it once, together with pr-body, when you have finished. You cannot open the pull request yourself: Unire asks the owner whether to.`,
 }
 
 // PRAuto is pr when the owner lets Unire open pull requests without asking.
 var PRAuto = Tool{
 	Name: "pr",
 	Usage: `unire pr "<title>" - ask for a pull request with your changes, with this title (under 70 characters). ` +
-		`Run it once, when you have finished and checked your work: when you finish, Unire opens the pull request for you (you cannot open it yourself). Do not run it if the work is not ready for review.`,
+		`Run it once, together with pr-body, when you have finished and checked your work: when you finish, Unire opens the pull request for you (you cannot open it yourself). Do not run it if the work is not ready for review.`,
 }
 
 // WithAutoOpen swaps pr for PRAuto in a tool set.
@@ -249,7 +249,7 @@ var (
 
 // CallTools are the tools whose answer comes from Unire while the agent runs.
 func CallTools() []Tool {
-	return []Tool{Name, PRStatus, PRLogs, PRComments, PRReply, PRClose, PRReopen, Memory, Repo, Parent, PRList, PRUpdateBranch, PRMerge, AutomationNew}
+	return []Tool{Name, PRStatus, PRLogs, PRComments, PRReply, PRClose, PRReopen, Memory, Repo, RepoAudit, Parent, PRList, PRUpdateBranch, PRMerge, AutomationNew}
 }
 
 // PRTools are the call tools for a conversation with an open pull request.
@@ -296,7 +296,8 @@ var (
 var PRBody = Tool{
 	Name: "pr-body",
 	Usage: "unire pr-body <<'EOF' ... EOF - write the pull request description (markdown, a few short paragraphs or bullets): what changed and why, and how it was checked. " +
-		"Write it for the reviewer, as the change itself: do not mention Unire, this conversation or questions you asked the owner. Run it once, when you have finished.",
+		"Always run it once when you finish making changes for a pull request so your chat reply is not used as the PR description. " +
+		"Write it for the reviewer, as the change itself: do not mention Unire, this conversation, unrelated Q&A, or questions you asked the owner.",
 }
 
 // Memory lets the agent look things up in what earlier sessions on its repos
@@ -374,6 +375,14 @@ var Repo = Tool{
 	Name: "repo",
 	Usage: `unire repo "<name or words>" - bring another of the owner's repos into /workspace (it is cloned there, on your branch, and pushed when you finish). ` +
 		`Use it when the work needs code that is not here. Unire says where it was cloned, or why not; it may ask the owner first, and it may give a short list to choose from (then run it again with the exact name, like "owner/name").`,
+}
+
+// RepoAudit lets the agent inspect visibility, default-branch protection, and
+// collaborators on the owner's repos via Unire's host-side git token (read-only).
+var RepoAudit = Tool{
+	Name: "repo-audit",
+	Usage: `unire repo-audit ["owner/repo" | "all"] - read-only check of repository visibility, default-branch protection rules, and collaborators using Unire's saved git server tokens. ` +
+		`Omit the argument to audit this conversation's repos (or all visible repos if none are attached); pass "all" to audit all accessible repos on connected git servers.`,
 }
 
 // Parent shows the latest state of the chat this one follows (its parent): what it was

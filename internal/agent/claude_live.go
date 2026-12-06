@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"time"
 )
 
 // Steering Claude Code. `claude -p --input-format stream-json` stays open and
@@ -50,7 +51,8 @@ type claudeLive struct {
 	owner      map[string]string // message uuid -> the owner's id for it ("" for the first prompt)
 	sawResult  bool              // a turn has ended since the last one began
 	background int               // background tasks (agents, shells) still running
-	wake       bool              // a background task finished: Claude starts a turn to report it
+	wake       int               // background tasks that finished and are not yet reported by a turn
+	covered    int               // of those, how many were already there when the current turn began
 }
 
 func newUUID() string {
@@ -141,17 +143,29 @@ func (d *claudeLive) Line(line string) Event {
 			d.mu.Lock()
 			d.background = len(tasks)
 			d.mu.Unlock()
+		case "init":
+			// A turn begins: it sees every notification that has arrived so far,
+			// whether or not it is the turn Claude starts just for the report.
+			d.mu.Lock()
+			d.covered = d.wake
+			d.mu.Unlock()
 		case "task_notification":
 			d.mu.Lock()
-			d.wake = true
+			d.wake++
 			d.mu.Unlock()
 		}
 	case "result":
 		d.mu.Lock()
 		d.sawResult = true
-		if o, _ := m["origin"].(map[string]any); o != nil && o["kind"] == "task-notification" {
-			d.wake = false
+		n := d.covered
+		if o, _ := m["origin"].(map[string]any); o != nil && o["kind"] == "task-notification" && n == 0 {
+			n = 1
 		}
+		d.wake -= n
+		if d.wake < 0 {
+			d.wake = 0
+		}
+		d.covered = 0
 		d.mu.Unlock()
 	}
 	return d.c.ParseEvent(line)
@@ -162,7 +176,7 @@ func (d *claudeLive) Line(line string) Event {
 func (d *claudeLive) Done() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if !d.sawResult || d.background > 0 || d.wake {
+	if !d.sawResult || d.background > 0 || d.wake > 0 {
 		return false
 	}
 	for _, st := range d.state {
@@ -172,6 +186,35 @@ func (d *claudeLive) Done() bool {
 	}
 	return true
 }
+
+// IdleWait: the turn has ended and every message was taken, but the run is kept
+// open only for background tasks. It says how long the agent may stay silent
+// before the run is ended anyway (0: the run is not waiting on background tasks).
+// A finished task is reported by a turn Claude starts within seconds, or not at
+// all (it may have folded the notice into a turn already running); a task that
+// is still running gets longer.
+func (d *claudeLive) IdleWait() time.Duration {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.sawResult || (d.background == 0 && d.wake == 0) {
+		return 0
+	}
+	for _, st := range d.state {
+		if st == "sent" || st == "queued" {
+			return 0
+		}
+	}
+	if d.background == 0 {
+		return reportWait
+	}
+	return backgroundWait
+}
+
+// How long a finished run may stay silent while it waits on background tasks.
+const (
+	reportWait     = 20 * time.Second
+	backgroundWait = 5 * time.Minute
+)
 
 func (d *claudeLive) Resume() string {
 	d.mu.Lock()

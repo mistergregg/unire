@@ -157,9 +157,36 @@ func (w *worker) runLiveProcess(ctx context.Context, argv []string, drv agent.Li
 			}
 		},
 	}
-	var leaving sync.Once
 	var held sync.Once
+	var leaving sync.Once
+	var quiet *time.Timer
+	var quietMu sync.Mutex
+	defer func() {
+		quietMu.Lock()
+		defer quietMu.Unlock()
+		if quiet != nil {
+			quiet.Stop()
+		}
+	}()
 	sw.afterLine = func() {
+		// A task left running in the background (a stuck command, a watcher), or a
+		// report Claude never makes, must not keep a finished run open for ever: when
+		// the agent has ended its turn and says nothing for a while, end it.
+		if i, ok := drv.(interface{ IdleWait() time.Duration }); ok {
+			quietMu.Lock()
+			if quiet != nil {
+				quiet.Stop()
+				quiet = nil
+			}
+			if d := i.IdleWait(); d > 0 && !drv.Done() {
+				quiet = time.AfterFunc(d, func() {
+					fmt.Fprintln(w.opt.Err, "the agent has finished and says nothing more: ending it")
+					closeInput()
+					leaving.Do(func() { after(exitGrace, stopHard) })
+				})
+			}
+			quietMu.Unlock()
+		}
 		if drv.Done() {
 			closeInput()
 			leaving.Do(func() { after(exitGrace, stopHard) })

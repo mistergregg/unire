@@ -146,6 +146,7 @@ func (claude) ParseEvent(line string) Event {
 		ev.Known = true
 		ev.Model, _ = msg["model"].(string)
 		var said []string
+		ev.Sub, _ = m["parent_tool_use_id"].(string)
 		for _, b := range blocks {
 			blk, _ := b.(map[string]any)
 			switch blk["type"] {
@@ -160,6 +161,13 @@ func (claude) ParseEvent(line string) Event {
 				name, _ := blk["name"].(string)
 				input, _ := blk["input"].(map[string]any)
 				ev.Progress = clip(name+" "+firstString(input, "file_path", "path", "command", "pattern", "url", "description", "query"), 200)
+				if id, _ := blk["id"].(string); id != "" && ev.Sub == "" && (name == "Task" || name == "Agent") {
+					label := firstString(input, "description", "subagent_type", "prompt")
+					if kind := firstString(input, "subagent_type"); kind != "" && kind != label {
+						label = kind + ": " + label
+					}
+					ev.SubStarts = append(ev.SubStarts, SubStart{ID: id, Label: clip(label, 120)})
+				}
 			}
 		}
 		if len(said) > 0 {
@@ -174,7 +182,20 @@ func (claude) ParseEvent(line string) Event {
 		// first place the session id appears, so a resume works even if the
 		// turn never reaches its result event.
 		model, _ := m["model"].(string) // the init event names the model in use
-		return Event{Known: true, Conversation: sessID, Model: model}
+		ev := Event{Known: true, Conversation: sessID, Model: model}
+		// A tool result from the main agent may be a subagent finishing.
+		if parent, _ := m["parent_tool_use_id"].(string); parent == "" {
+			msg, _ := m["message"].(map[string]any)
+			blocks, _ := msg["content"].([]any)
+			for _, b := range blocks {
+				if blk, _ := b.(map[string]any); blk["type"] == "tool_result" {
+					if id, _ := blk["tool_use_id"].(string); id != "" {
+						ev.SubDone = append(ev.SubDone, id)
+					}
+				}
+			}
+		}
+		return ev
 	case "rate_limit_event":
 		ev := Event{Known: true, Progress: claudeUsage(m)}
 		if u := ParseClaudeUsage(m); u != nil {

@@ -41,7 +41,18 @@ type Event struct {
 	Conversation string
 	// Model is the model the agent says it is running, when its stream reports it.
 	Model string
+	// Sub is set when the event comes from inside a subagent (a second agent the
+	// main agent started): it is the id of the tool call that started it. Such an
+	// event is shown in that agent's own window, never as the main agent's reply.
+	Sub string
+	// SubStarts are subagents the main agent started in this event, and SubDone
+	// the tool calls whose results came back (the writer matches them to starts).
+	SubStarts []SubStart
+	SubDone   []string
 }
+
+// SubStart names a subagent: ID is its tool call, Label says what it was asked to do.
+type SubStart struct{ ID, Label string }
 
 // clip makes s a single short line.
 func clip(s string, n int) string {

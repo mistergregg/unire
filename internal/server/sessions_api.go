@@ -410,6 +410,7 @@ type sessionView struct {
 	Latest       string          `json:"latest,omitempty"`       // list only: the newest turn of this conversation
 	LatestStatus string          `json:"latestStatus,omitempty"` // list only
 	Waiting      int             `json:"waiting,omitempty"`      // list only: questions the agent is waiting on you for
+	Unviewed     bool            `json:"unviewed,omitempty"`     // list only: the newest turn finished after the owner last looked at the chat
 	LastActive   int64           `json:"lastActive,omitempty"`   // list only: when the owner last acted on the conversation, or its agent last finished
 	Pushed       []string        `json:"pushed,omitempty"`       // repos this session pushed a branch to (session detail only)
 	Pulls        []SessionPR     `json:"pulls,omitempty"`        // pull requests opened by this conversation
@@ -485,6 +486,17 @@ func (s *Server) listSessions(w http.ResponseWriter, _ *http.Request) {
 	if err != nil {
 		lastOwners = nil
 	}
+	rootIDs := make([]string, len(convs))
+	for i, c := range convs {
+		rootIDs[i] = c.root.ID
+	}
+	viewed, err := s.store.ViewedAt(rootIDs)
+	if err != nil {
+		viewed = map[string]time.Time{} // nothing shows as unviewed rather than everything
+		for _, id := range rootIDs {
+			viewed[id] = time.Now()
+		}
+	}
 	allPRs, _ := s.store.AllPullRequests()
 	prsByRoot := map[string][]SessionPR{}
 	for _, pr := range allPRs {
@@ -527,6 +539,7 @@ func (s *Server) listSessions(w http.ResponseWriter, _ *http.Request) {
 			owner, _ = s.store.LastOwnerEvent(c.newest.ID)
 		}
 		v.LastActive = lastActive(c.newest, owner)
+		v.Unviewed = unviewed(c.newest, viewed[c.root.ID])
 		if prs, ok := prsByRoot[c.root.ID]; ok {
 			v.Pulls = prs
 		}
@@ -871,6 +884,51 @@ func allowedEntries(saved []string) []egress.Entry {
 		out = append(out, e)
 	}
 	return out
+}
+
+// unviewed reports whether a chat's newest turn finished after the owner last looked
+// at the chat (never, if viewedAt is zero).
+func unviewed(newest store.Session, viewedAt time.Time) bool {
+	return store.Finished(newest.Status) && !newest.FinishedAt.IsZero() && newest.FinishedAt.After(viewedAt)
+}
+
+// markViewed records that the owner looked at these chats. Any turn of a chat may be
+// given; the chat's first turn is marked.
+func (s *Server) markViewed(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		IDs []string `json:"ids"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if len(req.IDs) > 10000 {
+		writeErr(w, http.StatusBadRequest, "too many chats")
+		return
+	}
+	roots := make([]string, 0, len(req.IDs))
+	for _, id := range req.IDs {
+		x, ok, err := s.store.Session(id)
+		if err != nil {
+			serverError(w)
+			return
+		}
+		if !ok {
+			continue // deleted meanwhile
+		}
+		if x.ParentID != "" {
+			th, err := s.store.Thread(id)
+			if err != nil || len(th) == 0 {
+				continue
+			}
+			x = th[0]
+		}
+		roots = append(roots, x.ID)
+	}
+	if err := s.store.MarkViewed(roots...); err != nil {
+		serverError(w)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 // lastActive is when a conversation was last acted on, from its newest turn: when it was

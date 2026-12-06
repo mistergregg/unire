@@ -264,6 +264,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/automations/{id}/run", s.auth(s.runAutomationNow))
 	mux.HandleFunc("GET /api/sessions", s.auth(s.listSessions))
 	mux.HandleFunc("POST /api/sessions", s.auth(s.startSession))
+	mux.HandleFunc("POST /api/sessions/viewed", s.auth(s.markViewed))
 	mux.HandleFunc("GET /api/sessions/{id}", s.auth(s.getSession))
 	mux.HandleFunc("GET /api/sessions/{id}/logs", s.auth(s.sessionLogs))
 	mux.HandleFunc("GET /api/sessions/{id}/thread", s.auth(s.getThread))

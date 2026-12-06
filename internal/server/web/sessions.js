@@ -127,7 +127,7 @@ function renderSidebar(list) {
   // Draw again only when something changed, so the little lights keep pulsing
   // instead of starting over every few seconds.
   const sig = q + "|" + sideFilter + "|" + selectedRoot + "|" + visible.length + "|" + sorted.length + "|" + Math.floor(Date.now() / 60000) + "|" +
-    visible.map((s) => [s.id, s.task, s.status, s.latestStatus, s.waiting, s.lastActive, (s.pulls || []).map((p) => p.number + ":" + p.state).join("-")].join(":")).join(",");
+    visible.map((s) => [s.id, s.task, s.status, s.latestStatus, s.waiting, s.unviewed ? 1 : 0, s.lastActive, (s.pulls || []).map((p) => p.number + ":" + p.state).join("-")].join(":")).join(",");
   if (sig === sideSignature) return;
   sideSignature = sig;
   const emptyText = q ? "No chats match."
@@ -209,13 +209,15 @@ function sessionRow(s) {
 
   // A link to the chat, so a middle click, Ctrl/Cmd+click or the right-click menu opens it
   // in a new tab or window. A plain click opens it here without reloading the page.
-  const row = el("a", { class: "side-item " + light + (s.id === selectedRoot ? " selected" : ""), href: "#c=" + encodeURIComponent(s.id) },
+  const row = el("a", { class: "side-item " + light + (s.unviewed ? " unviewed" : "") + (s.id === selectedRoot ? " selected" : ""),
+    href: "#c=" + encodeURIComponent(s.id) },
     el("span", { class: "dot" }),
     el("div", { class: "side-item-content" },
       el("div", { class: "item-head" }, s.automation ? automationMark(s.automation) : "", el("span", { class: "name", title: s.task }, s.task), el("span", { class: "when" }, ago(lastTouched(s)))),
       el("div", { class: "muted small-line" }, s.agent + " · " + s.repos.map((r) => r.fullName.split("/").pop()).join(", ")),
       pullsRow,
       s.waiting ? el("span", { class: "badge st-attention" }, "needs you") : ""));
+  if (s.unviewed) row.setAttribute("aria-label", s.task + " (finished since you last looked)");
   row.addEventListener("click", (e) => {
     if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return; // the browser opens it elsewhere
     e.preventDefault();
@@ -238,6 +240,9 @@ function setHash(id) {
 }
 
 $("new-session").addEventListener("click", () => guarded(null, openNew));
+$("side-mark-read").addEventListener("click", () => {
+  if (typeof markChatsViewed === "function") markChatsViewed(sideList.filter((s) => s.unviewed).map((s) => s.id));
+});
 $("empty-new").addEventListener("click", () => guarded(null, openNew));
 $("new-back").addEventListener("click", () => guarded(null, openSessions));
 $("s-back").addEventListener("click", () => guarded(null, openSessions));

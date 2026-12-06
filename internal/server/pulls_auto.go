@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+
+	"github.com/mistergregg/unire/internal/pulls"
 )
 
 // Opening pull requests without asking. By default Unire asks the owner before it
@@ -82,6 +84,14 @@ func (s *Server) afterTurn(ctx context.Context, sessionID string) []string {
 			continue
 		}
 		lines = append(lines, fmt.Sprintf("opened pull request #%d in %s (Settings: open pull requests without asking)", v.Number, p.Repo))
+		if thread[0].AutoFix {
+			switch s.keepClean(ctx, v) {
+			case pulls.Updated:
+				lines = append(lines, fmt.Sprintf("%s#%d was behind %s: updated its branch", v.Repo, v.Number, v.Base))
+			case pulls.Conflicting:
+				s.keep.markPending(thread[0].ID)
+			}
+		}
 	}
 	return lines
 }

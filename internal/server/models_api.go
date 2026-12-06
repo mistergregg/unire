@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mistergregg/unire/internal/agent"
+	"github.com/mistergregg/unire/internal/runner"
 	"github.com/mistergregg/unire/internal/safe"
 )
 
@@ -89,12 +90,22 @@ func (s *Server) refreshAllModels(force bool) {
 }
 
 func (s *Server) refreshModels(info agent.Info, now time.Time, force bool) {
-	if len(info.ModelsArgv) == 0 || info.ParseModels == nil {
-		return
-	}
-	shot, ok := s.canProbeOnline(info.ID, info.ModelsRequireLogin)
-	if !ok {
-		return
+	var ep agent.EndpointConfig
+	var shot runner.OnlineShot
+	if info.Endpoint {
+		ep = s.agentEndpoint(info.ID)
+		if ep.URL == "" {
+			return
+		}
+	} else {
+		if len(info.ModelsArgv) == 0 || info.ParseModels == nil {
+			return
+		}
+		var ok bool
+		shot, ok = s.canProbeOnline(info.ID, info.ModelsRequireLogin)
+		if !ok {
+			return
+		}
 	}
 	p := &s.models
 	p.mu.Lock()
@@ -138,18 +149,31 @@ func (s *Server) refreshModels(info agent.Info, now time.Time, force bool) {
 		}
 		ctx, cancel := context.WithTimeout(base, modelsProbeTimeout)
 		defer cancel()
-		out, _, err := shot.RunOnline(ctx, info.ModelsArgv)
-		if base.Err() != nil {
-			return
-		}
-		if err != nil {
-			probeNote = shorten(err.Error(), 120)
-			return
-		}
-		models, err := info.ParseModels(out)
-		if err != nil {
-			probeNote = shorten(err.Error(), 120)
-			return
+		var models []string
+		var err error
+		if info.Endpoint {
+			models, err = agent.FetchOllamaModels(ctx, s.endpointHTTPClient(), ep)
+			if base.Err() != nil {
+				return
+			}
+			if err != nil {
+				probeNote = shorten(err.Error(), 120)
+				return
+			}
+		} else {
+			out, _, runErr := shot.RunOnline(ctx, info.ModelsArgv)
+			if base.Err() != nil {
+				return
+			}
+			if runErr != nil {
+				probeNote = shorten(runErr.Error(), 120)
+				return
+			}
+			models, err = info.ParseModels(out)
+			if err != nil {
+				probeNote = shorten(err.Error(), 120)
+				return
+			}
 		}
 		if len(models) == 0 {
 			probeNote = "no models returned"

@@ -87,16 +87,17 @@ func (s *Server) sessionConfig() sessions.Config {
 	allow := allowedEntries(s.allowList())
 	return sessions.Config{
 		Runner: rn, Memory: sb.EffectiveMemory(), CPUs: sb.CPUs,
-		Skills:      skills,
-		Egress:      sessions.Egress{Proxy: s.egressProxy, Info: s.egressInfo, Allow: allow},
-		Pulls:       s.pulls,
-		Upstream:    s,
-		Repos:       s,
-		MaxRun:      time.Duration(s.limits().MaxRunMinutes) * time.Minute,
-		Attachments: s.attachmentsDir(),
-		AutoPR:      s.autoOpenPulls(),
-		AfterTurn:   s.afterTurn,
-		Automations: automationTools{s},
+		Skills:        skills,
+		AgentEndpoint: s.agentEndpoint,
+		Egress:        sessions.Egress{Proxy: s.egressProxy, Info: s.egressInfo, Allow: allow},
+		Pulls:         s.pulls,
+		Upstream:      s,
+		Repos:         s,
+		MaxRun:        time.Duration(s.limits().MaxRunMinutes) * time.Minute,
+		Attachments:   s.attachmentsDir(),
+		AutoPR:        s.autoOpenPulls(),
+		AfterTurn:     s.afterTurn,
+		Automations:   automationTools{s},
 	}
 }
 

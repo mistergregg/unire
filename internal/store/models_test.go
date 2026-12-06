@@ -50,4 +50,11 @@ func TestModelsStoreAndSurvivesRestart(t *testing.T) {
 	if err != nil || !ok || at3 != now.Unix()+120 || !slices.Equal(got3, want2) {
 		t.Fatalf("after update = %v, %d, %v, %v", got3, at3, ok, err)
 	}
+
+	if err := s2.DeleteModels("antigravity"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok, err := s2.AgentModels("antigravity"); err != nil || ok {
+		t.Fatalf("after delete = %v, %v", ok, err)
+	}
 }

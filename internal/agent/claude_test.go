@@ -92,7 +92,7 @@ func TestClaudeFollowUpResumesByID(t *testing.T) {
 func TestEveryAdapterDescribesItself(t *testing.T) {
 	for _, n := range Names() {
 		a, _ := Get(n)
-		if a.MemoryFile() == "" || len(a.Hosts()) == 0 {
+		if a.MemoryFile() == "" || (!a.Info().Endpoint && len(a.Hosts()) == 0) {
 			t.Errorf("%s: needs a memory file name and hosts", n)
 		}
 	}

@@ -28,6 +28,12 @@ func (s *Store) SaveModels(agentID string, models []string, updatedAt int64) err
 	return err
 }
 
+// DeleteModels removes any cached model list for agentID.
+func (s *Store) DeleteModels(agentID string) error {
+	_, err := s.db.Exec(`DELETE FROM agent_models WHERE agent_id = ?`, agentID)
+	return err
+}
+
 // AgentModels returns the latest discovered models for agentID, or ok=false if none recorded.
 func (s *Store) AgentModels(agentID string) ([]string, int64, bool, error) {
 	var (

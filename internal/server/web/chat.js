@@ -640,8 +640,7 @@ if ($("jump-bottom")) {
 }
 
 function fillAgentDropdown(agents, selectedId) {
-  $("reply-agent").replaceChildren(...agents.map((a) => el("option", { value: a.id },
-    a.label + (a.loggedIn === false ? " (not signed in)" : ""))));
+  $("reply-agent").replaceChildren(...agents.map((a) => el("option", { value: a.id }, agentOptionLabel(a))));
   if (selectedId) $("reply-agent").value = selectedId;
 }
 

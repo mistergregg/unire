@@ -63,8 +63,26 @@ type Info struct {
 	ModelsArgv         []string                              `json:"-"`
 	ParseModels        func(output string) ([]string, error) `json:"-"`
 	ModelsRequireLogin bool                                  `json:"-"`
+	// Endpoint is true when the agent talks to an owner-configured server URL
+	// (and optional API key) instead of signing into an account in a terminal.
+	Endpoint bool `json:"endpoint,omitempty"`
 	// Verified says what has been checked against the real agent.
 	Verified Verified `json:"verified"`
+}
+
+// EndpointConfig holds the server URL and optional API key for an
+// endpoint-configured agent.
+type EndpointConfig struct {
+	URL    string
+	APIKey string
+}
+
+// EndpointAdapter is an adapter configured by an owner-supplied server URL and
+// optional API key rather than a terminal sign-in.
+type EndpointAdapter interface {
+	Adapter
+	WithEndpoint(cfg EndpointConfig) Adapter
+	ExecEnv() map[string]string
 }
 
 // Verified records which parts of an adapter were confirmed by running the real

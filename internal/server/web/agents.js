@@ -14,6 +14,10 @@ async function openAgents() {
 }
 
 function stateBadge(a) {
+  if (a.endpoint) {
+    if (a.loggedIn === true) return el("span", { class: "badge st-done" }, "connected");
+    return el("span", { class: "badge" }, "not configured");
+  }
   if (a.loggedIn === true) return el("span", { class: "badge st-done" }, "signed in");
   if (a.loggedIn === false) return el("span", { class: "badge st-failed" }, "not signed in");
   return el("span", { class: "badge" }, "sign-in unknown");
@@ -50,8 +54,85 @@ function defaultModelRow(a) {
     el("span", { class: "label" }, "Default model"), select, typed, save);
 }
 
+function endpointTile(a, state) {
+  const urlInput = el("input", {
+    type: "url",
+    placeholder: "http://192.168.1.50:11434",
+    value: a.endpointUrl || "",
+    spellcheck: "false",
+    autocomplete: "off",
+    "aria-label": a.label + " server URL",
+  });
+  const keyInput = el("input", {
+    type: "password",
+    placeholder: a.hasApiKey ? "Saved (leave blank to keep)" : "Optional",
+    autocomplete: "off",
+    "aria-label": a.label + " API key",
+  });
+  const save = el("button", { type: "submit", class: a.endpointUrl ? "" : "primary" }, "Save & check");
+  const form = el("form", { class: "endpoint-form", autocomplete: "off" },
+    el("div", { class: "model-row" }, el("span", { class: "label" }, "Server URL"), urlInput),
+    el("div", { class: "model-row" }, el("span", { class: "label" }, "API key"), keyInput));
+  const actions = [save];
+  if (a.hasApiKey) {
+    const clearKey = el("button", { type: "button", class: "ghost" }, "Clear key");
+    clearKey.addEventListener("click", () => guarded(clearKey, async () => {
+      const r = await api("PUT", "/api/agents/" + encodeURIComponent(a.id) + "/endpoint", {
+        url: urlInput.value.trim() || a.endpointUrl,
+        clearKey: true,
+      });
+      renderAgents(await api("GET", "/api/agents"));
+      banner(r.note || "Cleared " + a.label + " API key.");
+    }));
+    actions.push(clearKey);
+  }
+  if (a.endpointUrl) {
+    const remove = el("button", { type: "button", class: "ghost danger" }, "Remove");
+    remove.addEventListener("click", () => {
+      if (!confirm("Remove the saved " + a.label + " server URL and API key?")) return;
+      guarded(remove, async () => {
+        await api("DELETE", "/api/agents/" + encodeURIComponent(a.id) + "/endpoint");
+        renderAgents(await api("GET", "/api/agents"));
+        banner("Removed " + a.label + " configuration.");
+      });
+    });
+    actions.push(remove);
+  }
+  form.append(el("div", { class: "item-actions" }, ...actions));
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    guarded(save, async () => {
+      const r = await api("PUT", "/api/agents/" + encodeURIComponent(a.id) + "/endpoint", {
+        url: urlInput.value.trim(),
+        apiKey: keyInput.value,
+      });
+      renderAgents(await api("GET", "/api/agents"));
+      if (r.note) banner(r.note);
+      else if (r.endpointUrl) {
+        const n = (r.models || []).length;
+        banner("Connected to " + a.label + " (" + n + " model" + (n === 1 ? "" : "s") + " found).");
+      } else banner("Removed " + a.label + " configuration.");
+    });
+  });
+  const hint = a.endpointUrl ? null : el("div", { class: "models-note" }, "Use your server's LAN IP or hostname when Unire runs in Docker.");
+  return el("div", { class: "item tile" },
+    el("div", { class: "tile-head" },
+      el("span", { class: "avatar-wrap" },
+        el("span", { class: "avatar lg" }, a.label.charAt(0).toUpperCase()),
+        el("span", { class: "state " + state })),
+      el("div", { class: "tile-title" }, el("span", { class: "name" }, a.label)),
+      stateBadge(a)),
+    el("div", { class: "tile-body" }, a.description),
+    form,
+    defaultModelRow(a),
+    modelsLine(a),
+    hint || "");
+}
+
 function renderAgents(list) {
   $("agent-list").replaceChildren(...list.map((a) => {
+    const state = a.loggedIn === true ? "ok" : a.loggedIn === false ? (a.endpoint ? "" : "bad") : "";
+    if (a.endpoint) return endpointTile(a, state);
     const signIn = el("button", { class: a.loggedIn ? "" : "primary" }, a.loggedIn ? "Sign in again" : "Sign in");
     signIn.addEventListener("click", () => guarded(signIn, async () => openTerminal(a)));
     // Troubleshooting, tucked away: see what the agent has saved (no secrets), or start clean.
@@ -81,7 +162,6 @@ function renderAgents(list) {
         banner(r.output || "Reset.");
       });
     });
-    const state = a.loggedIn === true ? "ok" : a.loggedIn === false ? "bad" : "";
     return el("div", { class: "item tile" },
       el("div", { class: "tile-head" },
         el("span", { class: "avatar-wrap" },

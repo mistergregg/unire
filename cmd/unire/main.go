@@ -45,14 +45,18 @@ func main() {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, `usage:
-  unire serve [--addr 127.0.0.1:8080] [--data ./data]    start the web dashboard
+  unire serve [--addr 127.0.0.1:8080 | $UNIRE_ADDR] [--data ./data]    start the web dashboard
   unire run --repo <url|path>[#base] --task <name> [--prompt <text>] [flags]`)
 	os.Exit(2)
 }
 
 func serve(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
-	addr := fs.String("addr", "127.0.0.1:8080", "listen address (keep it on localhost or a private network)")
+	defAddr := "127.0.0.1:8080"
+	if v := strings.TrimSpace(os.Getenv("UNIRE_ADDR")); v != "" {
+		defAddr = v
+	}
+	addr := fs.String("addr", defAddr, "listen address, default from UNIRE_ADDR (keep it on localhost or a private network)")
 	data := fs.String("data", "./data", "directory for the database (unire.db) and master key")
 	_ = fs.Parse(args)
 

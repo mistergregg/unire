@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log"
 	"runtime/debug"
+
+	"github.com/mistergregg/unire/internal/errlog"
 )
 
 // Recover is for defer, as the deferred function itself: `defer safe.Recover("name", nil)`.
@@ -15,7 +17,9 @@ import (
 func Recover(name string, then func(err error)) {
 	if r := recover(); r != nil {
 		err := fmt.Errorf("internal error in %s: %v", name, r)
-		log.Printf("%v\n%s", err, debug.Stack())
+		stack := debug.Stack()
+		log.Printf("%v\n%s", err, stack)
+		errlog.Report(errlog.Entry{Source: errlog.SourceServer, Message: err.Error(), Detail: string(stack), Where: name})
 		if then != nil {
 			then(err)
 		}

@@ -258,6 +258,22 @@ var migrations = []string{
 		SELECT task_id, created_at, 'pr_opened', repo || '#' || number FROM pull_requests WHERE task_id IN (SELECT id FROM tasks);
 	INSERT INTO task_events (task_id, at, kind, detail)
 		SELECT task_id, merged_at, 'pr_merged', repo || '#' || number FROM pull_requests WHERE merged_at > 0 AND task_id IN (SELECT id FROM tasks);`,
+	// 22: errors kept for the owner to look at: one row per kind of error (its fingerprint), counted when it
+	// repeats. Messages are cleaned of secrets and personal details before they are stored.
+	`CREATE TABLE app_errors (
+		id          INTEGER PRIMARY KEY AUTOINCREMENT,
+		fingerprint TEXT NOT NULL UNIQUE,
+		source      TEXT NOT NULL,           -- server, http, agent or browser
+		message     TEXT NOT NULL,
+		detail      TEXT NOT NULL DEFAULT '', -- a stack trace or more context
+		place       TEXT NOT NULL DEFAULT '', -- the route, job, agent or page
+		count       INTEGER NOT NULL DEFAULT 1,
+		first_seen  INTEGER NOT NULL,
+		last_seen   INTEGER NOT NULL,
+		status      TEXT NOT NULL DEFAULT 'new', -- new, seen or fixed
+		reopened    INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE INDEX app_errors_by_seen ON app_errors (last_seen);`,
 }
 
 // DBFileName is the database file inside the data directory.

@@ -46,6 +46,9 @@ type Config struct {
 	MaxRun time.Duration
 	// Repos finds a repo the agent asks for while it runs. Nil means the repo tool is not offered.
 	Repos RepoFinder
+	// RepoAudit performs read-only audits of repository visibility, branch
+	// protection, and collaborators on the host. Nil means repo-audit is not offered.
+	RepoAudit RepoAuditor
 	// Upstream tells a chat that follows a parent where the parent stands. Nil: no parent tool.
 	Upstream Upstream
 	// AutoPR: pull requests are opened without asking the owner, so the agent is told
@@ -74,6 +77,12 @@ type Automations interface {
 	ToolsFor(automationID, rootID string) []tools.Tool
 	// Call answers one of those tools.
 	Call(ctx context.Context, automationID, rootID, tool, args string) string
+}
+
+// RepoAuditor performs a read-only audit of repository visibility, branch
+// protection, and collaborators for the agent's repo-audit tool.
+type RepoAuditor interface {
+	AuditRepos(ctx context.Context, target string, sessionRepos []store.RepoRef) string
 }
 
 // Egress is the sandbox network protection: the proxy, whether it is working,
@@ -444,6 +453,9 @@ func (m *Manager) run(ctx context.Context, j job) {
 			return m.addRepoFor(ctx, &j, query)
 		}
 	}
+	if cfg.RepoAudit != nil {
+		wo.Tools = append(wo.Tools, tools.RepoAudit)
+	}
 	following := false
 	if cfg.Upstream != nil {
 		if rs, ok, _ := m.st.Session(j.root); ok && rs.UpstreamID != "" {
@@ -475,6 +487,10 @@ func (m *Manager) run(ctx context.Context, j job) {
 		}
 		if tool == tools.Memory.Name && j.memory {
 			return m.lookUpMemory(&j, args)
+		}
+		if tool == tools.RepoAudit.Name && cfg.RepoAudit != nil {
+			_, refs := m.jobRepos(&j)
+			return cfg.RepoAudit.AuditRepos(ctx, args, refs)
 		}
 		if tool == tools.Parent.Name && following {
 			return cfg.Upstream.Latest(ctx, j.root)

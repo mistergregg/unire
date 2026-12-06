@@ -1235,3 +1235,52 @@ func TestUnpushedBranchIsRenamedFromCleanTitleBeforePush(t *testing.T) {
 		t.Fatalf("branch = %q, want fix/fix-login-redirect", got.Branch)
 	}
 }
+
+type fakeRepoAuditor struct {
+	mu     sync.Mutex
+	target string
+	refs   []store.RepoRef
+}
+
+func (f *fakeRepoAuditor) AuditRepos(_ context.Context, target string, refs []store.RepoRef) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.target = target
+	f.refs = append([]store.RepoRef(nil), refs...)
+	return "me/api (private): PROTECTED"
+}
+
+func TestRepoAuditToolIsGivenAndRoutedToAuditor(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+
+	sb := &fakeSandbox{
+		outFiles: map[string]string{tools.Dir + "/ask/1.q": "@call repo-audit\nme/api\n"},
+	}
+	auditor := &fakeRepoAuditor{}
+	m, err := New(st, func() Config {
+		return Config{Runner: &fakeRunner{sb: sb}, RepoAudit: auditor}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Start(req("")); err != nil {
+		t.Fatal(err)
+	}
+	m.Wait()
+
+	auditor.mu.Lock()
+	defer auditor.mu.Unlock()
+	if auditor.target != "me/api" || len(auditor.refs) != 2 {
+		t.Fatalf("auditor called with target=%q refs=%+v", auditor.target, auditor.refs)
+	}
+	sb.mu.Lock()
+	ans := sb.files[tools.Dir+"/ask/1.a"]
+	sb.mu.Unlock()
+	if !strings.Contains(ans, "PROTECTED") {
+		t.Fatalf("answer written to sandbox = %q", ans)
+	}
+}

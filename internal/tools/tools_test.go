@@ -37,6 +37,9 @@ func TestCleanFallbackTitle(t *testing.T) {
 	if !IsCall("name") {
 		t.Error("name must be in CallTools so agents can name conversations live")
 	}
+	if !IsCall("repo-audit") {
+		t.Error("repo-audit must be in CallTools so agents can run host-side repo audits live")
+	}
 }
 
 func TestPromptListsOnlyTheToolsGiven(t *testing.T) {

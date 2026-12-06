@@ -136,3 +136,24 @@ func TestClaudeLiveNotificationsWithoutAReport(t *testing.T) {
 		t.Fatal("still waiting for a report that never comes")
 	}
 }
+
+// Claude Code 2.1.325 registers a plain foreground command that runs for a few
+// seconds as a task, and sends task_notification when it ends. No report turn
+// follows: the run is done when the turn ends.
+func TestClaudeLiveForegroundCommandIsNotReported(t *testing.T) {
+	_, drv, _ := claude{}.StartLive(LiveOptions{Mode: HandsOff})
+	d := drv.(*claudeLive)
+	_ = d.Begin(io.Discard, "x")
+	started(d)
+	for _, l := range []string{
+		`{"type":"system","subtype":"init","session_id":"s"}`,
+		`{"type":"system","subtype":"task_started","task_id":"bz","is_backgrounded":false,"task_type":"local_bash"}`,
+		`{"type":"system","subtype":"task_notification","task_id":"bz","status":"completed"}`,
+		`{"type":"result","subtype":"success","result":"ok"}`,
+	} {
+		d.Line(l)
+	}
+	if !d.Done() {
+		t.Fatal("waiting for a report after a foreground command")
+	}
+}

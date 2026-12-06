@@ -83,7 +83,10 @@ func (grok) Hosts() []string {
 
 func (g grok) Command(prompt, mode, ref string) ([]string, error) {
 	// --no-auto-update: a sandbox has no business updating its own CLI.
-	argv := []string{"grok", "--no-auto-update"}
+	// --trust: the folder it starts in is the chat's own workspace; trusting it
+	// lets grok read the add-on skills Unire puts in .claude/skills there
+	// (workflow/skills.go), which it ignores in an untrusted folder.
+	argv := []string{"grok", "--no-auto-update", "--trust"}
 	if ref != "" {
 		// --session-id stores the conversation under ref so FollowUp can resume
 		// it by id, never "the latest" (sessions share one home folder).
@@ -113,7 +116,7 @@ func (g grok) FollowUp(prompt, mode, ref string) ([]string, bool) {
 	if ref == "" || prompt == "" || mode != HandsOff {
 		return nil, false
 	}
-	argv := []string{"grok", "--no-auto-update", "--always-approve"}
+	argv := []string{"grok", "--no-auto-update", "--trust", "--always-approve"}
 	if g.Model != "" {
 		argv = append(argv, "--model", g.Model)
 	}

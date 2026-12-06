@@ -367,6 +367,23 @@ table.stats th { color: var(--muted); font-weight: 600; font-size: 12px; text-tr
 .proposal-head { display: flex; gap: 10px; align-items: center; }
 .proposal-head .name { font-weight: 600; }
 .proposal-prompt { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9em; overflow: auto; font-size: 13.5px; }
+/* add-ons: groups by source, install scripts, sources list */
+.addon-group-title { margin: 14px 0 2px; font-size: 12px; font-weight: 650; color: var(--muted); }
+#addon-list > .addon-group-title:first-child { margin-top: 0; }
+.addon-title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
+.addon-install { margin-top: 6px; }
+.addon-install pre { max-height: 260px; overflow: auto; margin: 6px 0 0; padding: 8px; font-size: 11.5px; white-space: pre-wrap; word-break: break-word; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-subtle); }
+.addon-help { margin: 12px 0 0; }
+.addon-sources { margin-top: 14px; border-top: 1px solid var(--line); }
+.addon-src-err { margin: 4px 0 0; white-space: pre-wrap; word-break: break-word; }
+#view-settings .card form.addon-src-form { flex-direction: row; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+.addon-src-form select { width: auto; margin: 0; }
+.addon-src-form input { flex: 1 1 200px; min-width: 0; margin: 0; }
+.addon-src-form button { flex: none; }
+.addon-cleanup { display: flex; align-items: flex-start; gap: 12px; margin-top: 14px; border-top: 1px solid var(--line); }
+.addon-cleanup > .grow { flex: 1 1 auto; min-width: 0; }
+.addon-cleanup > button { flex: none; margin-top: 12px; }
+.addon-cleanup p { margin: 4px 0 0; }
 
 /* Color scheme picker */
 .setting-row-schemes { align-items: flex-start; }

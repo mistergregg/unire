@@ -5,7 +5,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/mistergregg/unire/addons"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -25,7 +28,14 @@ type fakeDocker struct {
 func useFakeDocker(t *testing.T) *fakeDocker {
 	f := &fakeDocker{baseID: "sha256:base1", images: map[string]bool{}}
 	oldID, oldHas, oldBuild, oldUntag := dockerImageID, dockerHasImage, dockerBuild, dockerUntagOld
-	t.Cleanup(func() { dockerImageID, dockerHasImage, dockerBuild, dockerUntagOld = oldID, oldHas, oldBuild, oldUntag })
+	oldList, oldRm, oldBytes := dockerAddonImages, dockerRemoveImage, dockerImagesBytes
+	t.Cleanup(func() {
+		dockerImageID, dockerHasImage, dockerBuild, dockerUntagOld = oldID, oldHas, oldBuild, oldUntag
+		dockerAddonImages, dockerRemoveImage, dockerImagesBytes = oldList, oldRm, oldBytes
+	})
+	dockerAddonImages = func(context.Context) ([]addonImage, error) { return nil, nil }
+	dockerRemoveImage = func(context.Context, string) error { return nil }
+	dockerImagesBytes = func(context.Context) (int64, error) { return 0, nil }
 	dockerImageID = func(context.Context, string) (string, error) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -105,9 +115,10 @@ func TestAddonsAreBuiltIntoOneImageAndToldToTheAgent(t *testing.T) {
 	f := useFakeDocker(t)
 	e := newEnv(t)
 	e.setup()
+	all := withTestSource(t, e)
 	base := e.srv.sandbox().Image
-	if cfg := e.srv.sessionConfig(); cfg.Guide != "" {
-		t.Fatalf("no add-ons, guide %q", cfg.Guide)
+	if cfg := e.srv.sessionConfig(); len(cfg.Skills) != 0 {
+		t.Fatalf("no add-ons, skills %+v", cfg.Skills)
 	} else if _, ok := cfg.Runner.(addonRunner); ok {
 		t.Fatal("no add-ons must use the plain runner")
 	}
@@ -122,11 +133,11 @@ func TestAddonsAreBuiltIntoOneImageAndToldToTheAgent(t *testing.T) {
 		t.Fatalf("%d builds, first:\n%s", f.buildCount(), b)
 	}
 	cfg := e.srv.sessionConfig()
-	if _, ok := cfg.Runner.(addonRunner); !ok || !strings.Contains(cfg.Guide, "unire-3d") || !strings.Contains(cfg.Guide, "kicad-cli") {
-		t.Fatalf("runner %T, guide %q", cfg.Runner, cfg.Guide)
+	if _, ok := cfg.Runner.(addonRunner); !ok || len(cfg.Skills) != 2 || !strings.Contains(string(cfg.Skills[0].Files["SKILL.md"]), "unire-3d") || !strings.Contains(string(cfg.Skills[1].Files["SKILL.md"]), "kicad-cli") {
+		t.Fatalf("runner %T, skills %+v", cfg.Runner, cfg.Skills)
 	}
 	ctx := context.Background()
-	img, err := e.srv.addonBuilds.image(ctx, ctx, &e.srv.bgWG, base, []string{"3d-print", "cad"}, true, nil)
+	img, err := e.srv.addonBuilds.image(ctx, ctx, &e.srv.bgWG, base, addons.Pick(all, []string{"3d-print", "cad"}), true, nil)
 	if err != nil || !strings.HasPrefix(img, addonRepo+":") {
 		t.Fatalf("image = %q, %v", img, err)
 	}
@@ -139,7 +150,7 @@ func TestAddonsAreBuiltIntoOneImageAndToldToTheAgent(t *testing.T) {
 	f.baseID = "sha256:base2"
 	f.release = make(chan struct{})
 	f.mu.Unlock()
-	img2, err := e.srv.addonBuilds.image(ctx, ctx, &e.srv.bgWG, base, []string{"3d-print", "cad"}, true, nil)
+	img2, err := e.srv.addonBuilds.image(ctx, ctx, &e.srv.bgWG, base, addons.Pick(all, []string{"3d-print", "cad"}), true, nil)
 	if err != nil || !strings.HasPrefix(img, img2+"-") { // img is <set>-<build>, img2 must be <set>
 		t.Errorf("while rebuilding, the set tag is used: %q (was %q), %v", img2, img, err)
 	}
@@ -151,8 +162,8 @@ func TestAddonsAreBuiltIntoOneImageAndToldToTheAgent(t *testing.T) {
 
 	// Off again: plain runner, no guide.
 	e.do("PUT", "/api/addons", map[string]any{"enabled": []string{}})
-	if cfg := e.srv.sessionConfig(); cfg.Guide != "" {
-		t.Errorf("turned off, guide %q", cfg.Guide)
+	if cfg := e.srv.sessionConfig(); len(cfg.Skills) != 0 {
+		t.Errorf("turned off, skills %+v", cfg.Skills)
 	}
 	if code, _ := e.do("PUT", "/api/addons", map[string]any{"enabled": []string{"rootkit"}}); code != 400 {
 		t.Errorf("unknown add-on = %d", code)
@@ -164,9 +175,10 @@ func TestAFailedAddonBuildIsReportedAndStopsTheChat(t *testing.T) {
 	f.fail = true
 	e := newEnv(t)
 	e.setup()
+	all := withTestSource(t, e)
 	var log bytes.Buffer
 	ctx := context.Background()
-	_, err := e.srv.addonBuilds.image(ctx, ctx, &e.srv.bgWG, e.srv.sandbox().Image, []string{"cad"}, true, &log)
+	_, err := e.srv.addonBuilds.image(ctx, ctx, &e.srv.bgWG, e.srv.sandbox().Image, addons.Pick(all, []string{"cad"}), true, &log)
 	if err == nil || !strings.Contains(err.Error(), "failed") || !strings.Contains(log.String(), "several minutes") {
 		t.Fatalf("err = %v, log %q", err, log.String())
 	}
@@ -185,9 +197,42 @@ func TestAddonsWithoutTheSandboxImageSayWhy(t *testing.T) {
 	dockerImageID = func(context.Context, string) (string, error) { return "", errors.New("no such image") }
 	e := newEnv(t)
 	e.setup()
+	withTestSource(t, e)
 	e.do("PUT", "/api/addons", map[string]any{"enabled": []string{"3d-print"}})
 	waitBuild(t, e, "failed")
 	if _, body := e.do("GET", "/api/addons", nil); !strings.Contains(body, "is not on this host") {
 		t.Errorf("status = %s", body)
 	}
+}
+
+// withTestSource puts an add-on source with a 3d-print and a cad add-on in
+// place, as if it had been fetched, and returns the catalog.
+func withTestSource(t *testing.T, e *env) []addons.Addon {
+	t.Helper()
+	src := addonSource{ServerID: "s1", Repo: "greg/addons", SHA: "5555555555555555555555555555555555555555"}
+	dir := e.srv.sourceDir(src)
+	for name, body := range map[string]string{
+		"3d-print/SKILL.md":   "---\nname: 3d-print\ndescription: 3D printing.\n---\nRun unire-3d info on every part.\n",
+		"3d-print/install.sh": "apt-get install -y openscad\n",
+		"3d-print/addon.json": `{"name": "3D modelling", "summary": "3D tools.", "size": "adds 1 GB", "env": {"UNIRE_HARDWARE_HOME": "/opt/unire-addons/3d-print"}}`,
+		"cad/SKILL.md":        "---\nname: cad\ndescription: PCBs.\n---\nUse kicad-cli.\n",
+		"cad/install.sh":      "apt-get install -y kicad\n",
+		"cad/addon.json":      `{"name": "Electronics", "summary": "KiCad.", "size": "adds 3 GB"}`,
+	} {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.srv.saveAddonSources([]addonSource{src}); err != nil {
+		t.Fatal(err)
+	}
+	all, _ := e.srv.addonCatalog()
+	if len(all) != 2 {
+		t.Fatalf("test source: %+v", all)
+	}
+	return all
 }

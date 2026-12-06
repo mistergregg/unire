@@ -339,7 +339,7 @@ func TestModelValidation(t *testing.T) {
 
 func TestGrokCommands(t *testing.T) {
 	a, _ := Get("grok")
-	base := []string{"grok", "--no-auto-update"}
+	base := []string{"grok", "--no-auto-update", "--trust"}
 	cases := []struct {
 		model, prompt, mode, ref string
 		want                     []string
@@ -361,7 +361,7 @@ func TestGrokCommands(t *testing.T) {
 		t.Error("follow-up without an id must start fresh")
 	}
 	got, ok := a.WithModel("m").FollowUp("--x", HandsOff, "id1")
-	want := []string{"grok", "--no-auto-update", "--always-approve", "--model", "m", "--resume", "id1", "--single=--x"}
+	want := []string{"grok", "--no-auto-update", "--trust", "--always-approve", "--model", "m", "--resume", "id1", "--single=--x"}
 	if !ok || strings.Join(got, "\x00") != strings.Join(want, "\x00") {
 		t.Errorf("FollowUp = %q, %v", got, ok)
 	}

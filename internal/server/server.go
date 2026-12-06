@@ -83,6 +83,10 @@ type Server struct {
 	bgWG     sync.WaitGroup
 
 	addonBuilds addonBuilder // add-on images built on this host (addons_build.go)
+	sources     sourceCache  // what was read from each add-on source (addon_sources.go)
+	// addonDefault is the add-on source every install has (addon_sources.go);
+	// empty in tests unless a test sets it.
+	addonDefault addonDefault
 }
 
 type failure struct {
@@ -105,6 +109,13 @@ func New(dataDir string) (*Server, error) {
 	proxy := egress.NewProxy()
 	s, err := NewWithEgress(dataDir, dockerRunner, proxy, egress.Setup(context.Background(), proxy))
 	if err == nil {
+		// The default add-on source is always there; download it if it is not here yet.
+		s.addonDefault = addonDefault{Repo: defaultAddonRepo}
+		s.bgWG.Add(1)
+		safe.Go("default add-on source", func() {
+			defer s.bgWG.Done()
+			s.ensureDefaultSource(s.bgCtx)
+		})
 		// Fetch a newer sandbox image now, so the first session or sign-in after
 		// an update does not wait for the download, then refresh model lists
 		// from the current CLIs.
@@ -204,6 +215,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/sandbox", s.auth(s.putSandbox))
 	mux.HandleFunc("GET /api/addons", s.auth(s.getAddons))
 	mux.HandleFunc("PUT /api/addons", s.auth(s.putAddons))
+	mux.HandleFunc("POST /api/addons/sources", s.auth(s.addAddonSource))
+	mux.HandleFunc("POST /api/addons/sources/update", s.auth(s.updateAddonSource))
+	mux.HandleFunc("POST /api/addons/sources/remove", s.auth(s.removeAddonSource))
+	mux.HandleFunc("POST /api/addons/cleanup", s.auth(s.cleanupAddons))
 	mux.HandleFunc("GET /api/memory", s.auth(s.listMemory))
 	mux.HandleFunc("GET /api/memory/repo", s.auth(s.getRepoMemory))
 	mux.HandleFunc("PUT /api/memory/repo", s.auth(s.putRepoMemory))

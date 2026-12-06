@@ -57,7 +57,9 @@ Unire opens pull requests only when you say so, and follows them afterwards. By 
   **Open pull request** creates it on the repo's git server (GitHub, GitLab,
   Gitea and Forgejo are supported) with the token you saved for that server;
   **Not now** hides the question in this browser (a button keeps it one click
-  away). The agent never has the token.
+  away); **Dismiss** hides it everywhere unless a later turn pushes new changes
+  to that branch. Stale branches (deleted, renamed, or with nothing left to
+  merge) are dropped automatically. The agent never has the token.
 - Each pull request is shown in the chat with its state (open, merged, closed),
   its checks and its comments, refreshed every 30 seconds while you look. A
   failing check or a comment offers a button that sends it to the agent as a

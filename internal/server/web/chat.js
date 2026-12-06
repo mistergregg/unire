@@ -1447,12 +1447,19 @@ function renderSidePRs(data) {
   if (proposals.length > 0) {
     items.push(el("div", { class: "side-section-heading" }, "Proposed branches"));
     for (const prop of proposals) {
+      const actions = el("div", { class: "side-pr-actions" });
+      if (typeof dismissProposal === "function") {
+        const drop = el("button", { type: "button", class: "ghost tiny", title: "Hide this offer everywhere unless a later turn pushes new changes" }, "Dismiss");
+        drop.addEventListener("click", () => guarded(drop, () => dismissProposal(prop)));
+        actions.append(drop);
+      }
       const propCard = el("div", { class: "side-pr-card proposal" },
         el("div", { class: "side-pr-head" },
           el("span", { class: "pr-state proposal" }, "ready to open"),
           el("span", { class: "side-pr-title" }, prop.title || prop.branch)
         ),
-        el("div", { class: "side-pr-meta muted" }, prop.repo + " · " + prop.branch + (prop.base ? " → " + prop.base : ""))
+        el("div", { class: "side-pr-meta muted" }, prop.repo + " · " + prop.branch + (prop.base ? " → " + prop.base : "")),
+        actions.children.length ? actions : ""
       );
       items.push(propCard);
     }

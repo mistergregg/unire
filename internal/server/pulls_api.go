@@ -23,7 +23,7 @@ func (s *Server) getPulls(w http.ResponseWriter, r *http.Request) {
 		serverError(w)
 		return
 	}
-	props, err := s.pulls.Proposals(thread)
+	props, err := s.pulls.Proposals(r.Context(), thread)
 	if err != nil {
 		serverError(w)
 		return
@@ -73,6 +73,29 @@ func (s *Server) openPull(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, v)
+}
+
+// dismissPullProposal remembers that the owner dismissed a pull request proposal
+// so it is no longer offered unless a later turn pushes to that branch again.
+func (s *Server) dismissPullProposal(w http.ResponseWriter, r *http.Request) {
+	x, ok := s.lookupSession(w, r)
+	if !ok {
+		return
+	}
+	var req pulls.Proposal
+	if !readJSON(w, r, &req) {
+		return
+	}
+	thread, err := s.threadOf(x.ID)
+	if err != nil || len(thread) == 0 {
+		serverError(w)
+		return
+	}
+	if err := s.pulls.Dismiss(thread, req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 // testPullRequestAccess checks what a git server's token can do with pull

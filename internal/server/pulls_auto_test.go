@@ -23,6 +23,15 @@ func TestPullRequestsAreOpenedWithoutAskingOnlyWhenTheOwnerSaysSo(t *testing.T) 
 		switch r.Method + " " + r.URL.Path {
 		case "GET /api/v1/repos/greg/api":
 			w.Write([]byte(`{"default_branch":"main"}`))
+		case "GET /api/v1/repos/greg/api/branches/agent/a",
+			"GET /api/v1/repos/greg/api/branches/agent/b",
+			"GET /api/v1/repos/greg/api/branches/agent/c",
+			"GET /api/v1/repos/greg/api/branches/agent/d":
+			w.Write([]byte(`{"commit":{"id":"headsha"}}`))
+		case "GET /api/v1/repos/greg/api/branches/main":
+			w.Write([]byte(`{"commit":{"id":"mainsha"}}`))
+		case "GET /api/v1/repos/greg/api/pulls":
+			w.Write([]byte(`[]`))
 		case "POST /api/v1/repos/greg/api/pulls":
 			mu.Lock()
 			opened = append(opened, string(b))

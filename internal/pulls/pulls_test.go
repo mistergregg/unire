@@ -17,9 +17,10 @@ import (
 )
 
 type fakeGitea struct {
-	mu   sync.Mutex
-	sent map[string]string
-	made int // pull requests created so far: each gets the next number, from 4
+	mu      sync.Mutex
+	sent    map[string]string
+	made    int // pull requests created so far: each gets the next number, from 4
+	missing map[string]bool
 }
 
 func (f *fakeGitea) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -41,17 +42,26 @@ func (f *fakeGitea) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Every pull request answers like number 4.
 	lookup := regexp.MustCompile(`/(pulls|issues)/d+`).ReplaceAllString(key, "/$1/4")
 	routes := map[string]string{
-		"GET /api/v1/repos/o/r":                    `{"default_branch":"main"}`,
-		"POST /api/v1/repos/o/r/pulls":             pr,
-		"GET /api/v1/repos/o/r/pulls/4":            pr,
-		"GET /api/v1/repos/o/r/commits/abc/status": `{"statuses":[{"context":"build","status":"failure","target_url":"http://git/b"}]}`,
-		"GET /api/v1/repos/o/r/issues/4/comments":  `[{"id":1,"body":"please add a test","user":{"login":"amy"},"created_at":"2026-01-02T00:00:00Z"}]`,
-		"GET /api/v1/repos/o/r/pulls/4/reviews":    `[]`,
-		"POST /api/v1/repos/o/r/issues/4/comments": `{}`,
-		"PATCH /api/v1/repos/o/r/pulls/4":          `{}`,
+		"GET /api/v1/repos/o/r":                          `{"default_branch":"main"}`,
+		"GET /api/v1/repos/o/r/branches/main":            `{"commit":{"id":"mainsha"}}`,
+		"GET /api/v1/repos/o/r/branches/release/1.2":     `{"commit":{"id":"relbasesha"}}`,
+		"GET /api/v1/repos/o/r/branches/agent/x":         `{"commit":{"id":"headsha"}}`,
+		"GET /api/v1/repos/o/r/branches/agent/x-release": `{"commit":{"id":"relsha"}}`,
+		"GET /api/v1/repos/o/r/branches/agent/x-run":     `{"commit":{"id":"runsha"}}`,
+		"GET /api/v1/repos/o/r/pulls":                    `[]`,
+		"POST /api/v1/repos/o/r/pulls":                   pr,
+		"GET /api/v1/repos/o/r/pulls/4":                  pr,
+		"GET /api/v1/repos/o/r/commits/abc/status":       `{"statuses":[{"context":"build","status":"failure","target_url":"http://git/b"}]}`,
+		"GET /api/v1/repos/o/r/issues/4/comments":        `[{"id":1,"body":"please add a test","user":{"login":"amy"},"created_at":"2026-01-02T00:00:00Z"}]`,
+		"GET /api/v1/repos/o/r/pulls/4/reviews":          `[]`,
+		"POST /api/v1/repos/o/r/issues/4/comments":       `{}`,
+		"PATCH /api/v1/repos/o/r/pulls/4":                `{}`,
 	}
+	f.mu.Lock()
+	gone := f.missing[lookup]
+	f.mu.Unlock()
 	reply, ok := routes[lookup]
-	if !ok {
+	if !ok || gone {
 		http.Error(w, `{"message":"no route"}`, 404)
 		return
 	}
@@ -88,7 +98,7 @@ func setup(t *testing.T) (*Service, []store.Session, *fakeGitea) {
 
 func TestAPushedBranchIsOfferedThenOpenedOnce(t *testing.T) {
 	svc, thread, api := setup(t)
-	props, err := svc.Proposals(thread)
+	props, err := svc.Proposals(context.Background(), thread)
 	if err != nil || len(props) != 1 {
 		t.Fatalf("proposals = %+v, %v", props, err)
 	}
@@ -107,7 +117,7 @@ func TestAPushedBranchIsOfferedThenOpenedOnce(t *testing.T) {
 	if v.Summary != "failure" || len(v.Checks) != 1 || len(v.Comments) != 1 {
 		t.Errorf("view = %+v: it should carry the failing check and the comment", v)
 	}
-	if again, _ := svc.Proposals(thread); len(again) != 0 {
+	if again, _ := svc.Proposals(context.Background(), thread); len(again) != 0 {
 		t.Errorf("a branch with a pull request is not offered again: %+v", again)
 	}
 	if _, err := svc.Open(context.Background(), thread, Proposal{ServerID: p.ServerID, Repo: p.Repo, Branch: p.Branch}); err == nil {
@@ -120,7 +130,7 @@ func TestAPushedBranchIsOfferedThenOpenedOnce(t *testing.T) {
 
 func TestABranchTheConversationDidNotPushCannotBeOpened(t *testing.T) {
 	svc, thread, _ := setup(t)
-	props, _ := svc.Proposals(thread)
+	props, _ := svc.Proposals(context.Background(), thread)
 	_, err := svc.Open(context.Background(), thread, Proposal{ServerID: props[0].ServerID, Repo: "o/other", Branch: "main"})
 	if err == nil {
 		t.Error("a request naming a repo or branch the conversation never pushed must be refused")
@@ -136,7 +146,7 @@ func TestTheAgentToolsReadTheStatusAndComment(t *testing.T) {
 	if svc.HasAny(ctx, "s1") { // none opened yet
 		t.Error("no pull request is open yet")
 	}
-	props, _ := svc.Proposals(thread)
+	props, _ := svc.Proposals(context.Background(), thread)
 	if _, err := svc.Open(ctx, thread, Proposal{ServerID: props[0].ServerID, Repo: "o/r", Branch: "agent/x"}); err != nil {
 		t.Fatal(err)
 	}
@@ -163,12 +173,12 @@ func TestTheAgentToolsReadTheStatusAndComment(t *testing.T) {
 func TestTheAgentsOwnDescriptionIsUsedAndTheAnswerLinesKeepTheirBreaks(t *testing.T) {
 	svc, thread, _ := setup(t)
 	svc.Store.AddEvent("s1", "out", "second line")
-	props, _ := svc.Proposals(thread)
+	props, _ := svc.Proposals(context.Background(), thread)
 	if !strings.Contains(props[0].Body, "I fixed the redirect.\nsecond line") {
 		t.Errorf("without a description of its own the answer is used, with its line breaks: %q", props[0].Body)
 	}
 	svc.Store.AddEvent("s1", "prbody", "Fixes the redirect.\n\n- checked with the tests")
-	props, _ = svc.Proposals(thread)
+	props, _ = svc.Proposals(context.Background(), thread)
 	if !strings.HasPrefix(props[0].Body, "Fixes the redirect.\n\n- checked with the tests") || strings.Contains(props[0].Body, "I fixed") {
 		t.Errorf("the agent's own description wins: %q", props[0].Body)
 	}
@@ -180,7 +190,7 @@ func TestTheAgentsOwnDescriptionIsUsedAndTheAnswerLinesKeepTheirBreaks(t *testin
 func TestAPullRequestCanBeClosedOnlyByTheConversationThatOpenedIt(t *testing.T) {
 	svc, thread, api := setup(t)
 	ctx := context.Background()
-	props, _ := svc.Proposals(thread)
+	props, _ := svc.Proposals(context.Background(), thread)
 	v, err := svc.Open(ctx, thread, Proposal{ServerID: props[0].ServerID, Repo: "o/r", Branch: "agent/x"})
 	if err != nil {
 		t.Fatal(err)
@@ -205,7 +215,7 @@ func TestTheSameChangeCanGoIntoSeveralBranches(t *testing.T) {
 	// The agent also made a branch for a release branch.
 	svc.Store.AddEvent("s1", "log", "r: also pushed agent/x-release (into release/1.2)")
 
-	props, _ := svc.Proposals(thread)
+	props, _ := svc.Proposals(context.Background(), thread)
 	if len(props) != 2 {
 		t.Fatalf("the session branch and the extra branch are both offered: %+v", props)
 	}
@@ -237,7 +247,7 @@ func TestTheSameChangeCanGoIntoSeveralBranches(t *testing.T) {
 	if _, err := svc.Open(ctx, thread, Proposal{ServerID: extra.ServerID, Repo: "o/r", Branch: "agent/x", Base: "develop"}); err == nil {
 		t.Error("the same branch into the same branch twice must be refused")
 	}
-	if left, _ := svc.Proposals(thread); len(left) != 0 {
+	if left, _ := svc.Proposals(context.Background(), thread); len(left) != 0 {
 		t.Errorf("nothing is left to offer: %+v", left)
 	}
 	if list, _ := svc.List(ctx, "s1"); len(list) != 3 {
@@ -248,7 +258,7 @@ func TestTheSameChangeCanGoIntoSeveralBranches(t *testing.T) {
 func TestTheAgentCanCloseAndReopenItsPullRequest(t *testing.T) {
 	svc, thread, api := setup(t)
 	ctx := context.Background()
-	props, _ := svc.Proposals(thread)
+	props, _ := svc.Proposals(context.Background(), thread)
 	if _, err := svc.Open(ctx, thread, Proposal{ServerID: props[0].ServerID, Repo: "o/r", Branch: "agent/x"}); err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +291,7 @@ func TestTheDescriptionComesFromTheTurnThatPushedNotAnEarlierOne(t *testing.T) {
 	st.MarkFinished("s2", store.StatusDone, "")
 	thread = append(thread, second)
 
-	props, err := svc.Proposals(thread)
+	props, err := svc.Proposals(context.Background(), thread)
 	if err != nil || len(props) != 1 {
 		t.Fatalf("one branch, one proposal: %+v %v", props, err)
 	}
@@ -297,7 +307,7 @@ func TestALaterTurnOffersToUpdateThePullRequestsText(t *testing.T) {
 	svc, thread, api := setup(t)
 	ctx := context.Background()
 	st := svc.Store
-	props, _ := svc.Proposals(thread)
+	props, _ := svc.Proposals(context.Background(), thread)
 	if _, err := svc.Open(ctx, thread, Proposal{ServerID: props[0].ServerID, Repo: "o/r", Branch: "agent/x"}); err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +357,7 @@ func TestALaterTurnUpdatesThePullRequestOnlyWhenItWroteANewDescription(t *testin
 	svc, thread, api := setup(t)
 	ctx := context.Background()
 	st := svc.Store
-	props, _ := svc.Proposals(thread)
+	props, _ := svc.Proposals(context.Background(), thread)
 	if _, err := svc.Open(ctx, thread, Proposal{ServerID: props[0].ServerID, Repo: "o/r", Branch: "agent/x"}); err != nil {
 		t.Fatal(err)
 	}
@@ -393,7 +403,7 @@ func TestATurnStillEndingUpdatesItsPullRequest(t *testing.T) {
 	svc, thread, api := setup(t)
 	ctx := context.Background()
 	st := svc.Store
-	props, _ := svc.Proposals(thread)
+	props, _ := svc.Proposals(context.Background(), thread)
 	if _, err := svc.Open(ctx, thread, Proposal{ServerID: props[0].ServerID, Repo: "o/r", Branch: "agent/x"}); err != nil {
 		t.Fatal(err)
 	}
@@ -427,7 +437,7 @@ func TestALaterReviewTurnWritesThePullRequestText(t *testing.T) {
 	st.AddEvent("s2", "prtitle", "Fix the login redirect, reviewed")
 	st.AddEvent("s2", "prbody", "Fixes the redirect. Reviewed and checked with real runs.")
 	thread, _ = st.Thread("s1")
-	props, err := svc.Proposals(thread)
+	props, err := svc.Proposals(context.Background(), thread)
 	if err != nil || len(props) != 1 {
 		t.Fatalf("proposals = %+v, %v", props, err)
 	}
@@ -446,7 +456,7 @@ func TestALaterReviewTurnWritesThePullRequestText(t *testing.T) {
 	st2.AddEvent("s2", "out", "Added SSO too.")
 	st2.AddEvent("s2", "log", "r: pushed agent/x")
 	thread2, _ = st2.Thread("s1")
-	props, _ = svc2.Proposals(thread2)
+	props, _ = svc2.Proposals(context.Background(), thread2)
 	if len(props) != 1 || strings.Contains(props[0].Body, "Old description.") || !strings.Contains(props[0].Body, "Added SSO too.") {
 		t.Errorf("an earlier turn's text must not describe later work: %+v", props)
 	}
@@ -464,7 +474,7 @@ func TestFallbackDescriptionStripsConversationalPreamble(t *testing.T) {
 	st.AddEvent("s2", "out", chat)
 	st.AddEvent("s2", "log", "r: also pushed agent/x-run (into agent/x)")
 	thread2, _ := st.Thread("s1")
-	props, err := svc.Proposals(thread2)
+	props, err := svc.Proposals(context.Background(), thread2)
 	if err != nil || len(props) != 2 {
 		t.Fatalf("proposals = %+v, %v", props, err)
 	}
@@ -474,5 +484,58 @@ func TestFallbackDescriptionStripsConversationalPreamble(t *testing.T) {
 	}
 	if !strings.Contains(p.Body, "What PR 2 adds") || !strings.Contains(p.Body, "A manager that starts") {
 		t.Errorf("actual content missing from body: %q", p.Body)
+	}
+}
+
+func TestStaleRemoteBranchIsDroppedFromProposals(t *testing.T) {
+	svc, thread, api := setup(t)
+	ctx := context.Background()
+	props, err := svc.Proposals(ctx, thread)
+	if err != nil || len(props) != 1 {
+		t.Fatalf("before branch removal = %+v, %v", props, err)
+	}
+
+	// Branch deleted or renamed on the git server: no longer proposed.
+	svc.ClearCache()
+	api.mu.Lock()
+	api.missing = map[string]bool{"GET /api/v1/repos/o/r/branches/agent/x": true}
+	api.mu.Unlock()
+	if props, err := svc.Proposals(ctx, thread); err != nil || len(props) != 0 {
+		t.Fatalf("deleted branch should not be offered: %+v, %v", props, err)
+	}
+}
+
+func TestDismissedProposalStaysHiddenUntilANewTurnPushes(t *testing.T) {
+	svc, thread, _ := setup(t)
+	ctx := context.Background()
+	props, err := svc.Proposals(ctx, thread)
+	if err != nil || len(props) != 1 {
+		t.Fatalf("initial proposals = %+v, %v", props, err)
+	}
+	if err := svc.Dismiss(thread, props[0]); err != nil {
+		t.Fatal(err)
+	}
+	if props, err := svc.Proposals(ctx, thread); err != nil || len(props) != 0 {
+		t.Fatalf("after dismiss = %+v, %v", props, err)
+	}
+
+	// A review turn that does not push keeps it dismissed.
+	st := svc.Store
+	if err := st.CreateSession(store.Session{ID: "s2", ParentID: "s1", Task: "Fix the login", Agent: "claude", Mode: "hands-off", Prompt: "review", Branch: "agent/x", Repos: thread[0].Repos}); err != nil {
+		t.Fatal(err)
+	}
+	thread, _ = st.Thread("s1")
+	if props, err := svc.Proposals(ctx, thread); err != nil || len(props) != 0 {
+		t.Fatalf("after non-pushing reply = %+v, %v", props, err)
+	}
+
+	// A later turn that pushes to the same branch offers it again.
+	if err := st.CreateSession(store.Session{ID: "s3", ParentID: "s2", Task: "Fix the login", Agent: "claude", Mode: "hands-off", Prompt: "more", Branch: "agent/x", Repos: thread[0].Repos}); err != nil {
+		t.Fatal(err)
+	}
+	st.AddEvent("s3", "log", "r: pushed agent/x")
+	thread, _ = st.Thread("s1")
+	if props, err := svc.Proposals(ctx, thread); err != nil || len(props) != 1 {
+		t.Fatalf("after new push = %+v, %v", props, err)
 	}
 }

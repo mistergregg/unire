@@ -26,13 +26,19 @@ type Service struct {
 	Store    *store.Store
 	Provider func(store.GitServer) (gitprovider.Provider, error)
 
-	mu    sync.Mutex
-	cache map[string]cached
+	mu          sync.Mutex
+	cache       map[string]cached
+	branchCache map[string]cachedBranch
 }
 
 type cached struct {
 	at time.Time
 	v  View
+}
+
+type cachedBranch struct {
+	at    time.Time
+	ready bool
 }
 
 const cacheFor = 15 * time.Second
@@ -118,8 +124,9 @@ func (s *Service) pushes(thread []store.Session) ([]pushed, map[pushed]store.Ses
 }
 
 // Proposals lists the pushed branches of a conversation that have no pull request
-// yet (into the branch they are meant for).
-func (s *Service) Proposals(thread []store.Session) ([]Proposal, error) {
+// yet (into the branch they are meant for), were not dismissed at their latest push,
+// and still look openable on their git server.
+func (s *Service) Proposals(ctx context.Context, thread []store.Session) ([]Proposal, error) {
 	if len(thread) == 0 {
 		return nil, nil
 	}
@@ -127,24 +134,150 @@ func (s *Service) Proposals(thread []store.Session) ([]Proposal, error) {
 	if err != nil {
 		return nil, err
 	}
+	dismissed, err := s.Store.DismissedProposals(thread[0].ID)
+	if err != nil {
+		return nil, err
+	}
 
 	order, last := s.pushes(thread)
-	var out []Proposal
+	type candidate struct {
+		p    pushed
+		base string
+		turn store.Session
+	}
+	var cands []candidate
 	for _, p := range order {
 		base := p.base
 		if base == "" {
 			base = baseOf(thread[0], p)
 		}
-		if covered(have, p, base, last[p]) {
+		if covered(have, p, base, last[p]) || isDismissed(dismissed, p, base, last[p]) {
 			continue
 		}
-		t := titleOf(s.Store, thread, last[p])
-		if p.base != "" {
-			t += " (into " + p.base + ")" // an extra branch is told apart from the main one
+		cands = append(cands, candidate{p, base, last[p]})
+	}
+	if len(cands) == 0 {
+		return nil, nil
+	}
+
+	keep := make([]bool, len(cands))
+	var wg sync.WaitGroup
+	for i, c := range cands {
+		wg.Add(1)
+		go func(i int, c candidate) {
+			defer wg.Done()
+			defer safe.Recover("proposal branch check", nil)
+			keep[i] = s.branchReady(ctx, c.p, c.base, c.turn.ID)
+		}(i, c)
+	}
+	wg.Wait()
+
+	var out []Proposal
+	for i, c := range cands {
+		if !keep[i] {
+			continue
 		}
-		out = append(out, Proposal{ServerID: p.serverID, Repo: p.repo, Branch: p.branch, Base: base, Title: t, Body: bodyOf(s.Store, thread, last[p], thread[0].Task)})
+		t := titleOf(s.Store, thread, c.turn)
+		if c.p.base != "" {
+			t += " (into " + c.p.base + ")" // an extra branch is told apart from the main one
+		}
+		out = append(out, Proposal{ServerID: c.p.serverID, Repo: c.p.repo, Branch: c.p.branch, Base: c.base, Title: t, Body: bodyOf(s.Store, thread, c.turn, thread[0].Task)})
 	}
 	return out, nil
+}
+
+func isDismissed(dismissed []store.DismissedProposal, p pushed, base string, turn store.Session) bool {
+	for _, d := range dismissed {
+		if d.ServerID == p.serverID && d.Repo == p.repo && d.Branch == p.branch && d.Base == base && d.TurnID == turn.ID {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) branchReady(ctx context.Context, p pushed, base, turnID string) bool {
+	if p.branch == "" || (base != "" && p.branch == base) {
+		return false
+	}
+	if s.Provider == nil {
+		return true
+	}
+	key := fmt.Sprintf("%s/%s/%s/%s/%s", p.serverID, p.repo, p.branch, base, turnID)
+	s.mu.Lock()
+	if c, ok := s.branchCache[key]; ok && time.Since(c.at) < cacheFor {
+		s.mu.Unlock()
+		return c.ready
+	}
+	s.mu.Unlock()
+
+	g, ok, err := s.Store.GitServer(p.serverID)
+	if err != nil {
+		return true
+	}
+	if !ok {
+		return false
+	}
+	prov, err := s.Provider(g)
+	if err != nil {
+		return true
+	}
+	checker, ok := gitprovider.AsBranchChecker(prov)
+	if !ok {
+		return true
+	}
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	ready, err := checker.BranchReady(cctx, p.repo, p.branch, base)
+	if err != nil {
+		return true // keep the proposal when the server cannot be reached
+	}
+	s.mu.Lock()
+	if s.branchCache == nil {
+		s.branchCache = map[string]cachedBranch{}
+	}
+	s.branchCache[key] = cachedBranch{time.Now(), ready}
+	s.mu.Unlock()
+	return ready
+}
+
+// Dismiss records that the owner dismissed one of the conversation's pull request
+// proposals, so it is no longer offered unless a later turn pushes to that branch again.
+func (s *Service) Dismiss(thread []store.Session, want Proposal) error {
+	if len(thread) == 0 {
+		return errors.New("no such conversation")
+	}
+	order, last := s.pushes(thread)
+	var found *pushed
+	for i := range order {
+		if order[i].serverID != want.ServerID || order[i].repo != want.Repo || order[i].branch != want.Branch {
+			continue
+		}
+		effBase := order[i].base
+		if effBase == "" {
+			effBase = baseOf(thread[0], order[i])
+		}
+		if found == nil || (want.Base != "" && effBase == want.Base) {
+			found = &order[i]
+		}
+		if want.Base == "" || effBase == want.Base {
+			break
+		}
+	}
+	if found == nil {
+		return errors.New("that branch was not pushed by this conversation")
+	}
+	base := found.base
+	if base == "" {
+		base = baseOf(thread[0], *found)
+	}
+	return s.Store.DismissProposal(store.DismissedProposal{
+		RootID:   thread[0].ID,
+		ServerID: found.serverID,
+		Repo:     found.repo,
+		Branch:   found.branch,
+		Base:     base,
+		TurnID:   last[*found].ID,
+	})
 }
 
 // mergedOrOpened is when a merged pull request stopped taking new pushes: the
@@ -691,6 +824,7 @@ func (s *Service) FailureMessage(ctx context.Context, v View) string {
 func (s *Service) ClearCache() {
 	s.mu.Lock()
 	s.cache = nil
+	s.branchCache = nil
 	s.mu.Unlock()
 }
 

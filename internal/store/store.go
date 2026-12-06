@@ -229,6 +229,17 @@ var migrations = []string{
 	UPDATE pull_requests SET task_id = COALESCE((SELECT s.task_id FROM sessions s WHERE s.parent_id = pull_requests.root_id ORDER BY s.created_at, s.id LIMIT 1), '')
 		WHERE task_id = '';
 	DROP TABLE task_roots;`,
+	// 20: pull request proposals the owner dismissed, remembered per pushed branch and turn
+	`CREATE TABLE dismissed_proposals (
+		root_id      TEXT NOT NULL,
+		server_id    TEXT NOT NULL,
+		repo         TEXT NOT NULL,
+		branch       TEXT NOT NULL,
+		base         TEXT NOT NULL DEFAULT '',
+		turn_id      TEXT NOT NULL,
+		dismissed_at INTEGER NOT NULL,
+		PRIMARY KEY (root_id, server_id, repo, branch, base)
+	);`,
 }
 
 // DBFileName is the database file inside the data directory.

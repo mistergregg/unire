@@ -79,3 +79,27 @@ func TestMemoryStatsCompareRunsWithAndWithoutMemory(t *testing.T) {
 		t.Errorf("nothing is newer than the future: %+v", later)
 	}
 }
+
+func TestDismissedProposalsAreKeptPerConversationAndReplaced(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.DismissProposal(DismissedProposal{RootID: "a", ServerID: "g", Repo: "o/r", Branch: "agent/1", TurnID: "t1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DismissProposal(DismissedProposal{RootID: "a", ServerID: "g", Repo: "o/r", Branch: "agent/1", TurnID: "t2"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DismissProposal(DismissedProposal{RootID: "b", ServerID: "g", Repo: "o/r", Branch: "agent/1", TurnID: "t3"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.DismissedProposals("a")
+	if err != nil || len(got) != 1 || got[0].TurnID != "t2" || got[0].Branch != "agent/1" {
+		t.Fatalf("DismissedProposals(a) = %+v, %v", got, err)
+	}
+	if none, _ := s.DismissedProposals("none"); len(none) != 0 {
+		t.Errorf("another conversation has none: %+v", none)
+	}
+}

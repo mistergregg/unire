@@ -23,6 +23,12 @@ func TestAPushedBranchIsOfferedAndOpenedAfterTheOwnerSaysYes(t *testing.T) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /api/v1/repos/greg/api":
 			w.Write([]byte(`{"default_branch":"main"}`))
+		case "GET /api/v1/repos/greg/api/branches/agent/b":
+			w.Write([]byte(`{"commit":{"id":"headsha"}}`))
+		case "GET /api/v1/repos/greg/api/branches/main":
+			w.Write([]byte(`{"commit":{"id":"mainsha"}}`))
+		case "GET /api/v1/repos/greg/api/pulls":
+			w.Write([]byte(`[]`))
 		case "POST /api/v1/repos/greg/api/pulls":
 			opened = string(b)
 			w.Write([]byte(pr))
@@ -228,5 +234,55 @@ func TestAllowWorksWithStaleLoopbackEntrySaved(t *testing.T) {
 	got := e.srv.allowList()
 	if len(got) != 2 || got[0] != "192.168.1.20:443" || got[1] != "www.gitea.example.com:443" {
 		t.Errorf("allow list = %v, want the LAN entry and the new host only", got)
+	}
+}
+
+func TestProposalCanBeDismissedThroughAPI(t *testing.T) {
+	e := newEnv(t)
+	e.setup()
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/repos/greg/api":
+			w.Write([]byte(`{"default_branch":"main"}`))
+		case "GET /api/v1/repos/greg/api/branches/agent/b":
+			w.Write([]byte(`{"commit":{"id":"headsha"}}`))
+		case "GET /api/v1/repos/greg/api/branches/main":
+			w.Write([]byte(`{"commit":{"id":"mainsha"}}`))
+		case "GET /api/v1/repos/greg/api/pulls":
+			w.Write([]byte(`[]`))
+		default:
+			http.Error(w, "no route", 404)
+		}
+	}))
+	defer api.Close()
+
+	st := e.srv.store
+	g, err := st.AddGitServer(store.GitServer{Name: "home", Type: "gitea", BaseURL: api.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.srv.pulls.Provider = func(g store.GitServer) (gitprovider.Provider, error) {
+		return gitprovider.New(gitprovider.Config{Type: g.Type, BaseURL: g.BaseURL, Token: "t"})
+	}
+	ref := store.RepoRef{ServerID: g.ID, FullName: "greg/api"}
+	if err := st.CreateSession(store.Session{ID: "c1", Task: "Fix the bug", Agent: "claude", Mode: "hands-off", Prompt: "p", Branch: "agent/b", Repos: []store.RepoRef{ref}}); err != nil {
+		t.Fatal(err)
+	}
+	st.AddEvent("c1", "log", "api: pushed agent/b")
+
+	code, body := e.do("GET", "/api/sessions/c1/pulls", nil)
+	if code != 200 || !strings.Contains(body, `"branch":"agent/b"`) {
+		t.Fatalf("before dismiss = %d %s", code, body)
+	}
+	if code, _ := e.do("POST", "/api/sessions/c1/pulls/dismiss", map[string]any{"serverId": g.ID, "repo": "greg/api", "branch": "main"}); code != 400 {
+		t.Errorf("dismissing an unpushed branch = %d, want 400", code)
+	}
+	code, body = e.do("POST", "/api/sessions/c1/pulls/dismiss", map[string]any{"serverId": g.ID, "repo": "greg/api", "branch": "agent/b"})
+	if code != 200 {
+		t.Fatalf("dismiss = %d %s", code, body)
+	}
+	code, body = e.do("GET", "/api/sessions/c1/pulls", nil)
+	if code != 200 || !strings.Contains(body, `"proposals":[]`) {
+		t.Fatalf("after dismiss = %d %s", code, body)
 	}
 }

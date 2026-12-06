@@ -237,6 +237,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/memory/stats", s.auth(s.memoryStats))
 	mux.HandleFunc("GET /api/health", s.auth(s.getHealth))
 	mux.HandleFunc("GET /api/pulls/settings", s.auth(s.getPullSettings))
+	mux.HandleFunc("GET /api/tasks", s.auth(s.listTasks))
+	mux.HandleFunc("GET /api/tasks/{id}", s.auth(s.getTask))
 	mux.HandleFunc("PUT /api/pulls/settings", s.auth(s.putPullSettings))
 	mux.HandleFunc("GET /api/limits", s.auth(s.getLimits))
 	mux.HandleFunc("PUT /api/limits", s.auth(s.putLimits))

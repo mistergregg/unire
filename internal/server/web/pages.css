@@ -308,6 +308,13 @@ a.button.primary:hover { background: var(--primary-bg-hover); border-color: var(
 .pr-perms .ok { color: var(--ok); }
 .pr-perms .bad { color: var(--danger); }
 
+/* read-only repository protection and collaborator audit */
+.repo-audits { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; font-size: 13px; }
+.repo-audits:empty { display: none; }
+.repo-audit-item { padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); display: flex; flex-direction: column; gap: 2px; }
+.repo-audit-item .ok { color: var(--ok); }
+.repo-audit-item .bad { color: var(--danger); }
+
 .pr-base { display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 500; font-size: 13px; }
 .pr-base input { margin: 0; flex: 1; }
 .pr-another { display: flex; gap: 6px; align-items: center; flex: 1; min-width: 200px; }

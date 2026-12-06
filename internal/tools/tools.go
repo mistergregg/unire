@@ -249,7 +249,7 @@ var (
 
 // CallTools are the tools whose answer comes from Unire while the agent runs.
 func CallTools() []Tool {
-	return []Tool{Name, PRStatus, PRLogs, PRComments, PRReply, PRClose, PRReopen, Memory, Repo, Parent, PRList, PRUpdateBranch, PRMerge, AutomationNew}
+	return []Tool{Name, PRStatus, PRLogs, PRComments, PRReply, PRClose, PRReopen, Memory, Repo, RepoAudit, Parent, PRList, PRUpdateBranch, PRMerge, AutomationNew}
 }
 
 // PRTools are the call tools for a conversation with an open pull request.
@@ -374,6 +374,14 @@ var Repo = Tool{
 	Name: "repo",
 	Usage: `unire repo "<name or words>" - bring another of the owner's repos into /workspace (it is cloned there, on your branch, and pushed when you finish). ` +
 		`Use it when the work needs code that is not here. Unire says where it was cloned, or why not; it may ask the owner first, and it may give a short list to choose from (then run it again with the exact name, like "owner/name").`,
+}
+
+// RepoAudit lets the agent inspect visibility, default-branch protection, and
+// collaborators on the owner's repos via Unire's host-side git token (read-only).
+var RepoAudit = Tool{
+	Name: "repo-audit",
+	Usage: `unire repo-audit ["owner/repo" | "all"] - read-only check of repository visibility, default-branch protection rules, and collaborators using Unire's saved git server tokens. ` +
+		`Omit the argument to audit this conversation's repos (or all visible repos if none are attached); pass "all" to audit all accessible repos on connected git servers.`,
 }
 
 // Parent shows the latest state of the chat this one follows (its parent): what it was

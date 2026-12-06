@@ -311,8 +311,10 @@ function serverCard(s) {
   const status = el("span", { class: "muted" });
   const testBtn = el("button", {}, "Test");
   const prBtn = el("button", { title: "Check that the token can open and follow pull requests (changes nothing)" }, "Check pull requests");
+  const auditBtn = el("button", { title: "Read-only check of repo visibility, default-branch protection, and collaborators" }, "Audit repos");
   const prResult = el("ul", { class: "pr-perms" });
-  const prRepo = el("input", { type: "text", placeholder: "Check one repo: owner/name (optional)", spellcheck: "false", "aria-label": "Repo to check pull request access on" });
+  const auditResult = el("div", { class: "repo-audits" });
+  const prRepo = el("input", { type: "text", placeholder: "One repo: owner/name (optional)", spellcheck: "false", "aria-label": "Repo to check pull requests or audit" });
   const replaceBtn = el("button", {}, "Replace token");
   const removeBtn = el("button", { class: "danger" }, "Remove");
 
@@ -327,6 +329,13 @@ function serverCard(s) {
       prResult.replaceChildren(el("li", { class: "muted" }, "Checked on " + r.repo),
         ...r.capabilities.map((c) => el("li", { class: c.ok ? "ok" : "bad" }, (c.ok ? "✓ " : "✗ ") + c.name + (c.note ? " (" + c.note + ")" : ""))));
     } catch (e) { prResult.replaceChildren(); throw e; }
+  }));
+  auditBtn.addEventListener("click", () => guarded(auditBtn, async () => {
+    auditResult.replaceChildren(el("div", { class: "muted small" }, "Auditing repos…"));
+    try {
+      const r = await api("POST", "/api/servers/" + encodeURIComponent(s.id) + "/audit-repos", { repo: prRepo.value.trim() });
+      auditResult.replaceChildren(...renderRepoAudits(r));
+    } catch (e) { auditResult.replaceChildren(); throw e; }
   }));
   replaceBtn.addEventListener("click", () => guarded(replaceBtn, async () => {
     if (!tokenInput.value) throw new Error("Enter the new token first.");
@@ -350,8 +359,56 @@ function serverCard(s) {
       el("span", { class: "badge" }, s.type)),
     el("div", { class: "tile-body" }, s.tokenSet ? "Token saved and encrypted." : "No token saved yet."),
     el("div", { class: "item-actions" }, tokenInput, replaceBtn),
-    el("div", { class: "item-actions" }, testBtn, prBtn, removeBtn, status),
-    prRepo, prResult);
+    el("div", { class: "item-actions" }, testBtn, prBtn, auditBtn, removeBtn, status),
+    prRepo, prResult, auditResult);
+}
+
+function renderRepoAudits(r) {
+  const audits = r.audits || [];
+  if (!audits.length) {
+    return [el("div", { class: "muted small" }, "No repositories visible to this token.")];
+  }
+  const nodes = audits.map((a) => {
+    const vis = a.visibility || (a.private ? "private" : "public");
+    const meta = [vis];
+    if (a.archived) meta.push("archived");
+    if (a.defaultBranch) meta.push("default: " + a.defaultBranch);
+
+    const p = a.protection || {};
+    let protLine;
+    if (!p.known) {
+      protLine = el("div", { class: "muted" }, "? Protection unknown" + (p.note ? " — " + p.note : ""));
+    } else if (!p.protected) {
+      protLine = el("div", { class: "bad" }, "✗ Default branch is unprotected");
+    } else {
+      const detail = (p.rules && p.rules.length) ? " — " + p.rules.join("; ") : (p.note ? " — " + p.note : "");
+      protLine = el("div", { class: "ok" }, "✓ Default branch protected" + detail);
+    }
+
+    const c = a.collaborators || {};
+    let collabText;
+    if (!c.known) {
+      collabText = "Collaborators: unknown" + (c.note ? " (" + c.note + ")" : "");
+    } else if (!c.members || !c.members.length) {
+      collabText = "Collaborators: none listed";
+    } else {
+      collabText = "Collaborators: " + c.members.map((m) => m.role ? m.login + " (" + m.role + ")" : m.login).join(", ");
+    }
+
+    return el("div", { class: "repo-audit-item" },
+      el("div", { class: "repo-audit-head" },
+        el("strong", {}, a.fullName),
+        el("span", { class: "muted" }, " · " + meta.join(" · "))),
+      protLine,
+      el("div", { class: "muted" }, collabText));
+  });
+  if (r.truncated) {
+    nodes.push(el("div", { class: "muted small" }, "Showing first " + audits.length + " of " + r.total + " repos. Enter owner/name above to check a specific repo."));
+  }
+  if (r.errors && r.errors.length) {
+    nodes.push(el("div", { class: "bad small" }, "Could not audit: " + r.errors.join("; ")));
+  }
+  return nodes;
 }
 
 $("add-form").addEventListener("submit", (e) => {

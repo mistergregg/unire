@@ -93,6 +93,7 @@ func (s *Server) sessionConfig() sessions.Config {
 		Pulls:         s.pulls,
 		Upstream:      s,
 		Repos:         s,
+		RepoAudit:     s,
 		MaxRun:        time.Duration(s.limits().MaxRunMinutes) * time.Minute,
 		Attachments:   s.attachmentsDir(),
 		AutoPR:        s.autoOpenPulls(),

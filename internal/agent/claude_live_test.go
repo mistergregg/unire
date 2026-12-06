@@ -78,3 +78,30 @@ func TestClaudeLiveBackgroundTaskFinishedBeforeTheTurnEnded(t *testing.T) {
 		t.Fatal("not done after the report")
 	}
 }
+
+// Two background agents finish; Claude reports both in one turn, or folds a
+// notification into a turn that is already running. Neither may leave the run
+// waiting for a report that will never come.
+func TestClaudeLiveReportCoversEveryNotification(t *testing.T) {
+	_, drv, _ := claude{}.StartLive(LiveOptions{Mode: HandsOff})
+	d := drv.(*claudeLive)
+	_ = d.Begin(io.Discard, "x")
+	started(d)
+	for _, l := range []string{
+		`{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a1"},{"task_id":"a2"}]}`,
+		`{"type":"result","subtype":"success","result":"launched."}`,
+		`{"type":"system","subtype":"task_notification","task_id":"a1","status":"completed"}`,
+		`{"type":"system","subtype":"task_notification","task_id":"a2","status":"completed"}`,
+		`{"type":"system","subtype":"background_tasks_changed","tasks":[]}`,
+		`{"type":"system","subtype":"init","session_id":"s"}`,
+	} {
+		d.Line(l)
+	}
+	if d.Done() {
+		t.Fatal("done before the report")
+	}
+	d.Line(`{"type":"result","subtype":"success","result":"both found nothing.","origin":{"kind":"task-notification"}}`)
+	if !d.Done() {
+		t.Fatal("still waiting after one turn reported both")
+	}
+}

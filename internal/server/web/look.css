@@ -668,6 +668,10 @@ button.tiny:hover { color: var(--text); border-color: var(--muted); }
   flex: none; display: flex; flex-direction: column; gap: 2px;
   padding-top: 8px; border-top: 1px solid var(--line);
 }
+/* Workspace is the button below. The old label stays in the markup and is hidden. */
+.side-nav > .side-group { display: none; }
+.side-nav-items { display: none; }
+.side-nav-chevron { width: 16px; height: 16px; flex: none; }
 .side-nav-item {
   display: flex; align-items: center; gap: 9px; width: 100%;
   padding: 6px 10px; min-height: 32px; border-radius: 6px;
@@ -687,10 +691,48 @@ button.tiny:hover { color: var(--text); border-color: var(--muted); }
   stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
 }
 @media (max-width: 800px) {
-  .side { position: static; height: auto; max-height: none; min-height: 100vh; overflow: visible; border-right: none; display: flex; flex-direction: column; }
-  .side-list-wrap { flex: none; height: auto; min-height: auto; overflow: visible; }
-  .side-list { flex: none; height: auto; min-height: auto; overflow: visible; }
-  .side-nav { flex: none; margin-top: auto; padding-top: 16px; padding-bottom: 24px; }
+  /* The chat list is the whole screen. Workspace is one button at the bottom
+     until it is opened. An open chat still scrolls the page (the sidebar is hidden). */
+  html:has(.workspace:not([hidden]):not(.chat-open)),
+  body:has(.workspace:not([hidden]):not(.chat-open)) {
+    height: 100%;
+    overflow: hidden;
+  }
+  .workspace:not(.chat-open) {
+    height: 100vh;
+    height: 100dvh;
+    max-height: 100vh;
+    max-height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .workspace:not(.chat-open) .side {
+    position: relative;
+    height: 100%;
+    max-height: 100%;
+    min-height: 0;
+    overflow: hidden;
+    border-right: none;
+    display: flex;
+    flex-direction: column;
+  }
+  .workspace:not(.chat-open) .side > :not(.side-list-wrap):not(.side-nav) { flex: none; }
+  .workspace:not(.chat-open) .side-list-wrap {
+    flex: 1 1 0;
+    height: auto;
+    min-height: min(120px, 30dvh);
+    overflow: hidden;
+  }
+  .workspace:not(.chat-open) .side-list {
+    flex: 1 1 0;
+    height: auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .workspace:not(.chat-open) .side-nav {
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
+  }
 }
 
 @media (max-width: 1100px) {
@@ -1114,4 +1156,52 @@ body { font-size: 14px; line-height: 1.5; }
   .composer-bar #reply-attach { margin-left: auto; }
   .composer-bar .icon-btn { width: 32px; height: 32px; flex: none; }
   .composer-bar .pill-btn { flex: none; }
+}
+
+/* Workspace opens from one button on every screen width. Closed, the chat
+   list keeps the room. Open, the button stays put and the pages scroll under it. */
+.side-nav-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: none;
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  text-align: left;
+}
+.side-nav-toggle:hover:not(:disabled) {
+  background: var(--panel-subtle);
+  border-color: var(--muted);
+}
+.side-nav-chevron { margin-left: auto; transition: transform .15s ease; }
+.side-nav.is-open .side-nav-chevron { transform: rotate(180deg); }
+.side-nav.is-open {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 70%;
+  overflow: hidden;
+}
+.side-nav.is-open .side-nav-items {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-top: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+@media (max-width: 800px) {
+  .side-nav-toggle { min-height: 40px; padding: 8px 10px; font-size: 14px; }
 }

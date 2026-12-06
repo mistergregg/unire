@@ -148,12 +148,24 @@ function show(name) {
   document.querySelector("main").classList.toggle("wide", true);
   $("new-session").classList.toggle("selected", name === "new"); // lit while the new-chat screen is open
   $("nav").hidden = $("logout").hidden = name === "auth";
+  // Coming back to the chat list closes Workspace, so the chats have the room.
+  if (name === "sessions") setSideNavOpen(false);
   document.querySelectorAll(".tab").forEach((t) => t.setAttribute("aria-current", String(TAB_OF[name] === t.dataset.view)));
   if (name === "sessions") setViewHash("");
   else if (name !== "auth" && name !== "session" && name !== "repomem" && name !== "settings" && name !== "task") setViewHash(name);
   if (name === "sessions" || name === "auth") window.scrollTo(0, 0);
   if ((name === "new" || name === "session") && typeof refreshUsage === "function") refreshUsage();
 }
+
+// The same control on a phone and a wide screen. .is-open shows the pages.
+function setSideNavOpen(open) {
+  const nav = $("nav");
+  const btn = $("side-nav-toggle");
+  if (!nav || !btn) return;
+  nav.classList.toggle("is-open", open);
+  btn.setAttribute("aria-expanded", String(open));
+}
+$("side-nav-toggle").addEventListener("click", () => setSideNavOpen(!$("nav").classList.contains("is-open")));
 
 // Top header height measurement (if a top bar is present; 0px in sidebar layout).
 const topBar = document.querySelector(".top");
@@ -265,6 +277,8 @@ document.addEventListener("keydown", (e) => {
   } else if (e.key === "Escape" && document.activeElement === search) {
     if (search.value) { search.value = ""; search.dispatchEvent(new Event("input")); }
     search.blur();
+  } else if (e.key === "Escape" && $("nav") && $("nav").classList.contains("is-open")) {
+    setSideNavOpen(false);
   }
 });
 

@@ -671,7 +671,7 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {
 			preamble = noRepoNote(ranked) + preamble
 		}
 		for _, c := range picked {
-			req.Repos = append(req.Repos, refOf(c))
+			req.Repos = append(req.Repos, guessedRef(c))
 		}
 	}
 	repos, err := s.resolveRepos(req.Repos)

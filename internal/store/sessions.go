@@ -16,6 +16,10 @@ type RepoRef struct {
 	FullName string `json:"fullName"`
 	CloneURL string `json:"cloneUrl"`
 	Base     string `json:"base"` // base branch; empty means the repo's default
+	// Guessed: Unire picked it from the owner's words, and no session in the
+	// conversation has changed it yet. Memory is not saved for such a repo, so
+	// a wrong guess does not file unrelated work under it.
+	Guessed bool `json:"guessed,omitempty"`
 }
 
 // Session statuses.

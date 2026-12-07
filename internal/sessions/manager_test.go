@@ -31,6 +31,7 @@ type fakeSandbox struct {
 	stuck       chan struct{} // if set, the agent ignores being stopped until it is closed
 	panicOn     string        // if set, running this command (agent, or the first word of a command) panics
 	heads       int           // rev-parse calls: the first of each pair is the start HEAD, the second differs (the agent committed)
+	unchanged   bool          // HEAD never moves: the agent changed nothing
 
 	mu       sync.Mutex
 	files    map[string]string // files the workflow wrote into the sandbox, by path
@@ -85,7 +86,7 @@ func (f *fakeSandbox) Exec(ctx context.Context, o runner.ExecOpts) error {
 					f.heads++
 					n := f.heads
 					f.mu.Unlock()
-					if n%2 == 1 {
+					if n%2 == 1 || f.unchanged {
 						io.WriteString(o.Stdout, "aaa\n")
 					} else {
 						io.WriteString(o.Stdout, "bbb\n")
@@ -1282,5 +1283,53 @@ func TestRepoAuditToolIsGivenAndRoutedToAuditor(t *testing.T) {
 	sb.mu.Unlock()
 	if !strings.Contains(ans, "PROTECTED") {
 		t.Fatalf("answer written to sandbox = %q", ans)
+	}
+}
+
+func TestAGuessedRepoGetsNoMemoryUntilAChatChangesIt(t *testing.T) {
+	guessed := func() Request {
+		r := memReq()
+		r.Repos[0].Ref.Guessed = true
+		return r
+	}
+	// It is only used: nothing changes, so nothing is filed under it.
+	sb := &fakeSandbox{unchanged: true, outFiles: map[string]string{
+		"/workspace/.unire-out/summary.md":   "## Asked\nchat",
+		"/workspace/.unire-out/api.brief.md": "## Gotchas\nunrelated",
+	}}
+	m, st := setup(t, sb)
+	first, err := m.Start(guessed())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Wait()
+	if sum, ok, _ := st.Summary(first.ID); !ok || len(sum.Repos) != 0 {
+		t.Errorf("the summary is kept but not filed under a guessed repo: %+v", sum)
+	}
+	if list, _ := st.RepoSummaries("g/me/api", 10); len(list) != 0 {
+		t.Errorf("a guessed repo lists %d summaries", len(list))
+	}
+	if _, ok, _ := st.RepoMemory("g/me/api"); ok {
+		t.Error("a guessed repo's brief was written")
+	}
+	if x, _, _ := st.Session(first.ID); !x.Repos[0].Guessed {
+		t.Error("an unchanged repo stays guessed")
+	}
+	if log := logText(st, first.ID); !strings.Contains(log, "memory: not saved for me/api") {
+		t.Errorf("the log says why:\n%s", log)
+	}
+
+	// A chat that changes it confirms it: memory is saved and it stops being a guess.
+	sb.unchanged = false
+	second, _ := m.Start(guessed())
+	m.Wait()
+	if sum, _, _ := st.Summary(second.ID); len(sum.Repos) != 1 || sum.Repos[0] != "g/me/api" {
+		t.Errorf("a changed repo gets the summary: %+v", sum.Repos)
+	}
+	if _, ok, _ := st.RepoMemory("g/me/api"); !ok {
+		t.Error("a changed repo gets its brief")
+	}
+	if x, _, _ := st.Session(second.ID); x.Repos[0].Guessed {
+		t.Error("a changed repo is no longer a guess")
 	}
 }

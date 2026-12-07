@@ -4,14 +4,9 @@ Settings, Sandboxes & Network, **Add-ons** turns on extra tool sets for the sand
 
 An add-on can give two things: **tools** in the sandbox (its `install.sh`, run when the image is built), and a **skill** for the agent (its `SKILL.md`), which the agent opens by itself when the work needs it. A folder with only a `SKILL.md` is a skill-only add-on: it needs no image build.
 
-Add-ons come from **sources**, repos of add-ons (below). Every install has the default source, [mistergregg/unire-addons](https://github.com/mistergregg/unire-addons), with the 3D printing and electronics add-ons; you can add more sources next to it.
+Add-ons come from **sources**, repos of add-ons (below). Every install has the default source, [mistergregg/unire-addons](https://github.com/mistergregg/unire-addons), whose README lists its add-ons; you can add more sources next to it.
 
-| Add-on | Adds | Tools |
-|---|---|---|
-| 3D modelling and printing (`3d-print`) | about 1.5 GB | build123d, trimesh, OpenSCAD, CuraEngine, ADMesh, `unire-3d`, `unire-enclosure`, `unire-slice`, `unire-mesh-check`, `unire-stl-shot` |
-| Electronics and CAD/CAM (`cad`) | about 3 GB | `kicad-cli` (DRC, Gerbers, STEP), FreeCAD (`freecadcmd`), `unire-kicad-check` |
-
-Upgrading from a version that had them built in: the default source is downloaded when Unire starts, the add-ons that were on come back on, and the image already built for them is used again (the files are the same, so nothing is rebuilt).
+Upgrading from a version that had some add-ons built in: the default source is downloaded when Unire starts, the add-ons that were on come back on, and the image already built for them is used again (the files are the same, so nothing is rebuilt).
 
 ## How it works
 
@@ -46,6 +41,6 @@ The folder format:
 
 1. In an add-on repo (for example `unire-addons`), make a folder `<id>/` with a `SKILL.md`. Its description says when to use it (that is all an agent sees until it opens the skill); the rest is the guide: the commands and what they cannot do. Keep it short and honest.
 2. For tools, add an `install.sh`. It runs as root during the build, with the folder copied to `/opt/unire-addons/<id>`. Put commands in `<id>/bin/`; `install.sh` links them into `/usr/local/bin`. Add an `addon.json` with the name, summary, size and `env` if the tools need environment variables. `SKILL.md` and `addon.json` are not part of the image, so editing them does not rebuild it. An add-on can also ask for settings and run containers: see [addon-settings.md](addon-settings.md).
-3. Add `experiments/hardware-pipeline/ci/test-<id>.sh` here, and the id to the matrix in `.github/workflows/hardware-image.yml` (here) and in the add-on repo's workflow.
+3. Test it in the add-on repo, not here: add its checks to that repo's own CI (in `unire-addons`, `ci/<id>/test.sh`, which `.github/workflows/image.yml` runs in an image built with the add-on). Unire's own CI tests only the generic mechanism, with fixture add-ons, and never depends on a particular add-on.
 
-To try a set by hand, from this repo: `go run ./addons/cmd/addon-context ../unire-addons 3d-print cad | docker build --build-arg BASE=unire-sandbox:latest -t test -`.
+To try a set by hand, from this repo: `go run ./addons/cmd/addon-context ../unire-addons <id> <id> | docker build --build-arg BASE=unire-sandbox:latest -t test -`.

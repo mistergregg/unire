@@ -317,3 +317,17 @@ func (o ollama) StartLive(opt LiveOptions) ([]string, LiveDriver, error) {
 	argv := append([]string{"codex", "app-server"}, cfgArgs...)
 	return argv, &codexLive{dir: dir, model: o.Model, resume: opt.Resume, fallback: opt.Fallback, kinds: map[int]string{}}, nil
 }
+
+// explainCodexError adds a plain hint to a Codex error when Ollama answered
+// that the request needs an Ollama account. Ollama says this for its hosted
+// web search and for cloud models, even when the chat model itself runs on the
+// owner's own server, so the bare message reads as if the local model were at
+// fault.
+func explainCodexError(msg string) string {
+	low := strings.ToLower(msg)
+	if !strings.Contains(low, "requires an ollama account") && !strings.Contains(low, "sign in to ollama") {
+		return msg
+	}
+	return "Ollama says this needs an Ollama account. That is usually its hosted web search (or a cloud model), not your local model. " +
+		"Run `ollama signin` on the Ollama host and try again. Ollama said: " + msg
+}

@@ -210,7 +210,7 @@ func (d *codexLive) Line(line string) Event {
 			}
 		}
 		if failure != "" && (kind == "initialize" || kind == "thread" || kind == "turn") {
-			ev.Progress = "codex error: " + failure
+			ev.Progress = "codex error: " + explainCodexError(failure)
 			d.active, d.sawTurn, d.failed = false, true, true // nothing more will happen
 			for _, s := range append(append([]Steer(nil), d.afterStop...), d.queue...) {
 				ev.Msgs = append(ev.Msgs, MsgState{ID: s.ID, State: MsgFailed})
@@ -248,7 +248,7 @@ func (d *codexLive) Line(line string) Event {
 				if te, ok := t["error"].(map[string]any); ok {
 					msg, _ = te["message"].(string)
 				}
-				ev.Progress = "the turn failed: " + clip(msg, 300)
+				ev.Progress = "the turn failed: " + clip(explainCodexError(msg), 600)
 			}
 			// What to do next: carry on from the messages that wait, as one turn.
 			if batch := append(d.afterStop, d.queue...); len(batch) > 0 {
@@ -262,7 +262,7 @@ func (d *codexLive) Line(line string) Event {
 			if e, ok := p["error"].(map[string]any); ok {
 				msg, _ := e["message"].(string)
 				if willRetry, _ := p["willRetry"].(bool); !willRetry {
-					ev.Progress = "codex error: " + clip(msg, 300)
+					ev.Progress = "codex error: " + clip(explainCodexError(msg), 600)
 				}
 			}
 		}

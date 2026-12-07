@@ -553,3 +553,7 @@ table.stats th { color: var(--muted); font-weight: 600; font-size: 12px; text-tr
 .order-label { font-size: 13.5px; }
 .order-actions { display: flex; gap: 2px; }
 .addon-broken { margin: 6px 0 0; color: var(--warn); }
+
+/* Which agents an add-on is for (app.js: addonUsedBy) */
+.addon-agents { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 6px; }
+.addon-agent { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 12.5px; }

@@ -598,9 +598,11 @@ $("sb-form").addEventListener("submit", (e) => {
 // host and gives the agent their skills.
 let addonPoll = null;
 let addonServers = [];
+let addonAgentList = []; // the agents an add-on can be chosen for: [{id, label}]
 // keep: re-render without losing ticks the owner has not saved yet.
 function fillAddons(r, keep) {
   const addons = r.addons || [];
+  addonAgentList = r.agentOptions || [];
   const ticked = {};
   if (keep) document.querySelectorAll("[data-addon]").forEach((b) => { ticked[b.dataset.addon] = b.checked; });
   const groups = [];
@@ -616,6 +618,13 @@ function fillAddons(r, keep) {
   if (!rows.length) rows.push(el("p", { class: "muted small" }, "No add-ons yet. Add a source below, for example mistergregg/unire-addons for 3D printing and electronics."));
   $("addon-list").replaceChildren(...rows);
   fillAddonSources(r);
+  fillAddonBuild(r);
+  scheduleAddonPoll(r);
+}
+
+// The line (and build log) under the add-ons that says what chats will run in.
+function fillAddonBuild(r) {
+  const addons = r.addons || [];
   const on = addons.filter((a) => a.enabled).map((a) => a.name);
   const b = r.build;
   let text = "No add-ons: chats run in " + r.base + ".";
@@ -627,15 +636,51 @@ function fillAddons(r, keep) {
   const log = $("addon-log");
   log.hidden = !(b && b.log && b.state !== "ready");
   log.textContent = b && b.log ? b.log.split("\n").slice(-12).join("\n") : "";
+}
+
+// While an image builds or a service starts, look again every few seconds. The look
+// only updates the status lines: it must never rebuild the rows, which would throw
+// away what the owner is typing or has reordered and not saved yet.
+function scheduleAddonPoll(r) {
   clearTimeout(addonPoll);
-  const starting = addons.some((x) => (x.services || []).some((v) => v.state === "starting"));
-  if (((b && b.state === "building") || starting) && activeSettingsTab === "sandboxes") {
-    addonPoll = setTimeout(() => api("GET", "/api/addons").then((x) => fillAddons(x, true)).catch(() => {}), 5000);
+  const starting = (r.addons || []).some((x) => (x.services || []).some((v) => v.state === "starting"));
+  if (((r.build && r.build.state === "building") || starting) && activeSettingsTab === "sandboxes") {
+    addonPoll = setTimeout(() => api("GET", "/api/addons").then(refreshAddonStatus).catch(() => {}), 5000);
   }
+}
+
+function refreshAddonStatus(r) {
+  const shown = [...document.querySelectorAll("[data-addon]")].map((b) => b.dataset.addon).sort().join(",");
+  const now = (r.addons || []).map((a) => a.id).sort().join(",");
+  if (shown !== now) return fillAddons(r, true); // an add-on came or went: a full redraw is right
+  for (const a of r.addons || []) {
+    const box = document.querySelector('[data-addon-svcs="' + a.id + '"]');
+    if (box) box.replaceWith(addonServices(a));
+  }
+  fillAddonBuild(r);
+  scheduleAddonPoll(r);
 }
 
 // One add-on: tick box, name, summary, size or "skill only", and the install
 // script (it runs as root in the image build) so it can be read before ticking.
+// "Used by": which agents the add-on is for. Every agent gets an add-on that is on
+// unless the owner picks some here (say, only the agents that have no search of their
+// own). Shown for an add-on that is ticked; saved with the tick boxes.
+function addonUsedBy(a, box) {
+  const wrap = el("div", { class: "addon-agents", role: "group", "aria-label": "Agents that use " + a.name });
+  if (!addonAgentList.length) { wrap.hidden = true; return wrap; }
+  const have = new Set(a.agents || []);
+  wrap.append(el("span", { class: "muted small" }, "Used by:"));
+  for (const ag of addonAgentList) {
+    const cb = el("input", { type: "checkbox", "data-addon-agent": a.id, value: ag.id, "aria-label": ag.label + " uses " + a.name });
+    cb.checked = have.has(ag.id);
+    wrap.append(el("label", { class: "addon-agent" }, cb, ag.label));
+  }
+  wrap.hidden = !box.checked;
+  box.addEventListener("change", () => { wrap.hidden = !box.checked; });
+  return wrap;
+}
+
 function addonRow(a, ticked) {
   const box = el("input", { type: "checkbox", id: "addon-on-" + a.id, "data-addon": a.id, "aria-label": a.name });
   box.checked = a.id in ticked ? ticked[a.id] : a.enabled;
@@ -644,6 +689,7 @@ function addonRow(a, ticked) {
   if (a.skillOnly) title.append(el("span", { class: "badge" }, "skill only"));
   const info = el("div", { class: "grow" }, title,
     el("p", { class: "setting-row-desc muted" }, (a.summary || "") + (a.size && !a.skillOnly ? " (" + a.size + ")" : "")));
+  info.append(addonUsedBy(a, box));
   if (a.install) info.append(el("details", { class: "addon-install" }, el("summary", {}, "Install script"), el("pre", {}, a.install)));
   // What an add-on declares is shown by code that must never take the page down: if its
   // settings or services cannot be drawn, the row still shows, with the reason.
@@ -666,7 +712,7 @@ function addonServices(a) {
     if (v.error) line.append(el("span", { class: "muted small" }, " (" + v.error + ")"));
     return line;
   });
-  return el("div", { class: "addon-svcs" }, ...rows);
+  return el("div", { class: "addon-svcs", "data-addon-svcs": a.id }, ...rows);
 }
 
 // The settings an add-on asks for, saved on their own (not with the tick boxes).
@@ -825,7 +871,15 @@ $("addon-form").addEventListener("submit", (e) => {
   e.preventDefault();
   guarded($("addon-submit"), async () => {
     const enabled = [...document.querySelectorAll("[data-addon]")].filter((b) => b.checked).map((b) => b.dataset.addon);
-    fillAddons(await api("PUT", "/api/addons", { enabled }));
+    const agents = {};
+    for (const id of enabled) {
+      const boxes = [...document.querySelectorAll('[data-addon-agent="' + id + '"]')];
+      if (!boxes.length) continue;
+      const picked = boxes.filter((b) => b.checked).map((b) => b.value);
+      if (!picked.length) throw new Error("Pick at least one agent for " + id + ", or untick the add-on.");
+      agents[id] = picked;
+    }
+    fillAddons(await api("PUT", "/api/addons", { enabled, agents }));
     banner(enabled.length ? "Add-ons saved. The image is being prepared; it applies to the next run." : "Add-ons turned off. The next run uses the plain sandbox image.");
   });
 });

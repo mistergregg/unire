@@ -46,13 +46,16 @@ func (t addonTools) declared(name string) (addons.Addon, addons.AgentTool, addon
 	return addons.Addon{}, addons.AgentTool{}, addons.Service{}, false
 }
 
-// Tools are the commands to give an agent now. A tool is given as soon as its service
+// Tools are the commands to give an agent now: those of add-ons the owner chose it for. A tool is given as soon as its service
 // is wanted, not when it is running, so the agent can say what is wrong if it is not.
-func (t addonTools) Tools() (out []tools.Tool) {
+func (t addonTools) Tools(agent string) (out []tools.Tool) {
 	// Whatever is wrong with an add-on, it must not stop a chat from starting.
 	defer safe.Recover("add-on tools", func(error) { out = nil })
 	seen := map[string]bool{}
 	for _, a := range t.s.enabledAddons() {
+		if !t.s.addonUsableBy(a.ID, agent) {
+			continue
+		}
 		for _, tl := range a.Tools {
 			if seen[tl.Name] {
 				continue

@@ -8,6 +8,10 @@ Add-ons come from **sources**, repos of add-ons (below). Every install has the d
 
 Upgrading from a version that had some add-ons built in: the default source is downloaded when Unire starts, the add-ons that were on come back on, and the image already built for them is used again (the files are the same, so nothing is rebuilt).
 
+## Which agents an add-on is for
+
+An add-on that is on is for every agent: each one finds its skill and is given its tools. Under a ticked add-on, **Used by** lists the agents (Claude Code, Codex, Antigravity, Grok, Ollama, ...); untick some to give the add-on only to the rest, for example web search only to the agents that have none of their own. Save keeps the choice with the tick boxes. At least one agent must stay ticked (untick the add-on instead). A chat uses the agent it runs with, so changing the agent of a reply changes what it is given. The sandbox image is shared, so the tools an add-on installs are in every sandbox; this only decides who is told about it. The choice is the setting `addons_agents` (`PUT /api/addons` with `"agents": {"<add-on id>": ["<agent id>", ...]}`; leaving `agents` out keeps it as it is).
+
 ## How it works
 
 - **One image, built on your server.** Unire writes a Dockerfile `FROM` the sandbox image with an install step for each add-on that is on (`addons.Dockerfile`), and runs `docker build` through the Docker socket it already uses. Nothing is downloaded from a registry for add-ons, so any combination works. The agents, git and checking tools of the sandbox image are all still there.

@@ -27,19 +27,19 @@ func (s *Server) enabledAddons() []addons.Addon {
 // Settings. Every add-on that is on gives the agent its skill.
 func (s *Server) sessionRunner(sb Sandbox) (runner.Runner, []workflow.Skill) {
 	on := s.enabledAddons()
-	skills := addonSkills(on)
+	skills := s.addonSkills(on)
 	if len(addons.Installed(on)) == 0 {
 		return s.runnerFactory(sb), skills
 	}
 	return addonRunner{s: s, sb: sb, list: addons.Installed(on)}, skills
 }
 
-// addonSkills are the skills of the add-ons on.
-func addonSkills(on []addons.Addon) []workflow.Skill {
+// addonSkills are the skills of the add-ons on, each for the agents the owner chose.
+func (s *Server) addonSkills(on []addons.Addon) []workflow.Skill {
 	var out []workflow.Skill
 	for _, a := range on {
 		if len(a.Skill) > 0 {
-			out = append(out, workflow.Skill{ID: a.ID, Files: a.Skill})
+			out = append(out, workflow.Skill{ID: a.ID, Files: a.Skill, Agents: s.addonRestrictedTo(a.ID)})
 		}
 	}
 	return out
@@ -47,7 +47,9 @@ func addonSkills(on []addons.Addon) []workflow.Skill {
 
 type addonView struct {
 	addons.Addon
-	Enabled  bool          `json:"enabled"`
+	Enabled bool `json:"enabled"`
+	// Agents are the ids of the agents the add-on is for (all of them unless the owner chose).
+	Agents   []string      `json:"agents"`
 	Settings []settingView `json:"settings"`
 	Services []serviceView `json:"services"`
 }
@@ -66,7 +68,7 @@ func (s *Server) getAddons(w http.ResponseWriter, _ *http.Request) {
 	}
 	list := make([]addonView, 0, len(all))
 	for _, a := range all {
-		list = append(list, addonView{Addon: a, Enabled: ids[a.ID], Settings: s.settingViews(a), Services: s.serviceViews(a, ids[a.ID])})
+		list = append(list, addonView{Addon: a, Enabled: ids[a.ID], Agents: s.addonAgentIDs(a.ID), Settings: s.settingViews(a), Services: s.serviceViews(a, ids[a.ID])})
 	}
 	servers := []serverOption{}
 	if gs, err := s.store.GitServers(); err == nil {
@@ -77,7 +79,7 @@ func (s *Server) getAddons(w http.ResponseWriter, _ *http.Request) {
 	if sources == nil {
 		sources = []sourceView{}
 	}
-	resp := map[string]any{"addons": list, "sources": sources, "servers": servers, "base": s.sandbox().Image}
+	resp := map[string]any{"addons": list, "sources": sources, "servers": servers, "base": s.sandbox().Image, "agentOptions": agentOptions()}
 	if b := s.addonBuilds.status(s.sandbox().Image, on); b != nil {
 		resp["build"] = b
 	}
@@ -87,6 +89,9 @@ func (s *Server) getAddons(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) putAddons(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Enabled []string `json:"enabled"`
+		// Agents are the agents each add-on is for (add-on id -> agent ids). Left out:
+		// the choices stay as they are.
+		Agents map[string][]string `json:"agents"`
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -95,6 +100,13 @@ func (s *Server) putAddons(w http.ResponseWriter, r *http.Request) {
 	for _, id := range req.Enabled {
 		if len(addons.CleanIn(all, []string{id})) == 0 {
 			writeErr(w, http.StatusBadRequest, fmt.Sprintf("unknown add-on %q", id))
+			return
+		}
+	}
+	if req.Agents != nil {
+		known := func(id string) bool { return len(addons.CleanIn(all, []string{id})) == 1 }
+		if err := s.setAddonAgents(req.Agents, known); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
 	}

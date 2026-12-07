@@ -190,6 +190,19 @@ func FetchOllamaModels(ctx context.Context, client *http.Client, cfg EndpointCon
 	return ParseOllamaTags(body)
 }
 
+// ollamaOffFeatures are Codex features that can add "additional_tools" input
+// items or reach chatgpt.com, which Ollama's API cannot take.
+var ollamaOffFeatures = []string{
+	"apps",
+	"incremental_tools",
+	"incremental_tools_legacy",
+	"incremental_tools_legacy_gcp",
+	"deferred_tool_world_state",
+	"plugins",
+	"remote_plugin",
+	"tool_suggest",
+}
+
 func (o ollama) configArgs() ([]string, error) {
 	if strings.TrimSpace(o.URL) == "" {
 		return nil, errors.New("ollama is not configured; open the Agents page and add its server URL first")
@@ -204,10 +217,12 @@ func (o ollama) configArgs() ([]string, error) {
 		"-c", `model_providers.unire_ollama.base_url="` + apiV1 + `"`,
 		"-c", `model_providers.unire_ollama.wire_api="responses"`,
 		// Codex adds extra tool definitions as "additional_tools" input items
-		// (from its ChatGPT apps/connectors). Ollama's Responses API rejects that
-		// item type, so keep them off; they need an OpenAI sign-in anyway.
-		"-c", "features.apps=false",
-		"-c", "features.incremental_tools=false",
+		// (from its ChatGPT apps/connectors and deferred tools). Ollama's
+		// Responses API rejects that item type, so keep every source of them
+		// off; they need an OpenAI sign-in anyway.
+	}
+	for _, f := range ollamaOffFeatures {
+		args = append(args, "-c", "features."+f+"=false")
 	}
 	if o.APIKey != "" {
 		args = append(args, "-c", `model_providers.unire_ollama.env_key="UNIRE_OLLAMA_KEY"`)

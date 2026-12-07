@@ -139,30 +139,30 @@ func (c *svcContainer) env(key string) string {
 	return ""
 }
 
-const searchSvcName = "unire-addon-web-search-search"
+const searchSvcName = "unire-addon-demo-search"
 
 // withSearchSource puts an add-on that has settings and a service in place.
 func withSearchSource(t *testing.T, e *env, manifest string) {
 	t.Helper()
 	if manifest == "" {
-		manifest = `{"name": "Web search", "summary": "Search.",
+		manifest = `{"name": "Demo", "summary": "Search.",
 		  "settings": [
 		    {"key": "mode", "label": "Mode", "type": "select", "options": ["builtin", "external"], "default": "builtin"},
 		    {"key": "url", "label": "Address", "type": "url"},
 		    {"key": "api-key", "label": "Key", "type": "secret"},
 		    {"key": "count", "label": "Results", "type": "number", "default": "5"}
 		  ],
-		  "services": [{"name": "search", "image": "searxng/searxng:latest", "port": 8080, "memory": "512m",
-		    "env": {"SEARXNG_SECRET": "${instance_secret}", "RESULTS": "${count}"},
-		    "files": {"/etc/searxng/settings.yml": "services/searxng.yml"},
+		  "services": [{"name": "search", "image": "example/engine:latest", "port": 8080, "memory": "512m",
+		    "env": {"ENGINE_SECRET": "${instance_secret}", "RESULTS": "${count}"},
+		    "files": {"/etc/engine/settings.yml": "services/engine.yml"},
 		    "health": "/healthz", "when": {"setting": "mode", "equals": "builtin"}}]}`
 	}
 	src := addonSource{ServerID: "s1", Repo: "greg/addons", SHA: "5555555555555555555555555555555555555555"}
 	dir := e.srv.sourceDir(src)
 	for name, body := range map[string]string{
-		"web-search/SKILL.md":             "---\nname: web-search\ndescription: Search the web.\n---\nUse unire search.\n",
-		"web-search/addon.json":           manifest,
-		"web-search/services/searxng.yml": "results: ${count}\nsecret: ${instance_secret}\n",
+		"demo/SKILL.md":            "---\nname: demo\ndescription: Demo add-on.\n---\nUse it.\n",
+		"demo/addon.json":          manifest,
+		"demo/services/engine.yml": "results: ${count}\nsecret: ${instance_secret}\n",
 	} {
 		p := filepath.Join(dir, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -203,26 +203,26 @@ func TestAServiceIsStartedWithItsSettingsFilledIn(t *testing.T) {
 	if n, _ := f.count(); n != 0 {
 		t.Fatalf("an add-on that is off must not run: %d containers", n)
 	}
-	e.do("PUT", "/api/addons", map[string]any{"enabled": []string{"web-search"}})
-	waitState(t, e, "web-search", "search", "running")
+	e.do("PUT", "/api/addons", map[string]any{"enabled": []string{"demo"}})
+	waitState(t, e, "demo", "search", "running")
 
 	c := f.container(searchSvcName)
 	if c == nil || c.state != "running" {
 		t.Fatalf("container = %+v", c)
 	}
-	if c.env("RESULTS") != "5" || len(c.env("SEARXNG_SECRET")) < 32 {
+	if c.env("RESULTS") != "5" || len(c.env("ENGINE_SECRET")) < 32 {
 		t.Errorf("env not filled in: %v", c.args)
 	}
-	if got := c.files["/etc/searxng/settings.yml"]; !strings.Contains(got, "results: 5\n") || !strings.Contains(got, "secret: "+c.env("SEARXNG_SECRET")) {
+	if got := c.files["/etc/engine/settings.yml"]; !strings.Contains(got, "results: 5\n") || !strings.Contains(got, "secret: "+c.env("ENGINE_SECRET")) {
 		t.Errorf("file = %q", got)
 	}
 	joined := strings.Join(c.args, " ")
-	for _, want := range []string{"--network unire-addons", "--restart unless-stopped", "-m 512m", "unire.addon-service=1", "-p 127.0.0.1::8080", "searxng/searxng:latest"} {
+	for _, want := range []string{"--network unire-addons", "--restart unless-stopped", "-m 512m", "unire.addon-service=1", "-p 127.0.0.1::8080", "example/engine:latest"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("create args lack %q: %s", want, joined)
 		}
 	}
-	if u, ok := e.srv.addonServiceURL("web-search", "search"); !ok || u != "http://127.0.0.1:49153" {
+	if u, ok := e.srv.addonServiceURL("demo", "search"); !ok || u != "http://127.0.0.1:49153" {
 		t.Errorf("url = %q %v", u, ok)
 	}
 	if !f.netMade {
@@ -238,9 +238,9 @@ func TestInsideAContainerAServiceIsCalledByNameOnTheSharedNetwork(t *testing.T) 
 	e := newEnv(t)
 	e.setup()
 	withSearchSource(t, e, "")
-	e.do("PUT", "/api/addons", map[string]any{"enabled": []string{"web-search"}})
-	waitState(t, e, "web-search", "search", "running")
-	if u, _ := e.srv.addonServiceURL("web-search", "search"); u != "http://"+searchSvcName+":8080" {
+	e.do("PUT", "/api/addons", map[string]any{"enabled": []string{"demo"}})
+	waitState(t, e, "demo", "search", "running")
+	if u, _ := e.srv.addonServiceURL("demo", "search"); u != "http://"+searchSvcName+":8080" {
 		t.Errorf("url = %q", u)
 	}
 	if len(f.joined) == 0 || f.joined[len(f.joined)-1] != "unire-main" {
@@ -257,12 +257,12 @@ func TestAServiceFollowsTheSettings(t *testing.T) {
 	e := newEnv(t)
 	e.setup()
 	withSearchSource(t, e, "")
-	e.do("PUT", "/api/addons", map[string]any{"enabled": []string{"web-search"}})
-	waitState(t, e, "web-search", "search", "running")
+	e.do("PUT", "/api/addons", map[string]any{"enabled": []string{"demo"}})
+	waitState(t, e, "demo", "search", "running")
 	first := f.container(searchSvcName).hash
 
 	// Another number: the container is replaced, with the new value.
-	e.do("PUT", "/api/addons/web-search/settings", map[string]any{"values": map[string]string{"count": "8"}})
+	e.do("PUT", "/api/addons/demo/settings", map[string]any{"values": map[string]string{"count": "8"}})
 	for i := 0; i < 300 && (f.container(searchSvcName) == nil || f.container(searchSvcName).hash == first || f.container(searchSvcName).state != "running"); i++ {
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -271,23 +271,23 @@ func TestAServiceFollowsTheSettings(t *testing.T) {
 	}
 
 	// External mode: the built-in container is not wanted any more.
-	e.do("PUT", "/api/addons/web-search/settings", map[string]any{"values": map[string]string{"mode": "external"}})
-	waitState(t, e, "web-search", "search", "off")
+	e.do("PUT", "/api/addons/demo/settings", map[string]any{"values": map[string]string{"mode": "external"}})
+	waitState(t, e, "demo", "search", "off")
 	for i := 0; i < 300 && f.container(searchSvcName) != nil; i++ {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if f.container(searchSvcName) != nil {
 		t.Error("the container is still there in external mode")
 	}
-	if _, ok := e.srv.addonServiceURL("web-search", "search"); ok {
+	if _, ok := e.srv.addonServiceURL("demo", "search"); ok {
 		t.Error("an off service still has an address")
 	}
 
 	// Turning the add-on off removes it too.
-	e.do("PUT", "/api/addons/web-search/settings", map[string]any{"values": map[string]string{"mode": "builtin"}})
-	waitState(t, e, "web-search", "search", "running")
+	e.do("PUT", "/api/addons/demo/settings", map[string]any{"values": map[string]string{"mode": "builtin"}})
+	waitState(t, e, "demo", "search", "running")
 	e.do("PUT", "/api/addons", map[string]any{"enabled": []string{}})
-	waitState(t, e, "web-search", "search", "stopped")
+	waitState(t, e, "demo", "search", "stopped")
 	for i := 0; i < 300 && f.container(searchSvcName) != nil; i++ {
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -302,17 +302,17 @@ func TestARestartKeepsARunningServiceAndKeepsItsSecret(t *testing.T) {
 	e := newEnv(t)
 	e.setup()
 	withSearchSource(t, e, "")
-	e.do("PUT", "/api/addons", map[string]any{"enabled": []string{"web-search"}})
-	waitState(t, e, "web-search", "search", "running")
-	secret := f.container(searchSvcName).env("SEARXNG_SECRET")
+	e.do("PUT", "/api/addons", map[string]any{"enabled": []string{"demo"}})
+	waitState(t, e, "demo", "search", "running")
+	secret := f.container(searchSvcName).env("ENGINE_SECRET")
 	_, creates := f.count()
 
 	e.restart()
-	waitState(t, e, "web-search", "search", "running")
+	waitState(t, e, "demo", "search", "running")
 	if _, now := f.count(); now != creates {
 		t.Errorf("a restart made the container again (%d -> %d creates)", creates, now)
 	}
-	if got := f.container(searchSvcName).env("SEARXNG_SECRET"); got != secret {
+	if got := f.container(searchSvcName).env("ENGINE_SECRET"); got != secret {
 		t.Error("the instance secret changed")
 	}
 }
@@ -324,12 +324,12 @@ func TestAServiceThatCannotStartIsReported(t *testing.T) {
 	e := newEnv(t)
 	e.setup()
 	withSearchSource(t, e, "")
-	e.do("PUT", "/api/addons", map[string]any{"enabled": []string{"web-search"}})
-	body := waitState(t, e, "web-search", "search", "failed")
+	e.do("PUT", "/api/addons", map[string]any{"enabled": []string{"demo"}})
+	body := waitState(t, e, "demo", "search", "failed")
 	if !strings.Contains(body, "pull access denied") {
 		t.Errorf("the reason is missing: %s", body)
 	}
-	if _, ok := e.srv.addonServiceURL("web-search", "search"); ok {
+	if _, ok := e.srv.addonServiceURL("demo", "search"); ok {
 		t.Error("a failed service has an address")
 	}
 
@@ -337,8 +337,8 @@ func TestAServiceThatCannotStartIsReported(t *testing.T) {
 	f.mu.Lock()
 	f.failCreate, f.down = false, true
 	f.mu.Unlock()
-	e.do("PUT", "/api/addons/web-search/settings", map[string]any{"values": map[string]string{"count": "6"}})
-	body = waitState(t, e, "web-search", "search", "unavailable")
+	e.do("PUT", "/api/addons/demo/settings", map[string]any{"values": map[string]string{"count": "6"}})
+	body = waitState(t, e, "demo", "search", "unavailable")
 	if !strings.Contains(body, "Docker socket") {
 		t.Errorf("no hint about Docker: %s", body)
 	}
@@ -351,15 +351,15 @@ func TestAServiceThatNeverAnswersFails(t *testing.T) {
 	e := newEnv(t)
 	e.setup()
 	withSearchSource(t, e, "")
-	e.do("PUT", "/api/addons", map[string]any{"enabled": []string{"web-search"}})
-	waitState(t, e, "web-search", "search", "starting")
-	if _, ok := e.srv.addonServiceURL("web-search", "search"); ok {
+	e.do("PUT", "/api/addons", map[string]any{"enabled": []string{"demo"}})
+	waitState(t, e, "demo", "search", "starting")
+	if _, ok := e.srv.addonServiceURL("demo", "search"); ok {
 		t.Error("a service that has not answered has an address")
 	}
 	f.mu.Lock()
 	f.healthy = true
 	f.mu.Unlock()
-	waitState(t, e, "web-search", "search", "running")
+	waitState(t, e, "demo", "search", "running")
 }
 
 func TestABadTemplateInAServiceFileIsReported(t *testing.T) {
@@ -368,12 +368,12 @@ func TestABadTemplateInAServiceFileIsReported(t *testing.T) {
 	e := newEnv(t)
 	e.setup()
 	withSearchSource(t, e, "")
-	p := filepath.Join(e.srv.sourceDir(e.srv.addonSources()[0]), "web-search", "services", "searxng.yml")
+	p := filepath.Join(e.srv.sourceDir(e.srv.addonSources()[0]), "demo", "services", "engine.yml")
 	if err := os.WriteFile(p, []byte("x: ${typo}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	e.do("PUT", "/api/addons", map[string]any{"enabled": []string{"web-search"}})
-	body := waitState(t, e, "web-search", "search", "failed")
+	e.do("PUT", "/api/addons", map[string]any{"enabled": []string{"demo"}})
+	body := waitState(t, e, "demo", "search", "failed")
 	if !strings.Contains(body, "typo") {
 		t.Errorf("the typo is not named: %s", body)
 	}
@@ -391,7 +391,7 @@ func TestSettingsAreSavedValidatedAndSecretsStayHidden(t *testing.T) {
 		t.Fatalf("defaults missing: %d %s", code, body)
 	}
 
-	code, body = e.do("PUT", "/api/addons/web-search/settings", map[string]any{"values": map[string]string{
+	code, body = e.do("PUT", "/api/addons/demo/settings", map[string]any{"values": map[string]string{
 		"url": "http://192.168.4.30:8080", "api-key": "top-secret-value", "count": "7"}})
 	if code != 200 {
 		t.Fatalf("save = %d %s", code, body)
@@ -402,20 +402,20 @@ func TestSettingsAreSavedValidatedAndSecretsStayHidden(t *testing.T) {
 	if !strings.Contains(body, `"value":"http://192.168.4.30:8080"`) || !strings.Contains(body, `"value":"7"`) || !strings.Contains(body, `"set":true`) {
 		t.Errorf("values not shown: %s", body)
 	}
-	if v, err := e.srv.vault.Get("addon.web-search.api-key"); err != nil || v != "top-secret-value" {
+	if v, err := e.srv.vault.Get("addon.demo.api-key"); err != nil || v != "top-secret-value" {
 		t.Errorf("the secret is not in the vault: %q %v", v, err)
 	}
-	if v, _, _ := e.srv.store.Setting("addon_web-search_api-key"); v != "" {
+	if v, _, _ := e.srv.store.Setting("addon_demo_api-key"); v != "" {
 		t.Error("the secret was written to the plain settings")
 	}
 
 	// A save without the secret leaves it; clear removes it; an empty value is the default again.
-	e.do("PUT", "/api/addons/web-search/settings", map[string]any{"values": map[string]string{"count": ""}})
+	e.do("PUT", "/api/addons/demo/settings", map[string]any{"values": map[string]string{"count": ""}})
 	if _, body = e.do("GET", "/api/addons", nil); !strings.Contains(body, `"set":true`) || !strings.Contains(body, `"value":"5"`) {
 		t.Errorf("after reset: %s", body)
 	}
-	e.do("PUT", "/api/addons/web-search/settings", map[string]any{"clear": []string{"api-key"}})
-	if e.srv.vault.Has("addon.web-search.api-key") {
+	e.do("PUT", "/api/addons/demo/settings", map[string]any{"clear": []string{"api-key"}})
+	if e.srv.vault.Has("addon.demo.api-key") {
 		t.Error("the secret was not cleared")
 	}
 
@@ -426,7 +426,7 @@ func TestSettingsAreSavedValidatedAndSecretsStayHidden(t *testing.T) {
 		"unknown key":  {"values": map[string]string{"nope": "1"}},
 		"clear plain":  {"clear": []string{"count"}},
 	} {
-		if code, body := e.do("PUT", "/api/addons/web-search/settings", req); code != 400 {
+		if code, body := e.do("PUT", "/api/addons/demo/settings", req); code != 400 {
 			t.Errorf("%s = %d %s", name, code, body)
 		}
 	}
@@ -434,7 +434,7 @@ func TestSettingsAreSavedValidatedAndSecretsStayHidden(t *testing.T) {
 		t.Errorf("unknown add-on = %d", code)
 	}
 	// A bad value in one setting saves none of the others.
-	e.do("PUT", "/api/addons/web-search/settings", map[string]any{"values": map[string]string{"count": "9", "url": "nope"}})
+	e.do("PUT", "/api/addons/demo/settings", map[string]any{"values": map[string]string{"count": "9", "url": "nope"}})
 	if _, body = e.do("GET", "/api/addons", nil); strings.Contains(body, `"value":"9"`) {
 		t.Error("a request with a bad value was partly saved")
 	}

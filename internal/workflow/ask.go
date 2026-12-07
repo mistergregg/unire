@@ -32,7 +32,7 @@ type AskFunc func(ctx context.Context, id, question string) (answer string, ok b
 
 func (w *worker) asking() bool {
 	for _, t := range w.opt.Tools {
-		if (t.Name == tools.Ask.Name && w.opt.Ask != nil) || (tools.IsCall(t.Name) && (w.opt.Call != nil || w.opt.AddRepo != nil)) {
+		if (t.Name == tools.Ask.Name && w.opt.Ask != nil) || (tools.IsCall(t.Name) && (w.opt.Call != nil || w.opt.AddRepo != nil)) || (t.Live && w.opt.Call != nil) {
 			return true
 		}
 	}

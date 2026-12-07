@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"github.com/mistergregg/unire/addons"
 	"strings"
 	"testing"
 )
@@ -92,6 +93,18 @@ func TestPRToolsPairTitleAndBody(t *testing.T) {
 		}
 		if !strings.Contains(p, "chat reply is not used as the PR description") {
 			t.Errorf("pr-body tool should warn against falling back to the chat reply:\n%s", p)
+		}
+	}
+}
+
+// An add-on may not declare a tool with a name Unire answers itself: every tool in
+// every set must be in addons' reserved list.
+func TestEveryUnireToolNameIsReservedForAddons(t *testing.T) {
+	all := append(append(append(append(ForNewConversation(), ForReply()...), ForReplyWithPR()...), CallTools()...), PRTools()...)
+	all = append(all, Name, Ask, PR, PRBody, Share, Branches, PRUpdate, PRBodyUpdate)
+	for _, tl := range all {
+		if !addons.IsReservedTool(tl.Name) {
+			t.Errorf("tool %q is not reserved in addons.reservedTools", tl.Name)
 		}
 	}
 }

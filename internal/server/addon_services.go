@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/mistergregg/unire/addons"
+	"github.com/mistergregg/unire/internal/safe"
 )
 
 // Services of add-ons: containers Unire starts while an add-on is on and its
@@ -55,7 +56,7 @@ var (
 		if err != nil {
 			return false
 		}
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := addonHTTP.Do(req)
 		if err != nil {
 			return false
 		}
@@ -64,6 +65,21 @@ var (
 	}
 	serviceInContainer = func() bool { _, err := os.Stat("/.dockerenv"); return err == nil }
 	servicePollEvery   = 2 * time.Second
+)
+
+// addonHTTP is how Unire calls an add-on's service. It never follows a redirect: a
+// service must not be able to send Unire to another address (the owner's network, a
+// cloud metadata address, Unire itself) and have what is there handed back.
+var addonHTTP = &http.Client{
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+// Defaults for a service that declares no limits, so a bad or careless add-on cannot
+// take the whole host: memory, processes and CPU.
+const (
+	defaultServiceMemory = "512m"
+	servicePidsLimit     = "512"
+	serviceCPUs          = "2"
 )
 
 // Service states, as Settings shows them.
@@ -174,7 +190,7 @@ func (s *Server) desiredServices() []serviceSpec {
 func (s *Server) fillService(a addons.Addon, sp *serviceSpec) error {
 	v := sp.svc
 	h := sha256.New()
-	fmt.Fprintf(h, "%s\n%d\n%s\n", v.Image, v.Port, v.Memory)
+	fmt.Fprintf(h, "%s\n%d\n%s\n%q\n", v.Image, v.Port, v.Memory, v.Command)
 	keys := make([]string, 0, len(v.Env))
 	for k := range v.Env {
 		keys = append(keys, k)
@@ -225,8 +241,26 @@ func (s *Server) startAddonServices() {
 	s.bgWG.Add(1)
 	go func() {
 		defer s.bgWG.Done()
+		// A panic while managing an add-on's containers must not end Unire: the add-on's
+		// services show as failed, with the reason, and everything else carries on.
+		defer safe.Recover("add-on services", s.failServices)
 		s.syncAddonServices(s.bgCtx)
 	}()
+}
+
+// failServices marks the services of every add-on that is on as failed, after an
+// internal error. It must not panic itself.
+func (s *Server) failServices(err error) {
+	defer func() { _ = recover() }()
+	msg := err.Error()
+	if len(msg) > 400 {
+		msg = msg[:400] + "..."
+	}
+	for _, a := range s.enabledAddons() {
+		for _, v := range a.Services {
+			s.addonSvc.set(serviceName(a.ID, v.Name), serviceState{State: svcFailed, Error: msg})
+		}
+	}
 }
 
 // syncAddonServices removes the containers that are no longer wanted and
@@ -318,15 +352,18 @@ func (s *Server) startService(ctx context.Context, sp serviceSpec, have [2]strin
 func (s *Server) createService(ctx context.Context, sp serviceSpec) error {
 	args := []string{"create", "--name", sp.name, "--network", addonNetwork, "--restart", "unless-stopped",
 		"--label", "unire=1", "--label", serviceLabel + "=1", "--label", "unire.hash=" + sp.hash}
-	if sp.svc.Memory != "" {
-		args = append(args, "-m", sp.svc.Memory)
+	mem := sp.svc.Memory
+	if mem == "" {
+		mem = defaultServiceMemory
 	}
+	args = append(args, "-m", mem, "--pids-limit", servicePidsLimit, "--cpus", serviceCPUs)
 	if !serviceInContainer() {
 		// Unire is not on the Docker network, so reach the service through a port on this host only.
 		args = append(args, "-p", fmt.Sprintf("127.0.0.1::%d", sp.svc.Port))
 	}
 	args = append(args, sp.args...)
 	args = append(args, sp.svc.Image)
+	args = append(args, sp.svc.Command...)
 	if out, err := dockerCLI(ctx, nil, args...); err != nil {
 		return fmt.Errorf("could not create %s: %s", sp.name, lastLines(out, 3))
 	}
@@ -386,6 +423,9 @@ func (s *Server) watchService(sp serviceSpec, url string) {
 	s.bgWG.Add(1)
 	go func() {
 		defer s.bgWG.Done()
+		defer safe.Recover("add-on service health check", func(err error) {
+			s.addonSvc.set(sp.name, serviceState{State: svcFailed, Error: err.Error()})
+		})
 		deadline := time.Now().Add(healthWait)
 		for {
 			if serviceHealthy(s.bgCtx, url+sp.svc.Health) {

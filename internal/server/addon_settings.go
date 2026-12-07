@@ -167,6 +167,15 @@ func (s *Server) expandForService(a addons.Addon, text string) (string, error) {
 			}
 			return v, true
 		}
+		if n, ok := strings.CutPrefix(name, addons.ServiceRefPrefix); ok {
+			// Where another service of the add-on can be reached from a service of it.
+			for _, sv := range a.Services {
+				if sv.Name == n {
+					return fmt.Sprintf("http://%s:%d", serviceName(a.ID, sv.Name), sv.Port), true
+				}
+			}
+			return "", false
+		}
 		st, ok := a.Setting(strings.TrimSpace(name))
 		if !ok {
 			return "", false

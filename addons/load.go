@@ -16,7 +16,7 @@ import (
 //	                  description, then the instructions
 //	<id>/install.sh   optional: run as root in the image build, with the folder
 //	                  at /opt/unire-addons/<id>
-//	<id>/addon.json   optional: {"name", "summary", "size", "env", "settings", "services"}
+//	<id>/addon.json   optional: {"name", "summary", "size", "env", "settings", "services", "tools"}
 //	<id>/...          anything else it needs (bin/ is made executable)
 //
 // A folder counts as an add-on when it has a SKILL.md, or an install.sh and an
@@ -95,8 +95,9 @@ type meta struct {
 	Size    string            `json:"size"`
 	Env     map[string]string `json:"env"`
 
-	Settings []Setting `json:"settings"`
-	Services []Service `json:"services"`
+	Settings []Setting   `json:"settings"`
+	Services []Service   `json:"services"`
+	Tools    []AgentTool `json:"tools"`
 }
 
 func loadOne(fsys fs.FS, dir, id, source string) (Addon, error) {
@@ -125,13 +126,13 @@ func loadOne(fsys fs.FS, dir, id, source string) (Addon, error) {
 		return Addon{}, err
 	}
 	a.SkillOnly = a.Install == ""
-	a.Name = firstOf(m.Name, title(skillName), title(id))
-	a.Summary = firstOf(m.Summary, description)
-	a.Size, a.Env = m.Size, m.Env
-	if err := validateExtras(id, m.Settings, m.Services); err != nil {
+	a.Name = cut(firstOf(m.Name, title(skillName), title(id)), 100)
+	a.Summary = cut(firstOf(m.Summary, description), 600)
+	a.Size, a.Env = cut(m.Size, 60), m.Env
+	if err := validateExtras(id, m.Settings, m.Services, m.Tools); err != nil {
 		return Addon{}, fmt.Errorf("addon.json: %v", err)
 	}
-	a.Settings, a.Services = m.Settings, m.Services
+	a.Settings, a.Services, a.Tools = m.Settings, m.Services, m.Tools
 	if a.SkillOnly {
 		a.Size = ""
 	}
@@ -227,6 +228,14 @@ func title(id string) string {
 		return ""
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// cut shortens text that is shown to the owner, so an add-on cannot fill the screen.
+func cut(s string, max int) string {
+	if r := []rune(s); len(r) > max {
+		return string(r[:max-1]) + "\u2026"
+	}
+	return s
 }
 
 func firstOf(s ...string) string {

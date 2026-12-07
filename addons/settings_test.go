@@ -10,7 +10,7 @@ import (
 )
 
 const searchJSON = `{
-  "name": "Web search", "summary": "Search.",
+  "name": "Demo", "summary": "Search.",
   "settings": [
     {"key": "mode", "label": "Mode", "type": "select", "options": ["builtin", "external"], "default": "builtin"},
     {"key": "url", "label": "Address", "type": "url", "show": {"setting": "mode", "equals": "external"}},
@@ -19,21 +19,21 @@ const searchJSON = `{
     {"key": "safe", "label": "Safe search", "type": "bool", "default": "true"}
   ],
   "services": [
-    {"name": "search", "image": "searxng/searxng:latest", "port": 8080, "memory": "512m",
-     "env": {"SEARXNG_SECRET": "${instance_secret}", "LIMIT": "${count}"},
-     "files": {"/etc/searxng/settings.yml": "services/searxng.yml"},
+    {"name": "search", "image": "example/engine:latest", "port": 8080, "memory": "512m",
+     "env": {"ENGINE_SECRET": "${instance_secret}", "LIMIT": "${count}"},
+     "files": {"/etc/engine/settings.yml": "services/engine.yml"},
      "health": "/healthz", "when": {"setting": "mode", "equals": "builtin"}}
   ]
 }`
 
 func searchFS(manifest string) fstest.MapFS {
 	return fstest.MapFS{
-		"web-search/SKILL.md":                {Data: []byte("---\nname: web-search\ndescription: Search the web.\n---\nUse unire search.\n")},
-		"web-search/addon.json":              {Data: []byte(manifest)},
-		"web-search/install.sh":              {Data: []byte("true\n")},
-		"web-search/services/searxng.yml":    {Data: []byte("use_default_settings: true\n")},
-		"web-search/services/notes.md":       {Data: []byte("not for the agent")},
-		"web-search/bin/unire-search-helper": {Data: []byte("#!/bin/sh\n")},
+		"demo/SKILL.md":              {Data: []byte("---\nname: demo\ndescription: Demo add-on.\n---\nUse it.\n")},
+		"demo/addon.json":            {Data: []byte(manifest)},
+		"demo/install.sh":            {Data: []byte("true\n")},
+		"demo/services/engine.yml":   {Data: []byte("use_default_settings: true\n")},
+		"demo/services/notes.md":     {Data: []byte("not for the agent")},
+		"demo/bin/unire-demo-helper": {Data: []byte("#!/bin/sh\n")},
 	}
 }
 
@@ -87,7 +87,7 @@ func TestServiceFilesAreNeitherInTheImageNorTheSkill(t *testing.T) {
 func TestChangingAServiceFileKeepsTheImageHash(t *testing.T) {
 	a, _ := Load(searchFS(searchJSON), "x/y")
 	other := searchFS(searchJSON)
-	other["web-search/services/searxng.yml"] = &fstest.MapFile{Data: []byte("changed\n")}
+	other["demo/services/engine.yml"] = &fstest.MapFile{Data: []byte("changed\n")}
 	b, _ := Load(other, "x/y")
 	_, h1, _ := Context(a)
 	_, h2, _ := Context(b)
@@ -175,5 +175,81 @@ func TestWhenMatches(t *testing.T) {
 	var none *When
 	if !none.Matches(val) || !(&When{"mode", "builtin"}).Matches(val) || (&When{"mode", "external"}).Matches(val) {
 		t.Error("When.Matches is wrong")
+	}
+}
+
+func TestOrderSettingsAndLabels(t *testing.T) {
+	st := Setting{Label: "Order", Type: TypeOrder, Options: []string{"a", "b", "c"}}
+	for _, c := range []struct {
+		in, want string
+		bad      bool
+	}{
+		{"a,b,c", "a,b,c", false},
+		{" b , !a ", "b,!a", false},
+		{"!a,!b", "!a,!b", false},
+		{"a,a", "", true},
+		{"a,!a", "", true},
+		{"a,zzz", "", true},
+		{"a,,b", "", true},
+	} {
+		got, err := st.Validate(c.in)
+		if (err != nil) != c.bad || got != c.want {
+			t.Errorf("order %q: got %q, %v", c.in, got, err)
+		}
+	}
+	good := `{"settings":[{"key":"o","label":"Order","type":"order","options":["a","b"],"labels":{"a":"Alpha"},"default":"b,a"}]}`
+	bad := map[string]string{
+		`{"settings":[{"key":"o","label":"x","type":"order"}]}`:                                       "no options",
+		`{"settings":[{"key":"o","label":"x","type":"order","options":["a","a"]}]}`:                   "repeated",
+		`{"settings":[{"key":"o","label":"x","type":"order","options":["a,b"]}]}`:                     "invalid",
+		`{"settings":[{"key":"o","label":"x","type":"order","options":["a"],"labels":{"zzz":"Z"}}]}`:  "labels",
+		`{"settings":[{"key":"o","label":"x","type":"order","options":["a"],"default":"b"}]}`:         "bad default",
+		`{"settings":[{"key":"o","label":"x","type":"select","options":["a"],"labels":{"zzz":"Z"}}]}`: "labels",
+	}
+	load := func(manifest string) ([]Addon, []string) {
+		return Load(fstest.MapFS{"a/SKILL.md": {Data: []byte("---\nname: a\ndescription: d\n---\n")}, "a/addon.json": {Data: []byte(manifest)}}, "x/y")
+	}
+	if list, problems := load(good); len(list) != 1 || len(problems) != 0 {
+		t.Fatalf("a good order setting: %v %v", list, problems)
+	}
+	for manifest, want := range bad {
+		if list, problems := load(manifest); len(list) != 0 || len(problems) != 1 || !strings.Contains(problems[0], want) {
+			t.Errorf("%s: want a problem about %q, got %v (%d loaded)", manifest, want, problems, len(list))
+		}
+	}
+}
+
+func TestToolsCommandAndServiceReferences(t *testing.T) {
+	svc := `"services":[{"name":"engine","image":"python:3-slim","port":8000,"command":["python","/app/s.py"],"env":{"PEER":"${service_peer}"}},{"name":"peer","image":"x/y","port":1}]`
+	tool := func(extra string) string {
+		return `{` + svc + `,"tools":[{"name":"look","usage":"unire look \"<q>\" - look it up","service":"engine","path":"/look"` + extra + `}]}`
+	}
+	load := func(manifest string) ([]Addon, []string) {
+		return Load(fstest.MapFS{"a/SKILL.md": {Data: []byte("---\nname: a\ndescription: d\n---\n")}, "a/addon.json": {Data: []byte(manifest)}}, "x/y")
+	}
+	list, problems := load(tool(""))
+	if len(list) != 1 || len(problems) != 0 {
+		t.Fatalf("good manifest: %v %v", problems, list)
+	}
+	if a := list[0]; len(a.Tools) != 1 || a.Tools[0].Service != "engine" || len(a.Services[0].Command) != 2 {
+		t.Errorf("tools/command not read: %+v", a)
+	}
+	for name, manifest := range map[string]string{
+		"reserved name":   strings.Replace(tool(""), `"name":"look"`, `"name":"share"`, 1),
+		"bad name":        strings.Replace(tool(""), `"name":"look"`, `"name":"Look It"`, 1),
+		"usage lacks cmd": strings.Replace(tool(""), `unire look`, `run look`, 1),
+		"path":            strings.Replace(tool(""), `"/look"`, `"look"`, 1),
+		"path with query": strings.Replace(tool(""), `"/look"`, `"/look?x=1"`, 1),
+		"unknown service": strings.Replace(tool(""), `"service":"engine"`, `"service":"ghost"`, 1),
+		"duplicate":       strings.Replace(tool(""), `}]}`, `},{"name":"look","usage":"unire look - again","service":"engine","path":"/b"}]}`, 1),
+		"unknown peer":    strings.Replace(tool(""), `${service_peer}`, `${service_ghost}`, 1),
+		"empty command":   strings.Replace(tool(""), `["python","/app/s.py"]`, `["python",""]`, 1),
+	} {
+		if l, p := load(manifest); len(l) != 0 || len(p) != 1 {
+			t.Errorf("%s: should be refused, got %v (%d loaded)", name, p, len(l))
+		}
+	}
+	if !IsReservedTool("pr") || IsReservedTool("look") {
+		t.Error("IsReservedTool is wrong")
 	}
 }

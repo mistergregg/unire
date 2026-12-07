@@ -403,13 +403,23 @@ func (s *Server) getWebSearch(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) putWebSearch(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		wsConfig
-		Keys      map[string]string `json:"keys"`
-		ClearKeys []string          `json:"clearKeys"`
+		// SafeSearch shadows the embedded bool so that leaving it out keeps the default (on).
+		SafeSearch *bool             `json:"safeSearch"`
+		Keys       map[string]string `json:"keys"`
+		ClearKeys  []string          `json:"clearKeys"`
 	}
 	if !readJSON(w, r, &req) {
 		return
 	}
 	c := req.wsConfig
+	c.SafeSearch = req.SafeSearch == nil || *req.SafeSearch
+	// A list left out of the request keeps its default; an empty list ([]) means none.
+	if c.Search == nil {
+		c.Search = defaultWSConfig().Search
+	}
+	if c.Fetch == nil {
+		c.Fetch = defaultWSConfig().Fetch
+	}
 	if err := c.validate(); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -456,4 +466,28 @@ func (s *Server) putWebSearch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.getWebSearch(w, r)
+}
+
+// testWebSearch runs one search or page fetch with the saved configuration and
+// returns what an agent would be told, so the owner can check their setup.
+func (s *Server) testWebSearch(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Tool string `json:"tool"`
+		Args string `json:"args"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.Tool != "search" && req.Tool != "fetch" {
+		writeErr(w, http.StatusBadRequest, "the tool must be search or fetch")
+		return
+	}
+	req.Args = strings.TrimSpace(req.Args)
+	if req.Args == "" || len(req.Args) > 2000 {
+		writeErr(w, http.StatusBadRequest, "give something to search for, or a page address")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	defer cancel()
+	writeJSON(w, http.StatusOK, map[string]string{"answer": webTools{s}.Call(ctx, req.Tool, req.Args)})
 }

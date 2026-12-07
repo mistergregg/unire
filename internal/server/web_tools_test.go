@@ -280,3 +280,63 @@ func TestTheBuiltInSearchUsesTheAddonService(t *testing.T) {
 		t.Errorf("answer:\n%s", out)
 	}
 }
+
+func TestWebSearchTestRunsWhatAnAgentWouldGet(t *testing.T) {
+	e := newEnv(t)
+	e.setup()
+	fake := fakeSearXNG(t, "tested", nil)
+	if code, body := saveWS(t, e, map[string]any{"search": []map[string]any{{"id": "mine", "kind": "searxng", "enabled": true, "name": "Mine", "url": fake.URL}}}); code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	code, body := e.do("POST", "/api/websearch/test", map[string]string{"tool": "search", "args": "echo studio"})
+	if code != 200 || !strings.Contains(body, "from Mine") || !strings.Contains(body, "about tested") {
+		t.Fatalf("test search = %d %s", code, body)
+	}
+	// A page that cannot be read says why, instead of an error status.
+	code, body = e.do("POST", "/api/websearch/test", map[string]string{"tool": "fetch", "args": "not a url"})
+	if code != 200 || !strings.Contains(body, "unire: ") {
+		t.Errorf("test fetch = %d %s", code, body)
+	}
+	for name, req := range map[string]map[string]string{
+		"other tool": {"tool": "share", "args": "x"},
+		"no args":    {"tool": "search", "args": "  "},
+	} {
+		if code, _ := e.do("POST", "/api/websearch/test", req); code != 400 {
+			t.Errorf("%s = %d", name, code)
+		}
+	}
+	if code, _ := e.do("POST", "/api/websearch/test", map[string]string{"tool": "search", "args": "x"}, true); code != 403 && code != 401 {
+		t.Errorf("without the CSRF header = %d", code)
+	}
+}
+
+func TestAListLeftOutOfASaveKeepsItsDefault(t *testing.T) {
+	e := newEnv(t)
+	e.setup()
+	fake := fakeSearXNG(t, "x", nil)
+	saveWS(t, e, map[string]any{"search": []map[string]any{{"id": "mine", "kind": "searxng", "enabled": true, "url": fake.URL}}})
+	if c := e.srv.wsConfig(); len(c.Fetch) != 1 || c.Fetch[0].Kind != kindBuiltin {
+		t.Errorf("fetch list left out = %+v", c.Fetch)
+	}
+	saveWS(t, e, map[string]any{"fetch": []map[string]any{}})
+	if c := e.srv.wsConfig(); len(c.Fetch) != 0 || len(c.Search) != 1 || c.Search[0].Kind != kindAddonSearXNG {
+		t.Errorf("an explicit empty list must stay empty, and a left-out one default: %+v", c)
+	}
+}
+
+func TestSafeSearchStaysOnWhenLeftOutOfASave(t *testing.T) {
+	e := newEnv(t)
+	e.setup()
+	saveWS(t, e, map[string]any{"count": 3})
+	if !e.srv.wsConfig().SafeSearch {
+		t.Error("leaving safeSearch out turned it off")
+	}
+	saveWS(t, e, map[string]any{"safeSearch": false})
+	if e.srv.wsConfig().SafeSearch {
+		t.Error("safeSearch: false was not kept")
+	}
+	saveWS(t, e, map[string]any{"safeSearch": true})
+	if !e.srv.wsConfig().SafeSearch {
+		t.Error("safeSearch: true was not kept")
+	}
+}

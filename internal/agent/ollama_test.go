@@ -173,3 +173,16 @@ func TestOllamaCommandsAndLive(t *testing.T) {
 		t.Errorf("MemoryMode = %v; want MemoryPrompt", noKey.MemoryMode())
 	}
 }
+
+func TestExplainCodexErrorOllamaAccount(t *testing.T) {
+	raw := "stream disconnected before completion: This model requires an Ollama account. Please sign in to Ollama to use this model."
+	got := explainCodexError(raw)
+	if !strings.Contains(got, "ollama signin") || !strings.Contains(got, raw) {
+		t.Fatalf("hint missing or original text lost: %q", got)
+	}
+	for _, other := range []string{"", "connection refused", "context length exceeded"} {
+		if explainCodexError(other) != other {
+			t.Fatalf("unrelated error %q was changed", other)
+		}
+	}
+}

@@ -623,7 +623,8 @@ function fillAddons(r, keep) {
   log.hidden = !(b && b.log && b.state !== "ready");
   log.textContent = b && b.log ? b.log.split("\n").slice(-12).join("\n") : "";
   clearTimeout(addonPoll);
-  if (b && b.state === "building" && activeSettingsTab === "sandboxes") {
+  const starting = addons.some((x) => (x.services || []).some((v) => v.state === "starting"));
+  if (((b && b.state === "building") || starting) && activeSettingsTab === "sandboxes") {
     addonPoll = setTimeout(() => api("GET", "/api/addons").then((x) => fillAddons(x, true)).catch(() => {}), 5000);
   }
 }
@@ -639,9 +640,85 @@ function addonRow(a, ticked) {
   const info = el("div", { class: "grow" }, title,
     el("p", { class: "setting-row-desc muted" }, (a.summary || "") + (a.size && !a.skillOnly ? " (" + a.size + ")" : "")));
   if (a.install) info.append(el("details", { class: "addon-install" }, el("summary", {}, "Install script"), el("pre", {}, a.install)));
+  if ((a.services || []).length) info.append(addonServices(a));
+  if ((a.settings || []).length) info.append(addonSettings(a));
   return el("div", { class: "setting-row setting-row-inline" },
     el("div", { class: "setting-row-info" }, info),
     el("div", { class: "setting-row-control" }, box));
+}
+
+// What an add-on's services are doing (containers Unire runs for it).
+const SERVICE_TEXT = { starting: "starting", running: "running", failed: "failed", unavailable: "unavailable", off: "not needed with these settings", stopped: "" };
+function addonServices(a) {
+  const rows = (a.services || []).filter((v) => SERVICE_TEXT[v.state]).map((v) => {
+    const line = el("div", { class: "addon-svc svc-" + v.state }, el("span", { class: "svc-dot" }), el("span", {}, v.name + ": " + SERVICE_TEXT[v.state]));
+    if (v.error) line.append(el("span", { class: "muted small" }, " (" + v.error + ")"));
+    return line;
+  });
+  return el("div", { class: "addon-svcs" }, ...rows);
+}
+
+// The settings an add-on asks for, saved on their own (not with the tick boxes).
+// A secret is never sent back: it shows as saved, and stays unless a new one is typed or removed.
+function addonSettings(a) {
+  const fields = {};
+  const rows = [];
+  const refresh = () => {
+    for (const st of a.settings) {
+      const row = fields[st.key].row;
+      row.hidden = !!(st.show && valueOf(st.show.setting) !== st.show.equals);
+    }
+  };
+  const valueOf = (key) => {
+    const f = fields[key];
+    if (!f) return "";
+    return f.input.type === "checkbox" ? String(f.input.checked) : f.input.value;
+  };
+  for (const st of a.settings) {
+    let input;
+    if (st.type === "select") {
+      input = el("select", { id: "addon-set-" + a.id + "-" + st.key }, ...(st.options || []).map((o) => el("option", { value: o }, o)));
+      input.value = st.value;
+    } else if (st.type === "bool") {
+      input = el("input", { type: "checkbox", id: "addon-set-" + a.id + "-" + st.key });
+      input.checked = st.value === "true";
+    } else {
+      const type = st.type === "secret" ? "password" : st.type === "number" ? "number" : "text";
+      input = el("input", { type, id: "addon-set-" + a.id + "-" + st.key, autocomplete: "off", spellcheck: "false" });
+      if (st.type === "number") input.step = "any";
+      if (st.type === "secret") input.placeholder = st.set ? "saved: leave empty to keep it" : "";
+      else input.value = st.value || "";
+    }
+    input.addEventListener("input", refresh);
+    input.addEventListener("change", refresh);
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save.click(); } });
+    const label = el("label", { class: "label", for: input.id }, st.label);
+    const row = el("div", { class: "addon-field" }, label, input);
+    let remove = null;
+    if (st.type === "secret" && st.set) {
+      remove = el("input", { type: "checkbox", id: input.id + "-remove" });
+      row.append(el("label", { class: "muted small addon-remove" }, remove, " remove"));
+    }
+    if (st.help) row.append(el("p", { class: "muted small addon-field-help" }, st.help));
+    fields[st.key] = { input, row, remove, st };
+    rows.push(row);
+  }
+  const save = el("button", { type: "button", class: "small" }, "Save settings");
+  save.addEventListener("click", () => guarded(save, async () => {
+    const values = {}, clear = [];
+    for (const { input, remove, st } of Object.values(fields)) {
+      if (st.type === "secret") {
+        if (remove && remove.checked) clear.push(st.key);
+        else if (input.value) values[st.key] = input.value;
+      } else values[st.key] = input.type === "checkbox" ? String(input.checked) : input.value;
+    }
+    fillAddons(await api("PUT", "/api/addons/" + encodeURIComponent(a.id) + "/settings", { values, clear }), true);
+    banner(a.name + " settings saved.");
+  }));
+  refresh();
+  const box = el("details", { class: "addon-settings" }, el("summary", {}, "Settings"), ...rows, el("div", { class: "addon-settings-actions" }, save));
+  if (a.enabled) box.open = true;
+  return box;
 }
 
 function fillAddonSources(r) {

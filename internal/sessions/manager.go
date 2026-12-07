@@ -56,6 +56,8 @@ type Config struct {
 	// lines for the turn's log.
 	AutoPR    bool
 	AfterTurn func(ctx context.Context, sessionID string) []string
+	// AfterFinish is called after a turn finishes without error (nil: nothing).
+	AfterFinish func(sessionID string)
 	// Attachments is the folder images the owner attaches are kept in, one folder per
 	// session. Empty: messages cannot carry attachments.
 	Attachments string
@@ -538,6 +540,9 @@ func (m *Manager) run(ctx context.Context, j job) {
 			cancel()
 		}
 		m.finish(ctx, spec.ID, werr, secrets)
+		if cfg.AfterFinish != nil && werr == nil {
+			cfg.AfterFinish(spec.ID)
+		}
 	}
 	type outcome struct {
 		res workflow.Result
@@ -727,9 +732,17 @@ func (m *Manager) saveMemory(j *job, res workflow.Result, runErr error) {
 	if runErr != nil {
 		status = store.StatusFailed
 	}
+	m.confirmRepos(j, res.Changed)
 	repos, refs := m.jobRepos(j)
 	var keys []string
-	for _, ref := range refs {
+	for i, ref := range refs {
+		if ref.Guessed {
+			// Unire only guessed this repo from the owner's words and nothing in it
+			// has changed: the work may have nothing to do with it.
+			_ = m.st.AddEvent(j.spec.ID, "log", "memory: not saved for "+ref.FullName+" (picked from your words, and this chat has not changed it yet)")
+			delete(res.Briefs, repos[i].Name)
+			continue
+		}
 		keys = append(keys, store.RepoKey(ref))
 	}
 	err := m.st.SaveSummary(store.Summary{
@@ -747,6 +760,40 @@ func (m *Manager) saveMemory(j *job, res workflow.Result, runErr error) {
 		}
 		if err := m.st.SetRepoMemory(store.RepoKey(refs[i]), brief, j.spec.ID); err == nil {
 			_ = m.st.AddEvent(j.spec.ID, "log", "memory: updated the brief for "+refs[i].FullName)
+		}
+	}
+}
+
+// confirmRepos marks the guessed repos this turn changed as part of the
+// conversation, in this session and in its root (which later replies and the
+// repo history read).
+func (m *Manager) confirmRepos(j *job, changedDirs []string) {
+	changed := map[string]bool{}
+	for _, d := range changedDirs {
+		changed[d] = true
+	}
+	confirmed := map[string]bool{}
+	m.mu.Lock()
+	for i := range j.refs {
+		if j.refs[i].Guessed && i < len(j.spec.Repos) && changed[j.spec.Repos[i].Name] {
+			j.refs[i].Guessed = false
+			confirmed[store.RepoKey(j.refs[i])] = true
+		}
+	}
+	refs := append([]store.RepoRef(nil), j.refs...)
+	m.mu.Unlock()
+	if len(confirmed) == 0 {
+		return
+	}
+	_ = m.st.SetSessionRepos(j.spec.ID, refs)
+	if j.root != "" && j.root != j.spec.ID {
+		if root, ok, err := m.st.Session(j.root); err == nil && ok {
+			for i := range root.Repos {
+				if confirmed[store.RepoKey(root.Repos[i])] {
+					root.Repos[i].Guessed = false
+				}
+			}
+			_ = m.st.SetSessionRepos(j.root, root.Repos)
 		}
 	}
 }

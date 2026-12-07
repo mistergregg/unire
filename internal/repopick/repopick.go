@@ -194,7 +194,11 @@ func Rank(text string, repos []Repo, hist History, have []string, briefs map[str
 	type scored struct {
 		c    Candidate
 		name float64
-		comp bool // usually used with a repo that is wanted
+		// strong: the owner wrote all of its name, or at least two of its
+		// words. One word of a longer name ("chat" for schat-chat) is only a
+		// suggestion, however rare the other words are among the repos.
+		strong bool
+		comp   bool // usually used with a repo that is wanted
 	}
 	byKey := map[string]*scored{}
 	for _, r := range repos {
@@ -215,10 +219,11 @@ func Rank(text string, repos []Repo, hist History, have []string, briefs map[str
 		if total > 0 && hit > 0 {
 			s.name = 10 * hit / total
 		}
+		s.strong = len(hits) == len(ws) || len(hits) >= 2
 		// The whole name written as one word or with the separators changed:
 		// "echotalk-mobile", "echotalk mobile" and "EchoTalkMobile" all count.
 		if joined := strings.Join(words(shortName(r.FullName)), ""); len(joined) >= 4 && strings.Contains(squashed, joined) {
-			s.name, hits = 10, ws
+			s.name, hits, s.strong = 10, ws, true
 		}
 		if s.name > 0 {
 			s.c.Score += s.name
@@ -263,7 +268,7 @@ func Rank(text string, repos []Repo, hist History, have []string, briefs map[str
 	// already chosen and those named strongly.
 	seeds := append([]string(nil), have...)
 	for k, s := range byKey {
-		if s.name >= autoScore {
+		if s.name >= autoScore && s.strong {
 			seeds = append(seeds, k)
 		}
 	}
@@ -289,7 +294,7 @@ func Rank(text string, repos []Repo, hist History, have []string, briefs map[str
 			continue
 		}
 		s.c.exact = s.name >= 9.99
-		s.c.Auto = (s.name >= autoScore && s.c.Score >= autoScore) || s.comp
+		s.c.Auto = (s.name >= autoScore && s.strong && s.c.Score >= autoScore) || s.comp
 		out = append(out, s.c)
 	}
 	sort.Slice(out, func(i, j int) bool {

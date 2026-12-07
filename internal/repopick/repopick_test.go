@@ -144,3 +144,37 @@ func TestOnlyAWholeNameCounts(t *testing.T) {
 		}
 	}
 }
+
+func TestOneWordOfALongerNameIsOnlySuggested(t *testing.T) {
+	// "schat" is in many names, so "chat" alone used to count as most of
+	// schat-chat's name and pick it (and its usual companion) for any message
+	// that said "chat".
+	repos := append([]Repo(nil), owned...)
+	for _, n := range []string{"schat-chat", "schat-events", "schat-user", "schat-login", "schat-web", "schat-admin", "schat-media", "schat-push"} {
+		repos = append(repos, repo("Gbreed/"+n))
+	}
+	sc, u := "g/Gbreed/schat-chat", "g/mistergregg/unire"
+	hist := BuildHistory([][]string{{sc, u}, {sc, u}, {sc, u}, {sc}})
+	for _, text := range []string{"chat", "the chat page scrolls badly"} {
+		c := Rank(text, repos, hist, nil, nil)
+		if got := Auto(c); len(got) != 0 {
+			t.Errorf("%q picked %s", text, names(got))
+		}
+		if len(c) == 0 || shortName(c[0].FullName) != "schat-chat" {
+			t.Errorf("%q still suggests schat-chat: %s", text, names(c))
+		}
+	}
+	for text, want := range map[string]string{
+		"fix schat chat":            "schat-chat,unire",
+		"schat-chat is slow":        "schat-chat,unire",
+		"fix the gbr control panel": "gbr-control-panel",
+	} {
+		if got := Auto(Rank(text, repos, hist, nil, nil)); names(got) != want {
+			t.Errorf("%q picked %s, want %s", text, names(got), want)
+		}
+	}
+	// Two words of a three-word name still pick it.
+	if got := Auto(Rank("the control panel menu is broken", repos, hist, nil, nil)); names(got) != "gbr-control-panel" {
+		t.Errorf("two of its words: %s", names(got))
+	}
+}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/mistergregg/unire/internal/gitprovider"
 	"github.com/mistergregg/unire/internal/pulls"
+	"github.com/mistergregg/unire/internal/store"
 )
 
 // getPulls returns a conversation's pull requests with their current state, and
@@ -71,6 +72,22 @@ func (s *Server) openPull(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if thread[0].AutoFix {
+		unlock := s.keep.lockConv(thread[0].ID)
+		last := thread[len(thread)-1]
+		updated := false
+		if last.Status == store.StatusDone {
+			updated = s.keepPullCurrent(r.Context(), last, v) == keepUpdated
+		} else if store.Finished(last.Status) {
+			updated = s.keepClean(r.Context(), v) == pulls.Updated
+		}
+		if updated {
+			if refreshed, ok := s.refreshPullView(r.Context(), thread[0].ID, v); ok {
+				v = refreshed
+			}
+		}
+		unlock()
 	}
 	writeJSON(w, http.StatusOK, v)
 }

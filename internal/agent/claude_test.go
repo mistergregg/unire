@@ -97,3 +97,19 @@ func TestEveryAdapterDescribesItself(t *testing.T) {
 		}
 	}
 }
+
+func TestClaudeSubagentEvents(t *testing.T) {
+	c := claude{}
+	start := c.ParseEvent(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu1","name":"Task","input":{"description":"Find callers","subagent_type":"Explore"}}]}}`)
+	if len(start.SubStarts) != 1 || start.SubStarts[0].ID != "tu1" || start.SubStarts[0].Label != "Explore: Find callers" {
+		t.Fatalf("start = %+v", start.SubStarts)
+	}
+	in := c.ParseEvent(`{"type":"assistant","parent_tool_use_id":"tu1","message":{"content":[{"type":"text","text":"hi"}]}}`)
+	if in.Sub != "tu1" {
+		t.Fatalf("sub = %q", in.Sub)
+	}
+	done := c.ParseEvent(`{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"tu1"}]}}`)
+	if len(done.SubDone) != 1 || done.SubDone[0] != "tu1" {
+		t.Fatalf("done = %+v", done.SubDone)
+	}
+}

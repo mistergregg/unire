@@ -136,6 +136,9 @@ func (s *Server) repoHistory() repopick.History {
 		}
 		var keys []string
 		for _, ref := range x.Repos {
+			if ref.Guessed {
+				continue // a guess nobody confirmed must not make itself a habit
+			}
 			keys = append(keys, store.RepoKey(ref))
 		}
 		chats = append(chats, keys)
@@ -166,6 +169,14 @@ func (s *Server) rankRepos(ctx context.Context, text string, have []store.RepoRe
 
 func refOf(c repopick.Candidate) store.RepoRef {
 	return store.RepoRef{ServerID: c.ServerID, FullName: c.FullName, CloneURL: c.CloneURL}
+}
+
+// guessedRef is a repo Unire picked by itself for a new chat: it is used, but
+// its memory is only saved once a session changes it.
+func guessedRef(c repopick.Candidate) store.RepoRef {
+	r := refOf(c)
+	r.Guessed = true
+	return r
 }
 
 // pickNotes says, for the activity log, why each repo was picked.

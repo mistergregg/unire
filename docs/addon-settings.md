@@ -1,6 +1,6 @@
 # Add-on settings and services
 
-An add-on can ask the owner for **settings** and can run **services** (containers Unire starts for it). Both are declared in its `addon.json`; everything is optional, so add-ons without them (`3d-print`, `cad`, `office`) are unchanged.
+An add-on can ask the owner for **settings** and can run **services** (containers Unire starts for it). Both are declared in its `addon.json`; everything is optional, so add-ons without them are unchanged.
 
 ```json
 {

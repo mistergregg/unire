@@ -306,9 +306,17 @@ function pullTabs(pulls) {
   return wrap;
 }
 
+// A refresh while the row is being dragged would throw the row away mid-gesture.
+let pullsHoldRender = false;
+
 function renderPulls() {
   const box = $("pulls");
   if (!box || pullsFor !== selectedRoot) return;
+  if (box.querySelector(".pr-tab-track.dragging")) {
+    pullsHoldRender = true;
+    return;
+  }
+  pullsHoldRender = false;
   const stick = typeof nearBottom === "function" ? nearBottom() : false;
   const hide = dismissed();
   const tail = thread && thread[thread.length - 1];
@@ -338,9 +346,15 @@ function renderPulls() {
     const active = track.querySelector(".pr-tab.active");
     if (active) revealPullTab(active);
   }
+  if (typeof markDragStrips === "function") markDragStrips();
   if (typeof renderSidePRs === "function") renderSidePRs(pullsData);
   if (stick && cards.length && typeof scrollToBottom === "function") scrollToBottom();
 }
+
+document.addEventListener("dragscrollend", (e) => {
+  if (!pullsHoldRender || !e.target.classList || !e.target.classList.contains("pr-tab-track")) return;
+  renderPulls();
+});
 
 function stateButton(p, open, label) {
   const b = el("button", { type: "button", class: "small" + (open ? "" : " danger"), title: open ? "Open it again" : "Close it without merging" }, label);

@@ -1106,6 +1106,123 @@ function initImageModal() {
 
 initImageModal();
 
+// The pull-request chips and the agent usage chips sit in a sideways row with the
+// scrollbar hidden. A sideways wheel already moves them. Holding the row and
+// dragging does the same for a mouse that only scrolls up and down. A short
+// press still clicks the chip. Touch keeps the browser's own scrolling.
+const DRAG_STRIPS = ".pr-tab-track, .usage-track";
+const DRAG_SLOP = 5;
+let dragStripsReady = false;
+let dragStripFrame = 0;
+
+function markDragStrips() {
+  const apply = () => {
+    for (const track of document.querySelectorAll(DRAG_STRIPS)) {
+      track.classList.toggle("drag-x", track.scrollWidth > track.clientWidth + 1);
+    }
+  };
+  apply();
+  if (dragStripFrame) return;
+  dragStripFrame = requestAnimationFrame(() => {
+    dragStripFrame = 0;
+    apply();
+  });
+}
+
+function initDragStrips() {
+  if (dragStripsReady) return;
+  dragStripsReady = true;
+  let drag = null;
+  let suppressClick = false;
+
+  function endDrag(e) {
+    if (!drag) return;
+    if (e && e.pointerId !== undefined && e.type !== "blur" && e.pointerId !== drag.pointerId) return;
+    const state = drag;
+    drag = null;
+    state.track.classList.remove("dragging");
+    document.documentElement.classList.remove("drag-scrolling");
+    if (state.captured) {
+      try { state.track.releasePointerCapture(state.pointerId); } catch (_) { /* pointer already gone */ }
+    }
+    if (!state.dragged) return;
+    suppressClick = true;
+    setTimeout(() => { suppressClick = false; }, 0);
+    const detail = {};
+    if (e && e.type !== "blur" && e.clientX !== undefined) {
+      detail.x = e.clientX;
+      detail.y = e.clientY;
+    }
+    state.track.dispatchEvent(new CustomEvent("dragscrollend", { bubbles: true, detail }));
+  }
+
+  document.addEventListener("pointerdown", (e) => {
+    if (drag) return;
+    if (e.pointerType === "touch" || e.button !== 0 || e.isPrimary === false) return;
+    const track = e.target.closest && e.target.closest(DRAG_STRIPS);
+    if (!track) return;
+    if (e.target.closest && e.target.closest("input, textarea, select, [contenteditable='true']")) return;
+    if (track.scrollWidth <= track.clientWidth + 1) return;
+    drag = {
+      track,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startScroll: track.scrollLeft,
+      dragged: false,
+      captured: false,
+    };
+  });
+
+  document.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (!drag.dragged) {
+      if (Math.abs(dx) < DRAG_SLOP) {
+        if (Math.abs(dy) >= DRAG_SLOP) drag = null; // went up or down first: not a sideways drag
+        return;
+      }
+      drag.dragged = true;
+      drag.track.classList.add("dragging");
+      document.documentElement.classList.add("drag-scrolling");
+      if (window.getSelection) {
+        const sel = window.getSelection();
+        if (sel && sel.removeAllRanges) sel.removeAllRanges();
+      }
+      try {
+        drag.track.setPointerCapture(e.pointerId);
+        drag.captured = true;
+      } catch (_) { /* synthetic events have nothing to capture */ }
+      drag.track.dispatchEvent(new Event("dragscroll", { bubbles: true }));
+    }
+    drag.track.scrollLeft = drag.startScroll - dx;
+  });
+
+  document.addEventListener("pointerup", endDrag);
+  document.addEventListener("pointercancel", endDrag);
+  window.addEventListener("blur", endDrag);
+
+  // The click that follows a drag would open the chip under the pointer.
+  document.addEventListener("click", (e) => {
+    if (!suppressClick) return;
+    suppressClick = false;
+    if (e.target.closest && e.target.closest(DRAG_STRIPS)) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+
+  document.addEventListener("pointerover", (e) => {
+    const track = e.target.closest && e.target.closest(DRAG_STRIPS);
+    if (!track) return;
+    track.classList.toggle("drag-x", track.scrollWidth > track.clientWidth + 1);
+  });
+  window.addEventListener("resize", markDragStrips);
+}
+
+initDragStrips();
+
 // ---- Resizable and Collapsible Sides ----
 const DEFAULT_LEFT_WIDTH = 270;
 const MIN_LEFT_WIDTH = 180;

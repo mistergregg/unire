@@ -267,6 +267,7 @@ a.button.primary:hover { background: var(--primary-bg-hover); border-color: var(
 .pr-tab-track {
   display: flex; flex-wrap: nowrap; gap: 6px; align-items: center;
   overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain; user-select: none; -webkit-user-select: none;
   min-width: 0; max-width: 100%; padding: 2px 1px;
 }
 .pr-tab-track::-webkit-scrollbar { display: none; }

@@ -105,6 +105,7 @@ type Result struct {
 	Summary       string            // cleaned, scrubbed session summary; empty when memory is off
 	SummarySource string            // "agent" or "fallback"
 	Briefs        map[string]string // repo directory -> updated brief written by the agent
+	Changed       []string          // directories of the repos this turn changed; only set when memory is on
 	Name          string            // a title the agent asked for with the name tool; empty if none
 	PRTitle       string            // a pull request title the agent suggested with the pr tool; empty if none
 	PRBody        string            // a pull request description the agent wrote with the pr-body tool; empty if none
@@ -760,8 +761,11 @@ func (w *worker) rememberSession(ctx context.Context, ad agent.Adapter, spec ses
 	// A session that changed nothing has little to record, and asking the agent costs
 	// a request (and tokens) every time. Keep a plain summary and leave the briefs alone.
 	anyChanged := false
-	for _, o := range outcomes {
-		anyChanged = anyChanged || o.changed
+	for _, repo := range spec.Repos {
+		if outcomes[repo.Name].changed {
+			anyChanged = true
+			res.Changed = append(res.Changed, repo.Name)
+		}
 	}
 	if agentErr == nil && !anyChanged {
 		fmt.Fprintln(w.opt.Err, "memory: nothing changed, so the agent was not asked to update the briefs (a plain summary is kept)")

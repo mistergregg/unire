@@ -24,7 +24,7 @@ The built-in reader refuses private addresses (10.x, 192.168.x, loopback, link-l
 
 ## Settings API
 
-`GET /api/websearch` and `PUT /api/websearch` (the screen for this is not built yet). The configuration is one setting, `websearch`; a provider's key is in the vault as `websearch.<provider id>` and is never sent back (`hasKey` says whether one is saved).
+`GET /api/websearch` and `PUT /api/websearch`; Settings, Sandboxes & Network, **Web search** is the screen for them (below). The configuration is one setting, `websearch`; a provider's key is in the vault as `websearch.<provider id>` and is never sent back (`hasKey` says whether one is saved).
 
 ```json
 {
@@ -42,10 +42,21 @@ The built-in reader refuses private addresses (10.x, 192.168.x, loopback, link-l
 }
 ```
 
-- List order is priority. `enabled: false` skips a provider without losing its settings.
-- `count` 1 to 10, `timeoutSeconds` 3 to 60 (for each provider), `maxChars` 500 to 100000 (a longer page is cut and says so). Omitted numbers use the defaults. With no saved configuration the lists are the built-in SearXNG and the built-in reader.
+- List order is priority. `enabled: false` skips a provider without losing its settings. A list left out of the request keeps its default; an empty list (`[]`) means none.
+- `safeSearch` is on when left out. `count` 1 to 10, `timeoutSeconds` 3 to 60 (for each provider), `maxChars` 500 to 100000 (a longer page is cut and says so). Omitted numbers use the defaults. With no saved configuration the lists are the built-in SearXNG and the built-in reader.
 - `keys` sets a provider's secret (an empty one leaves it); `clearKeys` removes some. A provider removed from the lists loses its key.
 - `GET` also says, for each provider, whether it is `ready` and, if not, `why`.
+
+## The settings screen
+
+Settings, Sandboxes & Network, **Web search**, under Add-ons:
+
+- **Search** and **Read pages** are the two lists, top to bottom in the order they are tried. Drag a row by its handle, or use the arrows (they work from the keyboard), to reorder. The number on a row is its place.
+- The **eye** turns a provider on or off: a closed eye greys the row out and Unire skips it, and nothing in it is lost. **x** removes a row. **Add** puts a new provider of the chosen kind at the bottom.
+- Each row says whether it is **ready** or what is missing ("needs an API key and a search engine id", "turn on the Web search add-on", "off", "not saved yet"). The status of the built-in SearXNG updates by itself while it starts.
+- A saved key is never shown: the box is empty and says "saved: leave empty to keep it"; type a new one to replace it, or tick **remove the saved key**.
+- Nothing is saved until **Save**. A provider that is on but lacks an address is refused with a message that says which.
+- **Try it** runs one search or one page fetch with the saved settings (`POST /api/websearch/test`, `{"tool": "search" | "fetch", "args": "..."}`) and shows what an agent would be told, including why a provider was skipped.
 
 ## Limits
 

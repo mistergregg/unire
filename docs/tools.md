@@ -18,7 +18,7 @@ Which tools a session gets depends on the situation (`internal/tools`):
 
 | Situation | Tools |
 |---|---|
-| First message of a conversation | `name`, `ask`, `pr`, `pr-body`, `share`, `branches`, `repo`, `memory` (with memory on), `parent` (if it follows a parent chat) |
+| First message of a conversation | `name`, `ask`, `pr`, `pr-body`, `share`, `branches`, `repo`, `memory` (with memory on), `parent` (if it follows a parent chat), `search` and `fetch` (once web search is set up) |
 | A reply in a conversation | `ask`, `pr`, `pr-body`, `share` (the conversation keeps its name) |
 | A reply, in a conversation with a pull request | `ask`, `pr`, `pr-body`, `share`, `pr-status`, `pr-logs`, `pr-comments`, `pr-reply`, `pr-close`, `pr-reopen` |
 
@@ -173,6 +173,10 @@ without one. The agent sees your answer, so do not paste passwords or tokens
 into it.
 
 ### `memory`
+
+## `search` and `fetch`
+
+`unire search "<query>"` returns the top web results (title, address, a short snippet); `unire fetch <address>` reads one page as text. Unire makes the request itself, with the providers you set up in the order you chose, so keys and access to your network never reach the sandbox. They are given to every agent in every chat (a reply too) once web search is set up, and not before. See [web-search.md](web-search.md).
 
 `unire memory "<words>"` searches the notes of earlier sessions on this chat's repos; `unire memory <id>` reads one in full. Unire answers it live. See [memory.md](memory.md).
 

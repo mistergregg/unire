@@ -516,8 +516,9 @@ func (m *Manager) run(ctx context.Context, j job) {
 			return cfg.RepoAudit.AuditRepos(ctx, args, refs)
 		}
 		if addonTool[tool] {
-			answer, _ := cfg.AddonTools.Call(ctx, tool, args)
-			return answer
+			if answer, ok := cfg.AddonTools.Call(ctx, tool, args); ok {
+				return answer
+			}
 		}
 		if tool == tools.Parent.Name && following {
 			return cfg.Upstream.Latest(ctx, j.root)

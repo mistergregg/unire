@@ -702,7 +702,7 @@ function addonSettings(a) {
     }
     input.addEventListener("input", refresh);
     input.addEventListener("change", refresh);
-    input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save.click(); } });
+    if (!widget) input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save.click(); } });
     const label = el("label", { class: "label", for: input.id }, st.label);
     const row = el("div", { class: "addon-field" + (widget ? " addon-field-order" : "") }, label, input);
     let remove = null;

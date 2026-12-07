@@ -44,6 +44,8 @@ function orderList(options, labels, value, onChange) {
       grip.innerHTML = iconSvg("grip");
       // Only the handle starts a drag, so text in a nearby field can still be selected.
       grip.addEventListener("pointerdown", () => { row.draggable = true; });
+      grip.addEventListener("pointerup", () => { row.draggable = false; });
+      grip.addEventListener("pointercancel", () => { row.draggable = false; });
       row.addEventListener("dragstart", (e) => {
         drag = i;
         e.dataTransfer.effectAllowed = "move";

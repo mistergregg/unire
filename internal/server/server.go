@@ -224,6 +224,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/addons", s.auth(s.getAddons))
 	mux.HandleFunc("PUT /api/addons", s.auth(s.putAddons))
 	mux.HandleFunc("PUT /api/addons/{id}/settings", s.auth(s.putAddonSettings))
+	mux.HandleFunc("GET /api/websearch", s.auth(s.getWebSearch))
+	mux.HandleFunc("PUT /api/websearch", s.auth(s.putWebSearch))
 	mux.HandleFunc("POST /api/addons/sources", s.auth(s.addAddonSource))
 	mux.HandleFunc("POST /api/addons/sources/update", s.auth(s.updateAddonSource))
 	mux.HandleFunc("POST /api/addons/sources/remove", s.auth(s.removeAddonSource))

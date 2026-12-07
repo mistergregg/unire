@@ -1333,3 +1333,50 @@ func TestAGuessedRepoGetsNoMemoryUntilAChatChangesIt(t *testing.T) {
 		t.Error("a changed repo is no longer a guess")
 	}
 }
+
+type fakeWeb struct {
+	mu      sync.Mutex
+	offered bool
+	calls   []string
+}
+
+func (f *fakeWeb) Offered() bool { return f.offered }
+func (f *fakeWeb) Call(_ context.Context, tool, args string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, tool+":"+args)
+	return "results for " + args
+}
+
+func TestWebToolsAreGivenOnlyWhenOfferedAndRoutedToWeb(t *testing.T) {
+	for _, offered := range []bool{true, false} {
+		st, err := store.Open(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { st.Close() })
+		sb := &fakeSandbox{outFiles: map[string]string{tools.Dir + "/ask/1.q": "@call search\necho studio dimensions\n"}}
+		web := &fakeWeb{offered: offered}
+		m, err := New(st, func() Config { return Config{Runner: &fakeRunner{sb: sb}, Web: web} })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Start(req("")); err != nil {
+			t.Fatal(err)
+		}
+		m.Wait()
+		sb.mu.Lock()
+		ans := sb.files[tools.Dir+"/ask/1.a"]
+		sb.mu.Unlock()
+		web.mu.Lock()
+		calls := append([]string(nil), web.calls...)
+		web.mu.Unlock()
+		if offered {
+			if len(calls) != 1 || calls[0] != "search:echo studio dimensions" || !strings.Contains(ans, "results for echo studio dimensions") {
+				t.Errorf("offered: calls %v, answer %q", calls, ans)
+			}
+		} else if len(calls) != 0 || strings.Contains(ans, "results for") {
+			t.Errorf("not offered, but the search ran: calls %v, answer %q", calls, ans)
+		}
+	}
+}

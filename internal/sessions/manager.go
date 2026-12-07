@@ -70,6 +70,17 @@ type Config struct {
 	// Automations gives the chat of a scheduled task its extra tools (listing and
 	// merging pull requests). Nil: no chat gets them.
 	Automations Automations
+	// Web answers web search and page fetching (the search and fetch tools). Nil, or
+	// not Offered, means the tools are not given.
+	Web WebTools
+}
+
+// WebTools is web search for agents (internal/websearch, set up in Settings).
+type WebTools interface {
+	// Offered reports whether web search is set up, so the agent gets the tools.
+	Offered() bool
+	// Call answers the search or fetch tool.
+	Call(ctx context.Context, tool, args string) string
 }
 
 // Automations answers the tools of an automation's chat.
@@ -458,6 +469,10 @@ func (m *Manager) run(ctx context.Context, j job) {
 	if cfg.RepoAudit != nil {
 		wo.Tools = append(wo.Tools, tools.RepoAudit)
 	}
+	web := cfg.Web != nil && cfg.Web.Offered()
+	if web {
+		wo.Tools = append(wo.Tools, tools.Search, tools.Fetch)
+	}
 	following := false
 	if cfg.Upstream != nil {
 		if rs, ok, _ := m.st.Session(j.root); ok && rs.UpstreamID != "" {
@@ -493,6 +508,9 @@ func (m *Manager) run(ctx context.Context, j job) {
 		if tool == tools.RepoAudit.Name && cfg.RepoAudit != nil {
 			_, refs := m.jobRepos(&j)
 			return cfg.RepoAudit.AuditRepos(ctx, args, refs)
+		}
+		if (tool == tools.Search.Name || tool == tools.Fetch.Name) && web {
+			return cfg.Web.Call(ctx, tool, args)
 		}
 		if tool == tools.Parent.Name && following {
 			return cfg.Upstream.Latest(ctx, j.root)

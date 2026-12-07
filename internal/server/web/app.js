@@ -616,6 +616,13 @@ function fillAddons(r, keep) {
   if (!rows.length) rows.push(el("p", { class: "muted small" }, "No add-ons yet. Add a source below, for example mistergregg/unire-addons for 3D printing and electronics."));
   $("addon-list").replaceChildren(...rows);
   fillAddonSources(r);
+  fillAddonBuild(r);
+  scheduleAddonPoll(r);
+}
+
+// The line (and build log) under the add-ons that says what chats will run in.
+function fillAddonBuild(r) {
+  const addons = r.addons || [];
   const on = addons.filter((a) => a.enabled).map((a) => a.name);
   const b = r.build;
   let text = "No add-ons: chats run in " + r.base + ".";
@@ -627,11 +634,29 @@ function fillAddons(r, keep) {
   const log = $("addon-log");
   log.hidden = !(b && b.log && b.state !== "ready");
   log.textContent = b && b.log ? b.log.split("\n").slice(-12).join("\n") : "";
+}
+
+// While an image builds or a service starts, look again every few seconds. The look
+// only updates the status lines: it must never rebuild the rows, which would throw
+// away what the owner is typing or has reordered and not saved yet.
+function scheduleAddonPoll(r) {
   clearTimeout(addonPoll);
-  const starting = addons.some((x) => (x.services || []).some((v) => v.state === "starting"));
-  if (((b && b.state === "building") || starting) && activeSettingsTab === "sandboxes") {
-    addonPoll = setTimeout(() => api("GET", "/api/addons").then((x) => fillAddons(x, true)).catch(() => {}), 5000);
+  const starting = (r.addons || []).some((x) => (x.services || []).some((v) => v.state === "starting"));
+  if (((r.build && r.build.state === "building") || starting) && activeSettingsTab === "sandboxes") {
+    addonPoll = setTimeout(() => api("GET", "/api/addons").then(refreshAddonStatus).catch(() => {}), 5000);
   }
+}
+
+function refreshAddonStatus(r) {
+  const shown = [...document.querySelectorAll("[data-addon]")].map((b) => b.dataset.addon).sort().join(",");
+  const now = (r.addons || []).map((a) => a.id).sort().join(",");
+  if (shown !== now) return fillAddons(r, true); // an add-on came or went: a full redraw is right
+  for (const a of r.addons || []) {
+    const box = document.querySelector('[data-addon-svcs="' + a.id + '"]');
+    if (box) box.replaceWith(addonServices(a));
+  }
+  fillAddonBuild(r);
+  scheduleAddonPoll(r);
 }
 
 // One add-on: tick box, name, summary, size or "skill only", and the install
@@ -666,7 +691,7 @@ function addonServices(a) {
     if (v.error) line.append(el("span", { class: "muted small" }, " (" + v.error + ")"));
     return line;
   });
-  return el("div", { class: "addon-svcs" }, ...rows);
+  return el("div", { class: "addon-svcs", "data-addon-svcs": a.id }, ...rows);
 }
 
 // The settings an add-on asks for, saved on their own (not with the tick boxes).

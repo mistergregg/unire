@@ -20,6 +20,9 @@ const Dir = "/workspace/.unire-tools"
 type Tool struct {
 	Name  string // the word after `unire`
 	Usage string // what the agent is told: the command and when to use it
+	// Live marks a tool whose answer comes from Unire while the agent runs (a
+	// tool an add-on declares), like the ones in CallTools.
+	Live bool
 }
 
 // Name lets the agent give the conversation a title (and, before the first
@@ -247,25 +250,9 @@ var (
 	}
 )
 
-// Search and Fetch are web search and page reading, offered when the owner has set
-// them up (internal/websearch). Unire does the request, so keys and access to the
-// owner's network stay out of the sandbox.
-var (
-	Search = Tool{
-		Name: "search",
-		Usage: `unire search "<query>" - search the web and get the top results (title, address, a short snippet). ` +
-			`Use it for current facts, specifications and documentation that you cannot get from the repo or know for sure. Then read the best result with unire fetch.`,
-	}
-	Fetch = Tool{
-		Name: "fetch",
-		Usage: `unire fetch <address> - read a web page (an http:// or https:// address) as text. Long pages are cut, and a page that is only filled in by JavaScript may come back empty. ` +
-			`Pages on a private network are refused.`,
-	}
-)
-
 // CallTools are the tools whose answer comes from Unire while the agent runs.
 func CallTools() []Tool {
-	return []Tool{Name, PRStatus, PRLogs, PRComments, PRReply, PRClose, PRReopen, Memory, Repo, RepoAudit, Parent, PRList, PRUpdateBranch, PRMerge, AutomationNew, Search, Fetch}
+	return []Tool{Name, PRStatus, PRLogs, PRComments, PRReply, PRClose, PRReopen, Memory, Repo, RepoAudit, Parent, PRList, PRUpdateBranch, PRMerge, AutomationNew}
 }
 
 // PRTools are the call tools for a conversation with an open pull request.

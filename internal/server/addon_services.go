@@ -174,7 +174,7 @@ func (s *Server) desiredServices() []serviceSpec {
 func (s *Server) fillService(a addons.Addon, sp *serviceSpec) error {
 	v := sp.svc
 	h := sha256.New()
-	fmt.Fprintf(h, "%s\n%d\n%s\n", v.Image, v.Port, v.Memory)
+	fmt.Fprintf(h, "%s\n%d\n%s\n%q\n", v.Image, v.Port, v.Memory, v.Command)
 	keys := make([]string, 0, len(v.Env))
 	for k := range v.Env {
 		keys = append(keys, k)
@@ -327,6 +327,7 @@ func (s *Server) createService(ctx context.Context, sp serviceSpec) error {
 	}
 	args = append(args, sp.args...)
 	args = append(args, sp.svc.Image)
+	args = append(args, sp.svc.Command...)
 	if out, err := dockerCLI(ctx, nil, args...); err != nil {
 		return fmt.Errorf("could not create %s: %s", sp.name, lastLines(out, 3))
 	}

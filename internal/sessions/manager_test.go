@@ -1334,30 +1334,33 @@ func TestAGuessedRepoGetsNoMemoryUntilAChatChangesIt(t *testing.T) {
 	}
 }
 
-type fakeWeb struct {
-	mu      sync.Mutex
-	offered bool
-	calls   []string
+type fakeAddonTools struct {
+	mu    sync.Mutex
+	given []tools.Tool
+	calls []string
 }
 
-func (f *fakeWeb) Offered() bool { return f.offered }
-func (f *fakeWeb) Call(_ context.Context, tool, args string) string {
+func (f *fakeAddonTools) Tools() []tools.Tool { return f.given }
+func (f *fakeAddonTools) Call(_ context.Context, tool, args string) (string, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, tool+":"+args)
-	return "results for " + args
+	return "answer for " + args, true
 }
 
-func TestWebToolsAreGivenOnlyWhenOfferedAndRoutedToWeb(t *testing.T) {
-	for _, offered := range []bool{true, false} {
+func TestAddonToolsAreGivenAndRoutedToTheAddon(t *testing.T) {
+	for _, given := range []bool{true, false} {
 		st, err := store.Open(t.TempDir())
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { st.Close() })
-		sb := &fakeSandbox{outFiles: map[string]string{tools.Dir + "/ask/1.q": "@call search\necho studio dimensions\n"}}
-		web := &fakeWeb{offered: offered}
-		m, err := New(st, func() Config { return Config{Runner: &fakeRunner{sb: sb}, Web: web} })
+		sb := &fakeSandbox{outFiles: map[string]string{tools.Dir + "/ask/1.q": "@call lookup\nsome words\n"}}
+		fake := &fakeAddonTools{}
+		if given {
+			fake.given = []tools.Tool{{Name: "lookup", Usage: "unire lookup \"<words>\" - look something up", Live: true}}
+		}
+		m, err := New(st, func() Config { return Config{Runner: &fakeRunner{sb: sb}, AddonTools: fake} })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1368,15 +1371,15 @@ func TestWebToolsAreGivenOnlyWhenOfferedAndRoutedToWeb(t *testing.T) {
 		sb.mu.Lock()
 		ans := sb.files[tools.Dir+"/ask/1.a"]
 		sb.mu.Unlock()
-		web.mu.Lock()
-		calls := append([]string(nil), web.calls...)
-		web.mu.Unlock()
-		if offered {
-			if len(calls) != 1 || calls[0] != "search:echo studio dimensions" || !strings.Contains(ans, "results for echo studio dimensions") {
-				t.Errorf("offered: calls %v, answer %q", calls, ans)
+		fake.mu.Lock()
+		calls := append([]string(nil), fake.calls...)
+		fake.mu.Unlock()
+		if given {
+			if len(calls) != 1 || calls[0] != "lookup:some words" || !strings.Contains(ans, "answer for some words") {
+				t.Errorf("given: calls %v, answer %q", calls, ans)
 			}
-		} else if len(calls) != 0 || strings.Contains(ans, "results for") {
-			t.Errorf("not offered, but the search ran: calls %v, answer %q", calls, ans)
+		} else if len(calls) != 0 || strings.Contains(ans, "answer for") {
+			t.Errorf("not given, but the add-on was called: calls %v, answer %q", calls, ans)
 		}
 	}
 }

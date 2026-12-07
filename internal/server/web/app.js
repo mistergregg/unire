@@ -573,7 +573,6 @@ async function openSettings(tab) {
     loadAppearance(),
     api("GET", "/api/sandbox").then(fillSandbox),
     api("GET", "/api/addons").then(fillAddons),
-    loadWebSearch(),
     api("GET", "/api/limits").then(fillLimits),
     api("GET", "/api/pulls/settings").then((r) => { $("pr-auto").checked = r.autoOpen; }),
     api("GET", "/api/network").then(fillNetwork),
@@ -631,7 +630,7 @@ function fillAddons(r, keep) {
   clearTimeout(addonPoll);
   const starting = addons.some((x) => (x.services || []).some((v) => v.state === "starting"));
   if (((b && b.state === "building") || starting) && activeSettingsTab === "sandboxes") {
-    addonPoll = setTimeout(() => api("GET", "/api/addons").then((x) => { fillAddons(x, true); if (typeof refreshWSStatus === "function") refreshWSStatus(); }).catch(() => {}), 5000);
+    addonPoll = setTimeout(() => api("GET", "/api/addons").then((x) => fillAddons(x, true)).catch(() => {}), 5000);
   }
 }
 
@@ -678,12 +677,18 @@ function addonSettings(a) {
   const valueOf = (key) => {
     const f = fields[key];
     if (!f) return "";
+    if (f.widget) return f.widget.value();
     return f.input.type === "checkbox" ? String(f.input.checked) : f.input.value;
   };
   for (const st of a.settings) {
-    let input;
-    if (st.type === "select") {
-      input = el("select", { id: "addon-set-" + a.id + "-" + st.key }, ...(st.options || []).map((o) => el("option", { value: o }, o)));
+    let input, widget = null;
+    if (st.type === "order") {
+      // A list to put in order and switch on or off; the widget holds its value.
+      widget = orderList(st.options || [], st.labels || {}, st.value, () => refresh());
+      input = widget.node;
+      input.id = "addon-set-" + a.id + "-" + st.key;
+    } else if (st.type === "select") {
+      input = el("select", { id: "addon-set-" + a.id + "-" + st.key }, ...(st.options || []).map((o) => el("option", { value: o }, (st.labels && st.labels[o]) || o)));
       input.value = st.value;
     } else if (st.type === "bool") {
       input = el("input", { type: "checkbox", id: "addon-set-" + a.id + "-" + st.key });
@@ -699,21 +704,22 @@ function addonSettings(a) {
     input.addEventListener("change", refresh);
     input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save.click(); } });
     const label = el("label", { class: "label", for: input.id }, st.label);
-    const row = el("div", { class: "addon-field" }, label, input);
+    const row = el("div", { class: "addon-field" + (widget ? " addon-field-order" : "") }, label, input);
     let remove = null;
     if (st.type === "secret" && st.set) {
       remove = el("input", { type: "checkbox", id: input.id + "-remove" });
       row.append(el("label", { class: "muted small addon-remove" }, remove, " remove"));
     }
     if (st.help) row.append(el("p", { class: "muted small addon-field-help" }, st.help));
-    fields[st.key] = { input, row, remove, st };
+    fields[st.key] = { input, row, remove, st, widget };
     rows.push(row);
   }
   const save = el("button", { type: "button", class: "small" }, "Save settings");
   save.addEventListener("click", () => guarded(save, async () => {
     const values = {}, clear = [];
-    for (const { input, remove, st } of Object.values(fields)) {
-      if (st.type === "secret") {
+    for (const { input, remove, st, widget } of Object.values(fields)) {
+      if (widget) values[st.key] = widget.value();
+      else if (st.type === "secret") {
         if (remove && remove.checked) clear.push(st.key);
         else if (input.value) values[st.key] = input.value;
       } else values[st.key] = input.type === "checkbox" ? String(input.checked) : input.value;

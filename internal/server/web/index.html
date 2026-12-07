@@ -812,51 +812,6 @@
           </div>
         </div>
 
-        <div class="card" id="ws-card">
-          <div class="card-head">
-            <span class="icon-tile sm" data-icon="search"></span>
-            <div class="grow"><h2>Web search</h2><p class="muted">Lets agents search the web and read pages with <code>unire search</code> and <code>unire fetch</code>. Unire makes the request, so keys and your network never reach the sandbox. Each list is tried from the top; a provider that fails or finds nothing is skipped.</p></div>
-          </div>
-          <p id="ws-status" class="muted"></p>
-          <form id="ws-form" autocomplete="off">
-            <h3 class="addon-group-title">Search</h3>
-            <div id="ws-search" class="ws-list" role="list" aria-label="Search providers, in the order they are tried"></div>
-            <div class="ws-add"><select id="ws-search-kind" aria-label="Kind of search provider to add"></select><button type="button" id="ws-search-add">Add</button></div>
-
-            <h3 class="addon-group-title">Read pages</h3>
-            <div id="ws-fetch" class="ws-list" role="list" aria-label="Page readers, in the order they are tried"></div>
-            <div class="ws-add"><select id="ws-fetch-kind" aria-label="Kind of page reader to add"></select><button type="button" id="ws-fetch-add">Add</button></div>
-
-            <h3 class="addon-group-title">Options</h3>
-            <div class="grid ws-options">
-              <label>Results per search
-                <input id="ws-count" type="number" min="1" max="10">
-              </label>
-              <label>Language <span class="muted small">(optional, such as en)</span>
-                <input id="ws-lang" maxlength="20" spellcheck="false" autocapitalize="off">
-              </label>
-              <label>Wait for each provider (seconds)
-                <input id="ws-timeout" type="number" min="3" max="60">
-              </label>
-              <label>Longest page text returned (characters)
-                <input id="ws-chars" type="number" min="500" max="100000">
-              </label>
-            </div>
-            <label class="check ws-safe"><input id="ws-safe" type="checkbox"> Ask the search engine to filter adult results</label>
-            <div class="setting-form-actions">
-              <p class="muted small" id="ws-note">Drag a row by its handle, or use the arrows, to change the order. The eye turns a provider on or off without losing its settings.</p>
-              <button class="primary" type="submit" id="ws-submit">Save</button>
-            </div>
-          </form>
-          <div class="ws-test">
-            <h3 class="addon-group-title">Try it</h3>
-            <p class="muted small">Runs what an agent would run, with the saved settings.</p>
-            <div class="ws-try"><input id="ws-test-q" placeholder="echo studio dimensions" aria-label="A search to try"><button type="button" id="ws-test-q-btn">Test search</button></div>
-            <div class="ws-try"><input id="ws-test-u" placeholder="https://example.com/" spellcheck="false" aria-label="A page address to try"><button type="button" id="ws-test-u-btn">Test page</button></div>
-            <pre id="ws-test-out" class="ws-out" hidden></pre>
-          </div>
-        </div>
-
         <div class="card">
           <div class="card-head">
             <span class="icon-tile sm" data-icon="clock"></span>
@@ -985,6 +940,7 @@
 <script src="/vendor/xterm.js" defer></script>
 <script src="/vendor/addon-fit.js" defer></script>
 <script src="/vendor/addon-web-links.js" defer></script>
+<script src="/orderlist.js" defer></script>
 <script src="/app.js" defer></script>
 <script src="/attach.js" defer></script>
 <script src="/sessions.js" defer></script>
@@ -998,7 +954,6 @@
 <script src="/errors.js" defer></script>
 <script src="/usage.js" defer></script>
 <script src="/automations.js" defer></script>
-<script src="/websearch.js" defer></script>
 <script src="/tasks.js" defer></script>
 </body>
 </html>

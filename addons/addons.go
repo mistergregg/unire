@@ -37,8 +37,9 @@ type Addon struct {
 	Env map[string]string `json:"-"`
 	// Settings are what the owner can configure; Services are containers Unire
 	// runs for the add-on (settings.go).
-	Settings []Setting `json:"-"`
-	Services []Service `json:"-"`
+	Settings []Setting   `json:"-"`
+	Services []Service   `json:"-"`
+	Tools    []AgentTool `json:"-"`
 	// Files is the add-on's folder. Skill is what is copied into the agents'
 	// skills folders (path within the skill -> content), SKILL.md included.
 	Files fs.FS             `json:"-"`

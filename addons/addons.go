@@ -33,6 +33,8 @@ type Addon struct {
 	// the owner before they turn it on, since it runs as root in the image build.
 	Install   string `json:"install"`
 	SkillOnly bool   `json:"skillOnly"`
+	// Viewers show kinds of file in the chat's side panel (see viewers.go).
+	Viewers []Viewer `json:"viewers,omitempty"`
 	// Env is set in the image after the add-on is installed (sorted by key).
 	Env map[string]string `json:"-"`
 	// Files is the add-on's folder. Skill is what is copied into the agents'
@@ -107,7 +109,8 @@ func Dockerfile(list []Addon) string {
 }
 
 // notInImage are an add-on's own files that are not part of what it installs:
-// its skill and its description. Leaving them out keeps the context (and so the
+// its skill and its description (and its viewer/ folder, which the page shows,
+// not the sandbox). Leaving them out keeps the context (and so the
 // image) the same when only they change.
 var notInImage = map[string]bool{"SKILL.md": true, "addon.json": true}
 
@@ -136,7 +139,7 @@ func Context(list []Addon) (tarball []byte, hash string, err error) {
 			return nil, "", fmt.Errorf("add-on %s has no files", a.ID)
 		}
 		err := fs.WalkDir(a.Files, ".", func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || notInImage[p] {
+			if err != nil || d.IsDir() || notInImage[p] || strings.HasPrefix(p, ViewerDir+"/") {
 				return err
 			}
 			data, err := fs.ReadFile(a.Files, p)

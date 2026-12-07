@@ -38,9 +38,12 @@ The folder format:
 ```
 <id>/SKILL.md     front matter (name, description), then the instructions
 <id>/install.sh   optional: what to install; the folder is at /opt/unire-addons/<id>
-<id>/addon.json   optional: {"name", "summary", "size", "env"}
+<id>/addon.json   optional: {"name", "summary", "size", "env", "viewers"}
 <id>/bin/...      commands (made executable)
+<id>/viewer/...   optional: pages that show files in the chat's side panel
 ```
+
+An add-on can also bring **viewers**: pages that show kinds of file (like `.docx`) in the side panel while the agent saves them. See [addon-viewers.md](addon-viewers.md).
 
 ## Making an add-on
 

@@ -64,6 +64,10 @@ type Config struct {
 	// Skills are the skills of the add-ons turned on in Settings, installed in
 	// the agents' skills folders for each turn (see workflow.Skill).
 	Skills []workflow.Skill
+	// LiveExts are the kinds of file (".docx") a viewer can show: while the agent
+	// works, each saved version of one is kept with the attachments and put in the
+	// chat as a "livefile" event (see livefiles.go). Empty: none are watched.
+	LiveExts []string
 	// AgentEndpoint returns the configured URL and optional API key for an
 	// endpoint-configured agent (such as Ollama).
 	AgentEndpoint func(agentID string) agent.EndpointConfig
@@ -398,6 +402,10 @@ func (m *Manager) run(ctx context.Context, j job) {
 	wo.Ask = m.askFunc(spec.ID)
 	wo.Resume, wo.Fallback = j.resume, j.fallback
 	wo.Skills = cfg.Skills
+	if cfg.Attachments != "" && len(cfg.LiveExts) > 0 {
+		wo.LiveExts = cfg.LiveExts
+		wo.OnLiveFile = m.liveFileSaver(cfg.Attachments, spec.ID)
+	}
 	wo.Files = j.files
 	if !m.branchPushed(j.root, spec.Branch()) {
 		wo.PickBranch = func(title, current string) string {

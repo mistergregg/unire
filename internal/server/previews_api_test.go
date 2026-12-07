@@ -262,8 +262,9 @@ func TestPreviewFrameCSP(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp2.Body.Close()
-	if got := resp2.Header.Get("Content-Security-Policy"); strings.Contains(got, "frame-src") {
-		t.Fatalf("CSP without preview hub = %q, should not include frame-src", got)
+	// Add-on viewers are frames of this server, so 'self' stays; the preview ports go.
+	if got := resp2.Header.Get("Content-Security-Policy"); !strings.HasSuffix(got, "frame-src 'self'") || strings.Contains(got, "nas.local") {
+		t.Fatalf("CSP without preview hub = %q, should allow only this server's frames", got)
 	}
 
 	bad, _ := http.NewRequest("GET", "http://x/", nil)

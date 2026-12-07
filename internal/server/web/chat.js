@@ -506,6 +506,7 @@ function addEvents(t, events, skipRender) {
     if (e.kind === "ask") { askCard(t, e); continue; }
     if (e.kind === "answer") { answerCard(t, e); continue; }
     if (e.kind === "share") { shareCard(t, e); continue; }
+    if (e.kind === "livefile") { if (typeof liveFileEvent === "function") liveFileEvent(t, e); continue; }
     if (e.kind === "automation") { automationProposalCard(t, e); continue; }
     if (e.kind === "attach") { attachedCard(t, e); continue; }
     if (e.kind === "steer") {
@@ -1322,11 +1323,13 @@ function initSidePanel() {
 
   if (toggleBtn) {
     toggleBtn.addEventListener("click", () => {
+      if (sidePanelOpen && typeof liveClosedByOwner !== "undefined") liveClosedByOwner = true;
       setSidePanelOpen(!sidePanelOpen);
     });
   }
   if (closeBtn) {
     closeBtn.addEventListener("click", () => {
+      if (typeof liveClosedByOwner !== "undefined") liveClosedByOwner = true;
       setSidePanelOpen(false);
     });
   }
@@ -1457,6 +1460,8 @@ function resetSidePanel() {
     prsList.replaceChildren();
   }
   if (typeof resetPreviews === "function") resetPreviews();
+  if (typeof resetLiveFiles === "function") resetLiveFiles();
+  if (typeof loadViewerList === "function") loadViewerList(true);
   selectSideTab("files");
   let shouldOpen = window.innerWidth >= 1100;
   try {
@@ -1573,7 +1578,8 @@ function renderSideFilesList() {
   const items = [];
   for (const [name, file] of sessionFiles.entries()) {
     const isImg = file.kind === "image";
-    const sizeStr = isImg ? "Image preview" : shareSizeKB(file.kind, file.content) + " KB";
+    const sizeStr = file.kind === "live" ? liveSubtitle(file)
+      : isImg ? "Image preview" : shareSizeKB(file.kind, file.content) + " KB";
     const item = el("div", { class: "side-file-item", role: "button", tabindex: "0" },
       el("div", { class: "side-file-meta" },
         el("span", { class: "side-file-name" }, name),
@@ -1609,6 +1615,11 @@ function viewSideFile(name) {
 
   const actions = $("side-viewer-actions");
   actions.replaceChildren();
+  if (file.kind === "live") {
+    showLiveFile(file, actions, $("side-viewer-body"));
+    return;
+  }
+  if (typeof liveShown !== "undefined") liveShown = null;
 
   const isImg = file.kind === "image" && file.mime;
   let body;

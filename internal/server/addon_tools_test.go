@@ -30,7 +30,7 @@ const toolsManifest = `{"name": "Demo", "summary": "A demo add-on.",
 
 func toolNames(e *env) string {
 	var names []string
-	for _, t := range (addonTools{e.srv}).Tools() {
+	for _, t := range (addonTools{e.srv}).Tools("claude") {
 		names = append(names, t.Name)
 	}
 	return strings.Join(names, ",")
@@ -50,7 +50,7 @@ func TestAnAddonsToolsAreGivenWhileItsServiceIsWanted(t *testing.T) {
 	if got := toolNames(e); got != "lookup,peerdo" {
 		t.Fatalf("tools = %q", got)
 	}
-	for _, tl := range (addonTools{e.srv}).Tools() {
+	for _, tl := range (addonTools{e.srv}).Tools("claude") {
 		if !tl.Live || !strings.Contains(tl.Usage, "unire "+tl.Name) {
 			t.Errorf("tool %+v must be live and carry its usage", tl)
 		}

@@ -1335,12 +1335,18 @@ func TestAGuessedRepoGetsNoMemoryUntilAChatChangesIt(t *testing.T) {
 }
 
 type fakeAddonTools struct {
-	mu    sync.Mutex
-	given []tools.Tool
-	calls []string
+	mu     sync.Mutex
+	given  []tools.Tool
+	calls  []string
+	agents []string // the agent each Tools call was for
 }
 
-func (f *fakeAddonTools) Tools() []tools.Tool { return f.given }
+func (f *fakeAddonTools) Tools(agent string) []tools.Tool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.agents = append(f.agents, agent)
+	return f.given
+}
 func (f *fakeAddonTools) Call(_ context.Context, tool, args string) (string, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1381,5 +1387,27 @@ func TestAddonToolsAreGivenAndRoutedToTheAddon(t *testing.T) {
 		} else if len(calls) != 0 || strings.Contains(ans, "answer for") {
 			t.Errorf("not given, but the add-on was called: calls %v, answer %q", calls, ans)
 		}
+	}
+}
+
+func TestAddonToolsAreAskedForTheAgentOfTheChat(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	fake := &fakeAddonTools{}
+	m, err := New(st, func() Config { return Config{Runner: &fakeRunner{sb: &fakeSandbox{}}, AddonTools: fake} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Start(req("")); err != nil { // req() is a chat with the claude agent
+		t.Fatal(err)
+	}
+	m.Wait()
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if len(fake.agents) == 0 || fake.agents[0] != "claude" {
+		t.Errorf("the add-on tools were asked for %v, not for the chat's agent", fake.agents)
 	}
 }

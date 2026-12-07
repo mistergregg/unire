@@ -173,7 +173,7 @@ func TestFailingAddonToolPlumbingDoesNotStopAChat(t *testing.T) {
 	// A server whose add-on lookups panic (a nil Server stands for any such failure): the
 	// chat still starts with no add-on tools, and a call answers with a message.
 	broken := addonTools{nil}
-	if got := broken.Tools(); len(got) != 0 {
+	if got := broken.Tools("claude"); len(got) != 0 {
 		t.Errorf("tools = %v", got)
 	}
 	out, ok := broken.Call(context.Background(), "lookup", "x")

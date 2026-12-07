@@ -598,9 +598,11 @@ $("sb-form").addEventListener("submit", (e) => {
 // host and gives the agent their skills.
 let addonPoll = null;
 let addonServers = [];
+let addonAgentList = []; // the agents an add-on can be chosen for: [{id, label}]
 // keep: re-render without losing ticks the owner has not saved yet.
 function fillAddons(r, keep) {
   const addons = r.addons || [];
+  addonAgentList = r.agentOptions || [];
   const ticked = {};
   if (keep) document.querySelectorAll("[data-addon]").forEach((b) => { ticked[b.dataset.addon] = b.checked; });
   const groups = [];
@@ -661,6 +663,24 @@ function refreshAddonStatus(r) {
 
 // One add-on: tick box, name, summary, size or "skill only", and the install
 // script (it runs as root in the image build) so it can be read before ticking.
+// "Used by": which agents the add-on is for. Every agent gets an add-on that is on
+// unless the owner picks some here (say, only the agents that have no search of their
+// own). Shown for an add-on that is ticked; saved with the tick boxes.
+function addonUsedBy(a, box) {
+  const wrap = el("div", { class: "addon-agents", role: "group", "aria-label": "Agents that use " + a.name });
+  if (!addonAgentList.length) { wrap.hidden = true; return wrap; }
+  const have = new Set(a.agents || []);
+  wrap.append(el("span", { class: "muted small" }, "Used by:"));
+  for (const ag of addonAgentList) {
+    const cb = el("input", { type: "checkbox", "data-addon-agent": a.id, value: ag.id, "aria-label": ag.label + " uses " + a.name });
+    cb.checked = have.has(ag.id);
+    wrap.append(el("label", { class: "addon-agent" }, cb, ag.label));
+  }
+  wrap.hidden = !box.checked;
+  box.addEventListener("change", () => { wrap.hidden = !box.checked; });
+  return wrap;
+}
+
 function addonRow(a, ticked) {
   const box = el("input", { type: "checkbox", id: "addon-on-" + a.id, "data-addon": a.id, "aria-label": a.name });
   box.checked = a.id in ticked ? ticked[a.id] : a.enabled;
@@ -669,6 +689,7 @@ function addonRow(a, ticked) {
   if (a.skillOnly) title.append(el("span", { class: "badge" }, "skill only"));
   const info = el("div", { class: "grow" }, title,
     el("p", { class: "setting-row-desc muted" }, (a.summary || "") + (a.size && !a.skillOnly ? " (" + a.size + ")" : "")));
+  info.append(addonUsedBy(a, box));
   if (a.install) info.append(el("details", { class: "addon-install" }, el("summary", {}, "Install script"), el("pre", {}, a.install)));
   // What an add-on declares is shown by code that must never take the page down: if its
   // settings or services cannot be drawn, the row still shows, with the reason.
@@ -850,7 +871,15 @@ $("addon-form").addEventListener("submit", (e) => {
   e.preventDefault();
   guarded($("addon-submit"), async () => {
     const enabled = [...document.querySelectorAll("[data-addon]")].filter((b) => b.checked).map((b) => b.dataset.addon);
-    fillAddons(await api("PUT", "/api/addons", { enabled }));
+    const agents = {};
+    for (const id of enabled) {
+      const boxes = [...document.querySelectorAll('[data-addon-agent="' + id + '"]')];
+      if (!boxes.length) continue;
+      const picked = boxes.filter((b) => b.checked).map((b) => b.value);
+      if (!picked.length) throw new Error("Pick at least one agent for " + id + ", or untick the add-on.");
+      agents[id] = picked;
+    }
+    fillAddons(await api("PUT", "/api/addons", { enabled, agents }));
     banner(enabled.length ? "Add-ons saved. The image is being prepared; it applies to the next run." : "Add-ons turned off. The next run uses the plain sandbox image.");
   });
 });

@@ -77,8 +77,9 @@ type Config struct {
 
 // AddonTools is the commands of the add-ons that are on.
 type AddonTools interface {
-	// Tools are the commands to give agents now: those whose service is wanted.
-	Tools() []tools.Tool
+	// Tools are the commands to give the agent now: those of add-ons the owner
+	// chose it for, whose service is wanted.
+	Tools(agent string) []tools.Tool
 	// Call answers one of them; ok is false when the name is none of them.
 	Call(ctx context.Context, tool, args string) (answer string, ok bool)
 }
@@ -408,7 +409,7 @@ func (m *Manager) run(ctx context.Context, j job) {
 	}
 	wo.Ask = m.askFunc(spec.ID)
 	wo.Resume, wo.Fallback = j.resume, j.fallback
-	wo.Skills = cfg.Skills
+	wo.Skills = workflow.ForAgent(cfg.Skills, spec.Agent)
 	wo.Files = j.files
 	if !m.branchPushed(j.root, spec.Branch()) {
 		wo.PickBranch = func(title, current string) string {
@@ -471,7 +472,7 @@ func (m *Manager) run(ctx context.Context, j job) {
 	}
 	addonTool := map[string]bool{}
 	if cfg.AddonTools != nil {
-		for _, t := range cfg.AddonTools.Tools() {
+		for _, t := range cfg.AddonTools.Tools(spec.Agent) {
 			if addonTool[t.Name] {
 				continue
 			}

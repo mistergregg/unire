@@ -17,6 +17,30 @@ import (
 type Skill struct {
 	ID    string            // the folder name in each skills folder
 	Files map[string][]byte // path within the skill -> content; SKILL.md is one
+	// Agents are the agents that get the skill (their ids). Empty: every agent.
+	Agents []string
+}
+
+// ForAgent is the skills an agent is given: those for every agent and those that
+// name it. A skill left out is removed from the chat's workspace like one whose
+// add-on was turned off.
+func ForAgent(all []Skill, agent string) []Skill {
+	var out []Skill
+	for _, sk := range all {
+		if len(sk.Agents) == 0 || containsString(sk.Agents, agent) {
+			out = append(out, sk)
+		}
+	}
+	return out
+}
+
+func containsString(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
 }
 
 // SkillDirs are the project skills folders the agents read, inside the chat's

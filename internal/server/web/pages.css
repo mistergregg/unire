@@ -552,3 +552,4 @@ table.stats th { color: var(--muted); font-weight: 600; font-size: 12px; text-tr
 .order-eye[aria-pressed="true"] { color: var(--text); }
 .order-label { font-size: 13.5px; }
 .order-actions { display: flex; gap: 2px; }
+.addon-broken { margin: 6px 0 0; color: var(--warn); }

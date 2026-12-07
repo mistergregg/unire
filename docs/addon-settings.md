@@ -75,6 +75,19 @@ A service runs while its add-on is on **and** its `when` holds (no `when`: alway
 - The service does the work, so keys and access to the owner's network stay out of the sandbox, which cannot reach it. A service sits on a network with a route out, including to the owner's LAN: it should refuse what it must not reach.
 - Limits: 5 tools per add-on. Names must be unique across add-ons (the first add-on wins).
 
+## A bad add-on cannot break Unire
+
+An add-on is data and a container, never code inside Unire, so a broken or hostile one stays contained. What Unire guarantees, each checked by a test (`addons/isolation_test.go`, `internal/server/addon_isolation_test.go`):
+
+- **A bad manifest is skipped with a reason**, and every other add-on in the source still loads. The loader never panics, whatever `addon.json` holds (fuzzed). Sizes are bounded: 30 settings, 50 options, short labels and help, 5 services and tools, 50 environment values, a memory limit of at most 8 GB. Text shown to the owner is cut to length and drawn as text, never as markup.
+- **A service cannot send Unire elsewhere.** Unire calls a service without following redirects, so it cannot be pointed at the owner's network, a metadata address or Unire itself. An answer is cut at 256 KB, cleaned to valid text, and a slow service is given up on after two minutes.
+- **A service cannot take the host.** One that declares no limits gets 512 MB of memory, 512 processes and 2 CPUs. It runs with no volumes, no privileges and no access to the Docker socket, and `command` words go after the image so they cannot be Docker flags.
+- **Nothing an add-on does ends Unire or a chat.** Managing its containers and its health checks are guarded: a panic shows that add-on's services as failed, with the reason. A tool that fails inside Unire answers with a short message instead of stopping the chat, and a chat starts even if reading an add-on's tools fails.
+- **One add-on that cannot be drawn does not blank the page.** Settings shows a short reason on that add-on only, and its tick box is still there.
+- **An add-on cannot take a name Unire uses**: its tools cannot be called `pr`, `share`, `memory` and so on, nor can it reach Unire's own settings or vault names (`addon_<id>_<key>` and `addon.<id>.<key>`).
+
+What an add-on's service can still do, because that is what a service is: use the network it sits on (the internet and the owner's LAN, and Unire's own address on that network, which needs the owner's login), and tell an agent what to believe. Only add sources you trust, and have a service refuse what it must not reach.
+
 ## Checking an add-on
 
 `go test ./addons ./internal/server` covers the manifest rules and the service lifecycle with a fake Docker. A bad `addon.json` makes Unire skip the add-on and list the reason under its source.

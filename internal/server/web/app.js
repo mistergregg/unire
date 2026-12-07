@@ -611,7 +611,7 @@ function fillAddons(r, keep) {
     const list = addons.filter((a) => (a.source || "") === g);
     if (!list.length) continue;
     if (g) rows.push(el("h3", { class: "addon-group-title" }, g));
-    rows.push(...list.map((a) => addonRow(a, ticked)));
+    rows.push(...list.map((a) => addonRowSafe(a, ticked)));
   }
   if (!rows.length) rows.push(el("p", { class: "muted small" }, "No add-ons yet. Add a source below, for example mistergregg/unire-addons for 3D printing and electronics."));
   $("addon-list").replaceChildren(...rows);
@@ -645,8 +645,14 @@ function addonRow(a, ticked) {
   const info = el("div", { class: "grow" }, title,
     el("p", { class: "setting-row-desc muted" }, (a.summary || "") + (a.size && !a.skillOnly ? " (" + a.size + ")" : "")));
   if (a.install) info.append(el("details", { class: "addon-install" }, el("summary", {}, "Install script"), el("pre", {}, a.install)));
-  if ((a.services || []).length) info.append(addonServices(a));
-  if ((a.settings || []).length) info.append(addonSettings(a));
+  // What an add-on declares is shown by code that must never take the page down: if its
+  // settings or services cannot be drawn, the row still shows, with the reason.
+  try {
+    if ((a.services || []).length) info.append(addonServices(a));
+    if ((a.settings || []).length) info.append(addonSettings(a));
+  } catch (e) {
+    info.append(el("p", { class: "small addon-broken" }, "Its settings could not be shown: " + (e && e.message ? e.message : e)));
+  }
   return el("div", { class: "setting-row setting-row-inline" },
     el("div", { class: "setting-row-info" }, info),
     el("div", { class: "setting-row-control" }, box));
@@ -731,6 +737,23 @@ function addonSettings(a) {
   const box = el("details", { class: "addon-settings" }, el("summary", {}, "Settings"), ...rows, el("div", { class: "addon-settings-actions" }, save));
   if (a.enabled) box.open = true;
   return box;
+}
+
+// One add-on that cannot be drawn at all must not blank the others: it gets a plain
+// row that still has its tick box, so it can be turned off.
+function addonRowSafe(a, ticked) {
+  try {
+    return addonRow(a, ticked);
+  } catch (e) {
+    const id = String((a && a.id) || "?");
+    const box = el("input", { type: "checkbox", id: "addon-on-" + id, "data-addon": id, "aria-label": id });
+    box.checked = id in ticked ? ticked[id] : !!(a && a.enabled);
+    return el("div", { class: "setting-row setting-row-inline" },
+      el("div", { class: "setting-row-info" }, el("div", { class: "grow" },
+        el("label", { class: "setting-row-title setting-row-label", for: "addon-on-" + id }, String((a && a.name) || id)),
+        el("p", { class: "small addon-broken" }, "This add-on could not be shown: " + (e && e.message ? e.message : e)))),
+      el("div", { class: "setting-row-control" }, box));
+  }
 }
 
 function fillAddonSources(r) {

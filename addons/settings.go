@@ -55,6 +55,12 @@ const (
 	maxServices    = 5
 	maxTools       = 5
 	maxCommand     = 20
+	maxOptions     = 50  // choices in a select or an order
+	maxText        = 100 // an option, a label or a setting's label
+	maxHelp        = 600
+	maxEnv         = 50
+	maxFiles       = 10
+	maxMemoryMB    = 8192 // the most memory a service may ask for
 	maxValueLength = 2000
 	maxVaultName   = 64 // the vault's limit on a secret's name
 )
@@ -124,6 +130,15 @@ var (
 	memoryRe   = regexp.MustCompile(`^[1-9][0-9]{0,5}[mg]$`)
 	refRe      = regexp.MustCompile(`\$\{([a-z][a-z0-9_-]*)\}`)
 )
+
+// memoryMB is a Docker memory limit such as 512m or 2g in megabytes.
+func memoryMB(m string) int {
+	n, _ := strconv.Atoi(m[:len(m)-1])
+	if m[len(m)-1] == 'g' {
+		n *= 1024
+	}
+	return n
+}
 
 // Setting returns the add-on's setting with key.
 func (a Addon) Setting(key string) (Setting, bool) {
@@ -234,6 +249,10 @@ func validateExtras(id string, settings []Setting, services []Service, tools []A
 			return fmt.Errorf("setting %q is listed twice", s.Key)
 		case strings.TrimSpace(s.Label) == "":
 			return fmt.Errorf("setting %q has no label", s.Key)
+		case len(s.Label) > maxText || len(s.Help) > maxHelp:
+			return fmt.Errorf("setting %q: the label is over %d or the help over %d characters", s.Key, maxText, maxHelp)
+		case len(s.Options) > maxOptions || len(s.Labels) > maxOptions:
+			return fmt.Errorf("setting %q has more than %d options", s.Key, maxOptions)
 		}
 		switch s.Type {
 		case TypeText, TypeSecret, TypeNumber, TypeBool, TypeURL:
@@ -243,12 +262,15 @@ func validateExtras(id string, settings []Setting, services []Service, tools []A
 			}
 			opts := map[string]bool{}
 			for _, o := range s.Options {
-				if (s.Type == TypeOrder && !keyRe.MatchString(o)) || strings.TrimSpace(o) == "" || strings.ContainsAny(o, ",!") || opts[o] {
+				if len(o) > maxText || (s.Type == TypeOrder && !keyRe.MatchString(o)) || strings.TrimSpace(o) == "" || strings.ContainsAny(o, ",!") || opts[o] {
 					return fmt.Errorf("setting %q has an invalid or repeated option %q", s.Key, o)
 				}
 				opts[o] = true
 			}
-			for k := range s.Labels {
+			for k, text := range s.Labels {
+				if len(text) > maxText {
+					return fmt.Errorf("setting %q: the label of option %q is over %d characters", s.Key, k, maxText)
+				}
 				if !opts[k] {
 					return fmt.Errorf("setting %q labels %q, which is not one of its options", s.Key, k)
 				}
@@ -293,6 +315,10 @@ func validateExtras(id string, settings []Setting, services []Service, tools []A
 			return fmt.Errorf("service %q: health must be a path starting with /", v.Name)
 		case v.Memory != "" && !memoryRe.MatchString(v.Memory):
 			return fmt.Errorf("service %q: memory must look like 512m or 2g", v.Name)
+		case v.Memory != "" && memoryMB(v.Memory) > maxMemoryMB:
+			return fmt.Errorf("service %q: memory is over the limit of %d MB", v.Name, maxMemoryMB)
+		case len(v.Env) > maxEnv || len(v.Files) > maxFiles:
+			return fmt.Errorf("service %q: more than %d environment values or %d files", v.Name, maxEnv, maxFiles)
 		}
 		names[v.Name] = true
 		if len(v.Command) > maxCommand {
@@ -326,6 +352,9 @@ func validateExtras(id string, settings []Setting, services []Service, tools []A
 			return nil
 		}
 		for k, val := range v.Env {
+			if len(val) > maxValueLength {
+				return fmt.Errorf("service %q: the environment value %q is over %d characters", v.Name, k, maxValueLength)
+			}
 			if k == "" || strings.ContainsAny(k, "= \t\r\n") {
 				return fmt.Errorf("service %q has an invalid environment name %q", v.Name, k)
 			}

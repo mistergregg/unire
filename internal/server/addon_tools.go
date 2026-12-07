@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mistergregg/unire/addons"
+	"github.com/mistergregg/unire/internal/safe"
 	"github.com/mistergregg/unire/internal/tools"
 )
 
@@ -20,10 +21,10 @@ import (
 // handed to the service as a POST with {"tool", "args"} and answered with what the
 // service returns as plain text. The sandbox never talks to the service: Unire does.
 
-const (
-	addonToolTimeout = 2 * time.Minute
-	addonToolMaxBody = 256 << 10 // the most of an answer given to an agent
-)
+const addonToolMaxBody = 256 << 10 // the most of an answer given to an agent
+
+// addonToolTimeout is how long a call may take; a variable so tests can shorten it.
+var addonToolTimeout = 2 * time.Minute
 
 type addonTools struct{ s *Server }
 
@@ -47,8 +48,9 @@ func (t addonTools) declared(name string) (addons.Addon, addons.AgentTool, addon
 
 // Tools are the commands to give an agent now. A tool is given as soon as its service
 // is wanted, not when it is running, so the agent can say what is wrong if it is not.
-func (t addonTools) Tools() []tools.Tool {
-	var out []tools.Tool
+func (t addonTools) Tools() (out []tools.Tool) {
+	// Whatever is wrong with an add-on, it must not stop a chat from starting.
+	defer safe.Recover("add-on tools", func(error) { out = nil })
 	seen := map[string]bool{}
 	for _, a := range t.s.enabledAddons() {
 		for _, tl := range a.Tools {
@@ -64,7 +66,10 @@ func (t addonTools) Tools() []tools.Tool {
 	return out
 }
 
-func (t addonTools) Call(ctx context.Context, tool, args string) (string, bool) {
+func (t addonTools) Call(ctx context.Context, tool, args string) (answer string, ok bool) {
+	defer safe.Recover("add-on tool "+tool, func(error) {
+		answer, ok = "unire: "+tool+" failed inside Unire. Tell the owner if you need it; go on without it.", true
+	})
 	a, tl, sv, ok := t.declared(tool)
 	if !ok {
 		return "", false
@@ -90,7 +95,7 @@ func (t addonTools) Call(ctx context.Context, tool, args string) (string, bool) 
 	req.Header.Set("Content-Type", "application/json")
 	client := t.s.httpClient
 	if client == nil {
-		client = http.DefaultClient
+		client = addonHTTP // never follows a redirect
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -98,9 +103,9 @@ func (t addonTools) Call(ctx context.Context, tool, args string) (string, bool) 
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, addonToolMaxBody+1))
-	text := strings.TrimSpace(string(raw))
+	text := cleanAnswer(string(raw))
 	if len(raw) > addonToolMaxBody {
-		text = strings.TrimSpace(string(raw[:addonToolMaxBody])) + "\n[Cut here: the answer is longer than the limit.]"
+		text = cleanAnswer(string(raw[:addonToolMaxBody])) + "\n[Cut here: the answer is longer than the limit.]"
 	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Sprintf("unire: %s failed (%d): %s", tool, resp.StatusCode, oneLineText(text, 300)), true
@@ -109,6 +114,19 @@ func (t addonTools) Call(ctx context.Context, tool, args string) (string, bool) 
 		return "unire: " + tool + " answered with nothing.", true
 	}
 	return text, true
+}
+
+// cleanAnswer makes what a service answered into text that is safe to hand on: valid
+// UTF-8, no NUL or other control characters except line breaks and tabs.
+func cleanAnswer(s string) string {
+	s = strings.ToValidUTF8(s, "\uFFFD")
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 && r != '\n' && r != '\t' && r != '\r' || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
+	return strings.TrimSpace(s)
 }
 
 func oneLineText(s string, max int) string {

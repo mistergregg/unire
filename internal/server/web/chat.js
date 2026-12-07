@@ -1011,11 +1011,11 @@ $("steer-now").addEventListener("click", () => {
 });
 
 // ---- the ↑ key brings back what you said before ----
-// Like a shell: with the message box empty (or the caret at its very start), ↑
-// fills it with your last message in this chat; ↑ again goes further back and ↓
-// comes forward again, ending with what you had typed before browsing. Sent
-// messages are kept per chat in localStorage, newest first. Typing your own text
-// ends the browsing: ↑ then starts again from the newest.
+// Like a shell: ↑ fills the box with your last message in this chat, wherever the
+// caret is; ↑ again goes further back and ↓ comes forward again, ending with what
+// you had typed before browsing. Sent messages are kept per chat in localStorage,
+// newest first. Typing your own text ends the browsing: ↑ then starts again from
+// the newest.
 const REPLY_HISTORY_MAX = 50;
 let replyHistory = [];
 let historyPos = -1; // -1: the box holds your own text, not a history entry
@@ -1077,13 +1077,11 @@ function historyDown() {
   return true;
 }
 
-// ↑ pulls history when the box is empty or the caret is at its very start, so it
-// still moves the caret inside a message being written; while browsing history,
-// both arrows step through it.
+// Like a shell, ↑ always pulls history (whatever the caret is doing); with nothing
+// remembered it does its usual caret job. While browsing history, ↓ steps forward.
 $("reply-text").addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
-  const box = $("reply-text");
-  if (e.key === "ArrowUp" && (historyPos >= 0 || box.selectionStart === 0)) {
+  if (e.key === "ArrowUp") {
     if (historyUp()) e.preventDefault();
   } else if (e.key === "ArrowDown" && historyPos >= 0) {
     if (historyDown()) e.preventDefault();

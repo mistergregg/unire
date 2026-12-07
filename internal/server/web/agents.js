@@ -72,10 +72,20 @@ function endpointTile(a, state) {
     "data-1p-ignore": "true",
     "aria-label": a.label + " API key",
   });
+  const ctxInput = el("input", {
+    type: "number",
+    min: "1024",
+    step: "1",
+    placeholder: "Default (e.g. 65536)",
+    value: a.contextWindow ? String(a.contextWindow) : "",
+    autocomplete: "off",
+    "aria-label": a.label + " max context window",
+  });
   const save = el("button", { type: "submit", class: a.endpointUrl ? "" : "primary" }, "Save & check");
   const form = el("form", { class: "endpoint-form", autocomplete: "off" },
     el("div", { class: "model-row" }, el("span", { class: "label" }, "Server URL"), urlInput),
-    el("div", { class: "model-row" }, el("span", { class: "label" }, "API key"), keyInput));
+    el("div", { class: "model-row" }, el("span", { class: "label" }, "API key"), keyInput),
+    el("div", { class: "model-row" }, el("span", { class: "label" }, "Max context"), ctxInput));
   const actions = [save];
   if (a.hasApiKey) {
     const clearKey = el("button", { type: "button", class: "ghost" }, "Clear key");
@@ -105,9 +115,15 @@ function endpointTile(a, state) {
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     guarded(save, async () => {
+      const rawCtx = ctxInput.value.trim();
+      const contextWindow = rawCtx === "" ? 0 : Number(rawCtx);
+      if (rawCtx !== "" && (!Number.isInteger(contextWindow) || contextWindow < 1024)) {
+        throw new Error("Max context must be at least 1024 tokens (or leave blank for default).");
+      }
       const r = await api("PUT", "/api/agents/" + encodeURIComponent(a.id) + "/endpoint", {
         url: urlInput.value.trim(),
         apiKey: keyInput.value,
+        contextWindow,
       });
       renderAgents(await api("GET", "/api/agents"));
       if (r.note) banner(r.note);

@@ -140,6 +140,32 @@ func TestOllamaCommandsAndLive(t *testing.T) {
 	if joined := strings.Join(liveArgv, " "); strings.Contains(joined, "secret-k") || !strings.Contains(joined, `env_key="UNIRE_OLLAMA_KEY"`) {
 		t.Errorf("liveArgv unexpected: %v", liveArgv)
 	}
+
+	// With ContextWindow: passes model_context_window and 85% auto-compact limit.
+	withCtx := ea.WithEndpoint(EndpointConfig{URL: "http://192.168.1.50:11434", ContextWindow: 65536}).WithModel("qwen2.5-coder:32b")
+	ctxArgv, err := withCtx.Command("hi", HandsOff, "")
+	if err != nil {
+		t.Fatalf("Command with ContextWindow: %v", err)
+	}
+	if joined := strings.Join(ctxArgv, " "); !strings.Contains(joined, "-c model_context_window=65536 -c model_auto_compact_token_limit=55705") {
+		t.Errorf("Command with ContextWindow missing flags: %v", ctxArgv)
+	}
+	ctxLiveArgv, _, err := withCtx.(Live).StartLive(LiveOptions{Prompt: "hi", Mode: HandsOff, Dir: "/workspace"})
+	if err != nil {
+		t.Fatalf("StartLive with ContextWindow: %v", err)
+	}
+	if joined := strings.Join(ctxLiveArgv, " "); !strings.Contains(joined, "-c model_context_window=65536 -c model_auto_compact_token_limit=55705") {
+		t.Errorf("StartLive with ContextWindow missing flags: %v", ctxLiveArgv)
+	}
+	for _, bad := range []int{-1, 64, MinOllamaContextWindow - 1, MaxOllamaContextWindow + 1} {
+		if err := ValidateOllamaContextWindow(bad); err == nil {
+			t.Errorf("ValidateOllamaContextWindow(%d) = nil; want error", bad)
+		}
+		if _, err := ea.WithEndpoint(EndpointConfig{URL: "http://192.168.1.50:11434", ContextWindow: bad}).Command("hi", HandsOff, ""); err == nil {
+			t.Errorf("Command with invalid ContextWindow(%d) succeeded; want error", bad)
+		}
+	}
+
 	if _, ok := noKey.FollowUp("hi", HandsOff, "ref"); ok {
 		t.Error("FollowUp should return false")
 	}

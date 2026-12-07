@@ -70,11 +70,13 @@ type Info struct {
 	Verified Verified `json:"verified"`
 }
 
-// EndpointConfig holds the server URL and optional API key for an
-// endpoint-configured agent.
+// EndpointConfig holds the server URL, optional API key, and optional context
+// window cap (tokens; 0 means the CLI's default) for an endpoint-configured
+// agent.
 type EndpointConfig struct {
-	URL    string
-	APIKey string
+	URL           string
+	APIKey        string
+	ContextWindow int
 }
 
 // EndpointAdapter is an adapter configured by an owner-supplied server URL and

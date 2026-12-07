@@ -46,7 +46,7 @@ h2 { letter-spacing: -.01em; font-weight: 650; }
 .model-row select, .model-row input { flex: 1; min-width: 0; width: auto; margin: 0; }
 .model-row button { flex: none; }
 .endpoint-form { display: flex; flex-direction: column; gap: 8px; }
-.endpoint-form .model-row > .label { width: 72px; }
+.endpoint-form .model-row > .label { width: 82px; }
 .models-note { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .models-note .badge { white-space: normal; text-align: left; }
 
@@ -259,8 +259,45 @@ a.button.primary:hover { background: var(--primary-bg-hover); border-color: var(
 .steer-now-btn { padding: 0 7px; margin-left: 2px; border-radius: 4px; color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); }
 
 /* pull requests of a conversation */
-.pulls { max-width: 1000px; margin: 0; display: flex; flex-direction: column; gap: 10px; padding-bottom: 10px; }
+.pulls { max-width: 1000px; margin: 0; display: flex; flex-direction: column; gap: 10px; padding-bottom: 10px; min-width: 0; }
 .pulls:empty { display: none; }
+
+/* Several pull requests: a chip row, like the usage strip. The card opens under it. */
+.pr-tabs { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.pr-tab-track {
+  display: flex; flex-wrap: nowrap; gap: 6px; align-items: center;
+  overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+  min-width: 0; max-width: 100%; padding: 2px 1px;
+}
+.pr-tab-track::-webkit-scrollbar { display: none; }
+button.pr-tab {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 220px;
+  padding: 3px 8px; min-height: 0; border-radius: 5px;
+  border: 1px solid var(--line); background: var(--panel); box-shadow: none;
+  font: inherit; font-size: 12px; font-weight: 500; color: var(--text);
+  cursor: pointer; white-space: nowrap; flex-shrink: 0;
+  transition: border-color .15s, background .15s;
+}
+button.pr-tab:active:not(:disabled) { transform: none; }
+button.pr-tab:hover:not(:disabled) { border-color: var(--tab, var(--muted)); background: color-mix(in srgb, var(--tab, var(--muted)) 16%, var(--panel)); }
+button.pr-tab:focus-visible { outline: 2px solid var(--tab, var(--accent)); outline-offset: 1px; }
+.pr-tab.open { --tab: var(--ok); }
+.pr-tab.merged { --tab: var(--pr-merged); }
+.pr-tab.closed { --tab: var(--danger); }
+.pr-tab.open, .pr-tab.merged, .pr-tab.closed {
+  border-color: color-mix(in srgb, var(--tab) 50%, var(--line));
+  background: color-mix(in srgb, var(--tab) 10%, var(--panel));
+}
+.pr-tab.active {
+  border-color: var(--tab, var(--muted));
+  background: color-mix(in srgb, var(--tab, var(--muted)) 18%, var(--panel));
+}
+.pr-tab-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--tab, var(--muted)); flex: none; }
+.pr-tab-num { font-weight: 650; font-variant-numeric: tabular-nums; color: var(--tab, var(--text)); }
+.pr-tab-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 450; color: var(--text); }
+@media (max-width: 600px) {
+  button.pr-tab { max-width: 168px; gap: 4px; padding: 2px 6px; font-size: 11px; }
+}
 .pr-card {
   border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; background: var(--panel);
   box-shadow: var(--shadow); animation: rise .2s cubic-bezier(.16, 1, .3, 1) both;

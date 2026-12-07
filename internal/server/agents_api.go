@@ -267,6 +267,7 @@ type agentView struct {
 	DefaultModel    string            `json:"defaultModel,omitempty"`
 	EndpointURL     string            `json:"endpointUrl,omitempty"`
 	HasAPIKey       bool              `json:"hasApiKey,omitempty"`
+	ContextWindow   int               `json:"contextWindow,omitempty"`
 }
 
 func (s *Server) agentEndpoint(agentID string) agent.EndpointConfig {
@@ -276,7 +277,13 @@ func (s *Server) agentEndpoint(agentID string) agent.EndpointConfig {
 	if url != "" && s.vault != nil {
 		key, _ = s.vault.Get("agent_endpoint_key_" + agentID)
 	}
-	return agent.EndpointConfig{URL: url, APIKey: key}
+	var ctxWindow int
+	if rawCtx, ok, _ := s.store.Setting("agent_endpoint_context_window_" + agentID); ok {
+		if n, err := strconv.Atoi(strings.TrimSpace(rawCtx)); err == nil && n > 0 {
+			ctxWindow = n
+		}
+	}
+	return agent.EndpointConfig{URL: url, APIKey: key, ContextWindow: ctxWindow}
 }
 
 func (s *Server) endpointHTTPClient() *http.Client {
@@ -288,6 +295,9 @@ func (s *Server) endpointHTTPClient() *http.Client {
 
 func (s *Server) clearAgentEndpoint(agentID string) error {
 	if err := s.store.SetSetting("agent_endpoint_url_"+agentID, ""); err != nil {
+		return err
+	}
+	if err := s.store.SetSetting("agent_endpoint_context_window_"+agentID, ""); err != nil {
 		return err
 	}
 	if s.vault != nil {
@@ -311,9 +321,10 @@ func (s *Server) putAgentEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		URL      string `json:"url"`
-		APIKey   string `json:"apiKey"`
-		ClearKey bool   `json:"clearKey"`
+		URL           string `json:"url"`
+		APIKey        string `json:"apiKey"`
+		ClearKey      bool   `json:"clearKey"`
+		ContextWindow *int   `json:"contextWindow"`
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -324,7 +335,7 @@ func (s *Server) putAgentEndpoint(w http.ResponseWriter, r *http.Request) {
 			serverError(w)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"agent": info.ID, "endpointUrl": "", "hasApiKey": false, "models": []string{}})
+		writeJSON(w, http.StatusOK, map[string]any{"agent": info.ID, "endpointUrl": "", "hasApiKey": false, "contextWindow": 0, "models": []string{}})
 		return
 	}
 	base, _, err := agent.NormalizeOllamaURL(rawURL)
@@ -332,11 +343,20 @@ func (s *Server) putAgentEndpoint(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	prev := s.agentEndpoint(info.ID)
+	ctxWindow := prev.ContextWindow
+	if req.ContextWindow != nil {
+		if err := agent.ValidateOllamaContextWindow(*req.ContextWindow); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		ctxWindow = *req.ContextWindow
+	}
 	key := strings.TrimSpace(req.APIKey)
 	if req.ClearKey {
 		key = ""
 	} else if key == "" {
-		key = s.agentEndpoint(info.ID).APIKey
+		key = prev.APIKey
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
@@ -350,6 +370,14 @@ func (s *Server) putAgentEndpoint(w http.ResponseWriter, r *http.Request) {
 		note = "Connected, but no models are installed on this server yet."
 	}
 	if err := s.store.SetSetting("agent_endpoint_url_"+info.ID, base); err != nil {
+		serverError(w)
+		return
+	}
+	ctxStr := ""
+	if ctxWindow > 0 {
+		ctxStr = strconv.Itoa(ctxWindow)
+	}
+	if err := s.store.SetSetting("agent_endpoint_context_window_"+info.ID, ctxStr); err != nil {
 		serverError(w)
 		return
 	}
@@ -373,11 +401,12 @@ func (s *Server) putAgentEndpoint(w http.ResponseWriter, r *http.Request) {
 		models = []string{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"agent":       info.ID,
-		"endpointUrl": base,
-		"hasApiKey":   key != "",
-		"models":      models,
-		"note":        note,
+		"agent":         info.ID,
+		"endpointUrl":   base,
+		"hasApiKey":     key != "",
+		"contextWindow": ctxWindow,
+		"models":        models,
+		"note":          note,
 	})
 }
 
@@ -396,7 +425,7 @@ func (s *Server) deleteAgentEndpoint(w http.ResponseWriter, r *http.Request) {
 		serverError(w)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"agent": info.ID, "endpointUrl": "", "hasApiKey": false, "models": []string{}})
+	writeJSON(w, http.StatusOK, map[string]any{"agent": info.ID, "endpointUrl": "", "hasApiKey": false, "contextWindow": 0, "models": []string{}})
 }
 
 func (s *Server) listAgents(w http.ResponseWriter, r *http.Request) {
@@ -428,6 +457,7 @@ func (s *Server) listAgents(w http.ResponseWriter, r *http.Request) {
 				ep := s.agentEndpoint(in.ID)
 				v.EndpointURL = ep.URL
 				v.HasAPIKey = s.vault != nil && s.vault.Has("agent_endpoint_key_"+in.ID)
+				v.ContextWindow = ep.ContextWindow
 			}
 			if st.known {
 				v.LoggedIn = &st.loggedIn

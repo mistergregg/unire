@@ -536,3 +536,34 @@ table.stats th { color: var(--muted); font-weight: 600; font-size: 12px; text-tr
 .svc-starting .svc-dot { background: var(--warn); }
 .svc-failed .svc-dot, .svc-unavailable .svc-dot { background: var(--danger); }
 @media (max-width: 600px) { .addon-field > .label { width: 100%; } .addon-field-help { margin-left: 0; } }
+
+/* Web search card (websearch.js): priority lists of providers */
+.ws-list { display: grid; gap: 8px; margin: 8px 0 0; }
+.ws-empty { margin: 0; }
+.ws-row { display: grid; grid-template-columns: 18px 18px 30px minmax(0, 1fr) auto; align-items: start; gap: 4px 8px; padding: 8px 8px 8px 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.ws-row.dragging { opacity: .45; }
+.ws-row.over { border-color: var(--accent); box-shadow: 0 0 0 2px var(--ring); }
+.ws-row.off .ws-body { opacity: .5; }
+.ws-grip { height: 30px; display: grid; place-items: center; color: var(--muted); cursor: grab; touch-action: none; }
+.ws-grip:active { cursor: grabbing; }
+.ws-grip svg { width: 16px; height: 16px; fill: currentColor; stroke: none; }
+.ws-num { height: 30px; display: grid; place-items: center; font-size: 12px; color: var(--muted); }
+.ws-eye[aria-pressed="true"] { color: var(--text); }
+.ws-title { min-height: 30px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
+.ws-status { font-size: 12px; }
+.ws-status.ready { color: var(--ok); }
+.ws-status.bad { color: var(--warn); }
+.ws-status.off { color: var(--muted); }
+.ws-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 6px 12px; margin-top: 2px; }
+.ws-fields label.label { font-size: 12px; font-weight: 550; color: var(--muted); }
+.ws-remove-key { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; }
+.ws-actions { display: flex; gap: 2px; }
+.ws-add { display: flex; gap: 8px; margin-top: 8px; align-items: center; }
+.ws-add select { width: auto; margin: 0; flex: 0 1 280px; }
+.ws-options { margin-top: 6px; }
+.ws-safe { display: flex; align-items: center; gap: 10px; margin: 10px 0 0; }
+.ws-test { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 4px; }
+.ws-try { display: flex; gap: 8px; margin: 6px 0; align-items: center; }
+.ws-try input { margin: 0; flex: 1 1 auto; min-width: 0; }
+.ws-out { max-height: 340px; overflow: auto; margin: 8px 0 0; padding: 8px; font-size: 12px; white-space: pre-wrap; word-break: break-word; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-subtle); }
+@media (max-width: 600px) { .ws-row { grid-template-columns: 18px 30px minmax(0, 1fr); } .ws-num { display: none; } .ws-actions { grid-column: 3; } }

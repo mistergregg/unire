@@ -35,6 +35,11 @@ const ICONS = {
   bell: '<path d="M6 16v-5a6 6 0 0112 0v5l2 2H4z"/><path d="M10 21h4"/>',
   download: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>',
+  eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  eyeOff: '<path d="M3 3l18 18"/><path d="M10.6 5.1A10 10 0 0112 5c6.4 0 10 7 10 7a17 17 0 01-3.2 4M6.5 6.6A17 17 0 002 12s3.6 7 10 7c1.6 0 3-.4 4.3-1"/><path d="M9.9 9.9a3 3 0 004.2 4.2"/>',
+  grip: '<circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/>',
+  up: '<path d="M6 15l6-6 6 6"/>',
+  down: '<path d="M6 9l6 6 6-6"/>',
   zoomIn: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
   zoomOut: '<path d="M4 14h6v6M20 10h-6V4M14 10l-7 7M10 14l-7 7"/>',
   close: '<path d="M18 6L6 18M6 6l12 12"/>',
@@ -568,6 +573,7 @@ async function openSettings(tab) {
     loadAppearance(),
     api("GET", "/api/sandbox").then(fillSandbox),
     api("GET", "/api/addons").then(fillAddons),
+    loadWebSearch(),
     api("GET", "/api/limits").then(fillLimits),
     api("GET", "/api/pulls/settings").then((r) => { $("pr-auto").checked = r.autoOpen; }),
     api("GET", "/api/network").then(fillNetwork),
@@ -625,7 +631,7 @@ function fillAddons(r, keep) {
   clearTimeout(addonPoll);
   const starting = addons.some((x) => (x.services || []).some((v) => v.state === "starting"));
   if (((b && b.state === "building") || starting) && activeSettingsTab === "sandboxes") {
-    addonPoll = setTimeout(() => api("GET", "/api/addons").then((x) => fillAddons(x, true)).catch(() => {}), 5000);
+    addonPoll = setTimeout(() => api("GET", "/api/addons").then((x) => { fillAddons(x, true); if (typeof refreshWSStatus === "function") refreshWSStatus(); }).catch(() => {}), 5000);
   }
 }
 

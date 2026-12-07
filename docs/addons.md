@@ -38,14 +38,14 @@ The folder format:
 ```
 <id>/SKILL.md     front matter (name, description), then the instructions
 <id>/install.sh   optional: what to install; the folder is at /opt/unire-addons/<id>
-<id>/addon.json   optional: {"name", "summary", "size", "env"}
+<id>/addon.json   optional: {"name", "summary", "size", "env", "settings", "services"}
 <id>/bin/...      commands (made executable)
 ```
 
 ## Making an add-on
 
 1. In an add-on repo (for example `unire-addons`), make a folder `<id>/` with a `SKILL.md`. Its description says when to use it (that is all an agent sees until it opens the skill); the rest is the guide: the commands and what they cannot do. Keep it short and honest.
-2. For tools, add an `install.sh`. It runs as root during the build, with the folder copied to `/opt/unire-addons/<id>`. Put commands in `<id>/bin/`; `install.sh` links them into `/usr/local/bin`. Add an `addon.json` with the name, summary, size and `env` if the tools need environment variables. `SKILL.md` and `addon.json` are not part of the image, so editing them does not rebuild it.
+2. For tools, add an `install.sh`. It runs as root during the build, with the folder copied to `/opt/unire-addons/<id>`. Put commands in `<id>/bin/`; `install.sh` links them into `/usr/local/bin`. Add an `addon.json` with the name, summary, size and `env` if the tools need environment variables. `SKILL.md` and `addon.json` are not part of the image, so editing them does not rebuild it. An add-on can also ask for settings and run containers: see [addon-settings.md](addon-settings.md).
 3. Add `experiments/hardware-pipeline/ci/test-<id>.sh` here, and the id to the matrix in `.github/workflows/hardware-image.yml` (here) and in the add-on repo's workflow.
 
 To try a set by hand, from this repo: `go run ./addons/cmd/addon-context ../unire-addons 3d-print cad | docker build --build-arg BASE=unire-sandbox:latest -t test -`.

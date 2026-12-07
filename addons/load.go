@@ -16,7 +16,7 @@ import (
 //	                  description, then the instructions
 //	<id>/install.sh   optional: run as root in the image build, with the folder
 //	                  at /opt/unire-addons/<id>
-//	<id>/addon.json   optional: {"name", "summary", "size", "env"}
+//	<id>/addon.json   optional: {"name", "summary", "size", "env", "settings", "services"}
 //	<id>/...          anything else it needs (bin/ is made executable)
 //
 // A folder counts as an add-on when it has a SKILL.md, or an install.sh and an
@@ -94,6 +94,9 @@ type meta struct {
 	Summary string            `json:"summary"`
 	Size    string            `json:"size"`
 	Env     map[string]string `json:"env"`
+
+	Settings []Setting `json:"settings"`
+	Services []Service `json:"services"`
 }
 
 func loadOne(fsys fs.FS, dir, id, source string) (Addon, error) {
@@ -125,6 +128,10 @@ func loadOne(fsys fs.FS, dir, id, source string) (Addon, error) {
 	a.Name = firstOf(m.Name, title(skillName), title(id))
 	a.Summary = firstOf(m.Summary, description)
 	a.Size, a.Env = m.Size, m.Env
+	if err := validateExtras(id, m.Settings, m.Services); err != nil {
+		return Addon{}, fmt.Errorf("addon.json: %v", err)
+	}
+	a.Settings, a.Services = m.Settings, m.Services
 	if a.SkillOnly {
 		a.Size = ""
 	}
@@ -153,7 +160,7 @@ func skillFiles(sub fs.FS, onlyMarkdown bool) (map[string][]byte, error) {
 			}
 			return nil
 		}
-		if !d.Type().IsRegular() || p == "addon.json" || p == "install.sh" || (onlyMarkdown && path.Ext(p) != ".md") {
+		if !d.Type().IsRegular() || p == "addon.json" || p == "install.sh" || inServices(p) || (onlyMarkdown && path.Ext(p) != ".md") {
 			return nil
 		}
 		b, err := fs.ReadFile(sub, p)

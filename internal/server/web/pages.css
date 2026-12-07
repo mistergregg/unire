@@ -519,3 +519,20 @@ table.stats th { color: var(--muted); font-weight: 600; font-size: 12px; text-tr
 .error-msg { margin: 6px 0 2px; font-family: ui-monospace, monospace; font-size: 13px; overflow-wrap: anywhere; }
 .error-detail { max-height: 260px; overflow: auto; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .error-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+/* Add-on settings and services (app.js: addonSettings, addonServices) */
+.addon-settings { margin-top: 8px; }
+.addon-settings > summary { cursor: pointer; font-size: 12.5px; color: var(--muted); }
+.addon-field { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 8px 0 0; }
+.addon-field > .label { flex: none; width: 120px; font-size: 12px; color: var(--muted); }
+.addon-field > input:not([type="checkbox"]), .addon-field > select { flex: 1 1 200px; width: auto; min-width: 0; margin: 0; }
+.addon-field-help { flex-basis: 100%; margin: 0 0 0 130px; }
+.addon-remove { display: inline-flex; align-items: center; gap: 4px; }
+.addon-settings-actions { margin-top: 10px; }
+.addon-svcs { margin-top: 6px; font-size: 12.5px; }
+.addon-svc { display: flex; align-items: center; gap: 6px; }
+.svc-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+.svc-running .svc-dot { background: var(--ok); }
+.svc-starting .svc-dot { background: var(--warn); }
+.svc-failed .svc-dot, .svc-unavailable .svc-dot { background: var(--danger); }
+@media (max-width: 600px) { .addon-field > .label { width: 100%; } .addon-field-help { margin-left: 0; } }

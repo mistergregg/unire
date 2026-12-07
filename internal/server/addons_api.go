@@ -47,7 +47,9 @@ func addonSkills(on []addons.Addon) []workflow.Skill {
 
 type addonView struct {
 	addons.Addon
-	Enabled bool `json:"enabled"`
+	Enabled  bool          `json:"enabled"`
+	Settings []settingView `json:"settings"`
+	Services []serviceView `json:"services"`
 }
 
 type serverOption struct {
@@ -64,7 +66,7 @@ func (s *Server) getAddons(w http.ResponseWriter, _ *http.Request) {
 	}
 	list := make([]addonView, 0, len(all))
 	for _, a := range all {
-		list = append(list, addonView{Addon: a, Enabled: ids[a.ID]})
+		list = append(list, addonView{Addon: a, Enabled: ids[a.ID], Settings: s.settingViews(a), Services: s.serviceViews(a, ids[a.ID])})
 	}
 	servers := []serverOption{}
 	if gs, err := s.store.GitServers(); err == nil {
@@ -101,6 +103,7 @@ func (s *Server) putAddons(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.startAddonBuild()
+	s.startAddonServices()
 	s.getAddons(w, r)
 }
 
@@ -238,6 +241,7 @@ func (s *Server) updateAddonSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.startAddonBuild()
+	s.startAddonServices()
 	s.getAddons(w, r)
 }
 

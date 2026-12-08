@@ -755,6 +755,25 @@ button.tiny:hover { color: var(--text); border-color: var(--muted); }
   .workspace:not(.chat-open) .side-nav {
     padding-bottom: max(8px, env(safe-area-inset-bottom));
   }
+  /* Open chat on mobile: fix .chat-head to the viewport top instead of
+     position: sticky so Firefox's dynamic address bar stays collapsible while
+     avoiding sticky-header clipping. #view-session reserves its height. */
+  .workspace.in-session .pane {
+    padding-top: 0;
+  }
+  .workspace.in-session #view-session {
+    padding-top: var(--chat-head-h, 88px);
+  }
+  .workspace.in-session .chat-head {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 6;
+    background: var(--bg);
+    padding: 10px 20px 8px;
+    margin-bottom: 0;
+  }
 }
 
 @media (max-width: 1100px) {

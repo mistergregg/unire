@@ -17,6 +17,23 @@ function el(tag, attrs, ...kids) {
   return n;
 }
 
+// A box for a secret (an API key, a token) that the browser must never fill in: a
+// saved website password has no business here. The real value lives in the vault and
+// is never sent back, so the box starts empty and its placeholder says whether one is
+// saved. "autocomplete=off" is ignored for password fields, so: new-password, the
+// password managers' ignore flags, and read-only until the box is used (a browser does
+// not fill a read-only field).
+function secretInput(attrs) {
+  const input = el("input", Object.assign({
+    type: "password", autocomplete: "new-password", spellcheck: "false", autocapitalize: "off",
+    "data-lpignore": "true", "data-1p-ignore": "true", "data-form-type": "other", readonly: "",
+  }, attrs || {}));
+  const unlock = () => input.removeAttribute("readonly");
+  input.addEventListener("focus", unlock);
+  input.addEventListener("pointerdown", unlock);
+  return input;
+}
+
 // ---- icons: small line icons. The markup is fixed text written here, never data. ----
 const ICONS = {
   agents: '<rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 8V5M9 13h.01M15 13h.01M9 16.5h6"/><circle cx="12" cy="4" r="1"/>',
@@ -315,7 +332,7 @@ async function openServers() {
 }
 
 function serverCard(s) {
-  const tokenInput = el("input", { type: "password", placeholder: "New token", autocomplete: "new-password", spellcheck: "false" });
+  const tokenInput = secretInput({ placeholder: "New token", name: "unire-server-token" });
   const status = el("span", { class: "muted" });
   const testBtn = el("button", {}, "Test");
   const prBtn = el("button", { title: "Check that the token can open and follow pull requests (changes nothing)" }, "Check pull requests");
@@ -746,11 +763,14 @@ function addonSettings(a) {
       input = el("input", { type: "checkbox", id: "addon-set-" + a.id + "-" + st.key });
       input.checked = st.value === "true";
     } else {
-      const type = st.type === "secret" ? "password" : st.type === "number" ? "number" : "text";
-      input = el("input", { type, id: "addon-set-" + a.id + "-" + st.key, autocomplete: "off", spellcheck: "false" });
-      if (st.type === "number") input.step = "any";
-      if (st.type === "secret") input.placeholder = st.set ? "saved: leave empty to keep it" : "";
-      else input.value = st.value || "";
+      const id = "addon-set-" + a.id + "-" + st.key;
+      if (st.type === "secret") {
+        input = secretInput({ id, name: "addon-secret-" + a.id + "-" + st.key, placeholder: st.set ? "saved: leave empty to keep it" : "" });
+      } else {
+        input = el("input", { type: st.type === "number" ? "number" : "text", id, autocomplete: "off", spellcheck: "false" });
+        if (st.type === "number") input.step = "any";
+        input.value = st.value || "";
+      }
     }
     input.addEventListener("input", refresh);
     input.addEventListener("change", refresh);

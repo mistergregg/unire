@@ -709,25 +709,55 @@ if ("scrollRestoration" in history) {
   try { history.scrollRestoration = "manual"; } catch (_) { /* not supported */ }
 }
 
-const getScrollHeight = () => Math.max(
-  document.body ? document.body.scrollHeight : 0,
-  document.documentElement ? document.documentElement.scrollHeight : 0
-);
-const nearBottom = () => window.innerHeight + window.scrollY >= getScrollHeight() - 150;
+function sessionScroller() {
+  const body = document.querySelector("#view-session .session-body");
+  if (body) {
+    const oy = getComputedStyle(body).overflowY;
+    if (oy === "auto" || oy === "scroll") return body;
+  }
+  return null;
+}
+const getScrollHeight = () => {
+  const sc = sessionScroller();
+  if (sc) return sc.scrollHeight;
+  return Math.max(
+    document.body ? document.body.scrollHeight : 0,
+    document.documentElement ? document.documentElement.scrollHeight : 0
+  );
+};
+const getViewportHeight = () => {
+  const sc = sessionScroller();
+  return sc ? sc.clientHeight : window.innerHeight;
+};
+const getScrollTop = () => {
+  const sc = sessionScroller();
+  return sc ? sc.scrollTop : window.scrollY;
+};
+const nearBottom = () => getViewportHeight() + getScrollTop() >= getScrollHeight() - 150;
 function updateJumpBottom() {
   const btn = $("jump-bottom");
   if (!btn) return;
-  btn.hidden = currentView !== "session" || nearBottom() || getScrollHeight() <= window.innerHeight + 200;
+  btn.hidden = currentView !== "session" || nearBottom() || getScrollHeight() <= getViewportHeight() + 200;
 }
 function scrollToBottom() {
-  window.scrollTo(0, getScrollHeight());
+  const sc = sessionScroller();
+  if (sc) {
+    if (window.scrollY) window.scrollTo(0, 0);
+    sc.scrollTop = sc.scrollHeight;
+  } else {
+    window.scrollTo(0, getScrollHeight());
+  }
   updateJumpBottom();
 }
 window.addEventListener("scroll", updateJumpBottom, { passive: true });
 window.addEventListener("resize", updateJumpBottom, { passive: true });
+const sessionBodyScroll = document.querySelector("#view-session .session-body");
+if (sessionBodyScroll) sessionBodyScroll.addEventListener("scroll", updateJumpBottom, { passive: true });
 if ($("jump-bottom")) {
   $("jump-bottom").addEventListener("click", () => {
-    window.scrollTo({ top: getScrollHeight(), behavior: "smooth" });
+    const sc = sessionScroller();
+    if (sc) sc.scrollTo({ top: sc.scrollHeight, behavior: "smooth" });
+    else window.scrollTo({ top: getScrollHeight(), behavior: "smooth" });
   });
 }
 

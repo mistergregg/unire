@@ -58,6 +58,12 @@ type Options struct {
 	// often the sandbox is checked for new ones; zero means two seconds.
 	Ask     AskFunc
 	AskPoll time.Duration
+	// LiveExts are the kinds of file (".docx") shown to the owner while the agent
+	// works on them: each saved version goes to OnLiveFile (see livefiles.go).
+	// LivePoll is how often the workspace is checked; zero means two seconds.
+	LiveExts   []string
+	OnLiveFile func(LiveFile)
+	LivePoll   time.Duration
 	// Call answers the agent's live tool requests (pr-status and the like): it
 	// gets the tool's name and the agent's text and returns what the agent reads.
 	Call func(ctx context.Context, tool, args string) string
@@ -379,6 +385,13 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 			w.serveQuestions(askCtx)
 		}
 	}()
+	liveDone, stopLive := context.WithCancel(ctx)
+	liveWatched := make(chan struct{})
+	go func() {
+		defer close(liveWatched)
+		defer safe.Recover("watch live files", nil)
+		w.watchLiveFiles(ctx, liveDone)
+	}()
 	var agentErr error
 	if useLive {
 		agentErr = w.runLive(ctx, live, spec, prompt, ref, io.MultiWriter(out, capture))
@@ -401,6 +414,8 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 	}
 	stopAsks()
 	<-asksDone
+	stopLive()
+	<-liveWatched
 	requestedName := tools.CleanName(w.requestedTool(ctx, tools.Name.Name))
 	if requestedName == "" {
 		w.mu.Lock()

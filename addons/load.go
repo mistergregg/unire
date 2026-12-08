@@ -16,12 +16,13 @@ import (
 //	                  description, then the instructions
 //	<id>/install.sh   optional: run as root in the image build, with the folder
 //	                  at /opt/unire-addons/<id>
-//	<id>/addon.json   optional: {"name", "summary", "size", "env", "settings", "services", "tools"}
+//	<id>/addon.json   optional: {"name", "summary", "size", "env", "settings", "services", "tools", "viewers"}
+//	<id>/viewer/...   optional: pages that show files in the side panel (viewers.go)
 //	<id>/...          anything else it needs (bin/ is made executable)
 //
-// A folder counts as an add-on when it has a SKILL.md, or an install.sh and an
-// addon.json. It can be anywhere in the tree (skill repos keep them in places
-// like .github/skills/<id>), and its folder name is its id.
+// A folder counts as an add-on when it has a SKILL.md, or an addon.json with an
+// install.sh or a viewer folder. It can be anywhere in the tree (skill repos keep
+// them in places like .github/skills/<id>), and its folder name is its id.
 
 // Limits on what is read from a source.
 const (
@@ -86,7 +87,11 @@ func isAddon(fsys fs.FS, dir string) bool {
 		st, err := fs.Stat(fsys, path.Join(dir, name))
 		return err == nil && st.Mode().IsRegular()
 	}
-	return has("SKILL.md") || (has("install.sh") && has("addon.json"))
+	isDir := func(name string) bool {
+		st, err := fs.Stat(fsys, path.Join(dir, name))
+		return err == nil && st.IsDir()
+	}
+	return has("SKILL.md") || (has("addon.json") && (has("install.sh") || isDir(ViewerDir)))
 }
 
 type meta struct {
@@ -95,9 +100,10 @@ type meta struct {
 	Size    string            `json:"size"`
 	Env     map[string]string `json:"env"`
 
-	Settings []Setting   `json:"settings"`
-	Services []Service   `json:"services"`
-	Tools    []AgentTool `json:"tools"`
+	Settings []Setting    `json:"settings"`
+	Services []Service    `json:"services"`
+	Tools    []AgentTool  `json:"tools"`
+	Viewers  []viewerMeta `json:"viewers"`
 }
 
 func loadOne(fsys fs.FS, dir, id, source string) (Addon, error) {
@@ -133,6 +139,9 @@ func loadOne(fsys fs.FS, dir, id, source string) (Addon, error) {
 		return Addon{}, fmt.Errorf("addon.json: %v", err)
 	}
 	a.Settings, a.Services, a.Tools = m.Settings, m.Services, m.Tools
+	if a.Viewers, err = loadViewers(sub, m.Viewers); err != nil {
+		return Addon{}, err
+	}
 	if a.SkillOnly {
 		a.Size = ""
 	}
@@ -156,7 +165,7 @@ func skillFiles(sub fs.FS, onlyMarkdown bool) (map[string][]byte, error) {
 			return err
 		}
 		if d.IsDir() {
-			if p != "." && skipDirs[d.Name()] {
+			if p != "." && (skipDirs[d.Name()] || p == ViewerDir) {
 				return fs.SkipDir
 			}
 			return nil

@@ -88,6 +88,7 @@ func (s *Server) sessionConfig() sessions.Config {
 	return sessions.Config{
 		Runner: rn, Memory: sb.EffectiveMemory(), CPUs: sb.CPUs,
 		Skills:        skills,
+		LiveExts:      s.liveExts(),
 		AgentEndpoint: s.agentEndpoint,
 		Egress:        sessions.Egress{Proxy: s.egressProxy, Info: s.egressInfo, Allow: allow},
 		Pulls:         s.pulls,

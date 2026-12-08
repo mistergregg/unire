@@ -63,13 +63,9 @@ function endpointTile(a, state) {
     autocomplete: "off",
     "aria-label": a.label + " server URL",
   });
-  const keyInput = el("input", {
-    type: "password",
+  const keyInput = secretInput({
     placeholder: a.hasApiKey ? "Saved (leave blank to keep)" : "Optional",
     name: "unire-endpoint-key",
-    autocomplete: "new-password",
-    "data-lpignore": "true",
-    "data-1p-ignore": "true",
     "aria-label": a.label + " API key",
   });
   const ctxInput = el("input", {

@@ -190,7 +190,7 @@ func TestGrokLiveTurnAndSteering(t *testing.T) {
 	}
 
 	ev = s.feed(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"STE"}}}}`)
-	if ev.Fragment != "STE" || ev.Text != "STE" || ev.Step != 0 || ev.Progress != "says: STE" {
+	if ev.Fragment != "STE" || ev.Text != "STE" || ev.Step != 0 || ev.Progress != "" {
 		t.Errorf("first chunk = %+v", ev)
 	}
 	ev = s.feed(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ERED"}}}}`)
@@ -278,8 +278,8 @@ func TestGrokLiveTurnAndSteering(t *testing.T) {
 
 	// The interrupted turn ends. Later prompts are still open, so this is not done.
 	ev = s.feed(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"cancelled","_meta":{"promptId":"unire-1"}}}`)
-	if ev.Answer != "STEERED" {
-		t.Errorf("cancelled answer = %q", ev.Answer)
+	if ev.Answer != "STEERED" || ev.Progress != "says: STEERED" {
+		t.Errorf("cancelled answer = %q progress %q", ev.Answer, ev.Progress)
 	}
 	if d.Done() {
 		t.Error("done while later prompts are still open")
@@ -573,6 +573,57 @@ func TestGrokLiveResumeIgnoresReplayedHistory(t *testing.T) {
 	ev = s.feed(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"NEW"}}}}`)
 	if ev.Text != "NEW" {
 		t.Errorf("text after load = %q, want NEW", ev.Text)
+	}
+}
+
+func TestGrokLiveReplyIsOneActivityLine(t *testing.T) {
+	s, _ := startGrok(t, "task", LiveOptions{Dir: "/workspace"})
+	s.one()
+	s.feed(`{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}`)
+	s.one()
+	s.feed(`{"jsonrpc":"2.0","id":2,"result":{"sessionId":"sess-1"}}`)
+	s.one()
+
+	// One token at a time, the way the screenshot grew: each line a little
+	// longer than the last. That is one activity line, logged when the
+	// preview fills, not one line per token.
+	var logged []string
+	for i := 0; i < 80; i++ {
+		ev := s.feed(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"word "}}}}`)
+		if ev.Progress != "" {
+			logged = append(logged, ev.Progress)
+		}
+		if ev.Fragment != "word " {
+			t.Fatalf("fragment = %q", ev.Fragment)
+		}
+	}
+	if len(logged) != 1 || !strings.HasPrefix(logged[0], "says: word") || !strings.HasSuffix(logged[0], "…") {
+		t.Fatalf("activity lines = %q", logged)
+	}
+	// The rest of a long stretch adds nothing, and the following tool is its own line.
+	ev := s.feed(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"more "}}}}`)
+	if ev.Progress != "" {
+		t.Fatalf("extra preview = %q", ev.Progress)
+	}
+	ev = s.feed(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","title":"grep","kind":"search","rawInput":{"path":"/workspace/unire","pattern":"reply"}}}}`)
+	if ev.Progress != "grep: /workspace/unire" {
+		t.Fatalf("tool after a long reply = %q", ev.Progress)
+	}
+
+	// A short stretch is logged once, together with the tool that ends it,
+	// and the next short stretch is its own line when the turn ends.
+	s.feed(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"After."}}}}`)
+	ev = s.feed(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","title":"read","kind":"read","rawInput":{"path":"main.go"}}}}`)
+	if ev.Progress != "says: After.\nread: main.go" {
+		t.Fatalf("short stretch = %q", ev.Progress)
+	}
+	s.feed(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Done."}}}}`)
+	ev = s.feed(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
+	if ev.Progress != "says: Done." {
+		t.Fatalf("end of turn = %q (answer %q)", ev.Progress, ev.Answer)
+	}
+	if !strings.Contains(ev.Answer, "After.") || !strings.Contains(ev.Answer, "Done.") {
+		t.Fatalf("answer = %q", ev.Answer)
 	}
 }
 

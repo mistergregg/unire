@@ -136,8 +136,19 @@ function updateUsagePopups() {
   }
 }
 
+// A refresh while a row is being dragged would throw that row away mid-gesture.
+let usageHoldRender = false;
+const usageScrollKept = new WeakMap();
+
 function renderUsage() {
+  let held = false;
   for (const strip of document.querySelectorAll(".usage-strip")) {
+    const current = strip.querySelector(".usage-track");
+    if (current && current.classList.contains("dragging")) {
+      usageScrollKept.set(strip, current.scrollLeft);
+      held = true;
+      continue;
+    }
     if (!usageData) { strip.hidden = true; continue; }
     strip.hidden = false;
     // Agents that report their usage first; the order among them is the server's.
@@ -198,6 +209,7 @@ function renderUsage() {
         updateUsagePopups();
       });
       chip.addEventListener("mouseenter", () => {
+        if (track.classList.contains("dragging")) return;
         clearTimeout(hoverTimer);
         usageHover = id;
         updateUsagePopups();
@@ -214,9 +226,14 @@ function renderUsage() {
       track.append(chip);
     }
 
+    const kept = usageScrollKept.get(strip);
+    usageScrollKept.delete(strip);
     strip.replaceChildren(track, pop);
+    if (kept != null) track.scrollLeft = kept;
   }
+  usageHoldRender = held;
   updateUsagePopups();
+  if (typeof markDragStrips === "function") markDragStrips();
 }
 
 let usageBusy = false;
@@ -245,6 +262,30 @@ document.addEventListener("click", () => {
     usageHover = "";
     updateUsagePopups();
   }
+});
+document.addEventListener("dragscroll", (e) => {
+  if (!e.target.classList || !e.target.classList.contains("usage-track")) return;
+  clearTimeout(hoverTimer);
+  if (!usageHover) return;
+  usageHover = "";
+  updateUsagePopups();
+});
+document.addEventListener("dragscrollend", (e) => {
+  if (!e.target.classList || !e.target.classList.contains("usage-track")) return;
+  const x = e.detail && e.detail.x;
+  const y = e.detail && e.detail.y;
+  if (x != null && y != null) {
+    const hit = document.elementFromPoint(x, y);
+    const chip = hit && hit.closest && hit.closest(".usage-agent");
+    if (chip && e.target.contains(chip)) {
+      clearTimeout(hoverTimer);
+      usageHover = chip.dataset.usageId || "";
+    } else if (usageHover) {
+      usageHover = "";
+    }
+    updateUsagePopups();
+  }
+  if (usageHoldRender) renderUsage();
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && (usageOpen || usageHover)) {

@@ -136,3 +136,26 @@ func TestSkillsTarRejectsBadPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestSkillsAreGivenOnlyToTheAgentsChosenForThem(t *testing.T) {
+	all := []Skill{
+		{ID: "everyone"},
+		{ID: "only-ollama", Agents: []string{"ollama"}},
+		{ID: "two", Agents: []string{"claude", "codex"}},
+	}
+	ids := func(agent string) string {
+		var out []string
+		for _, s := range ForAgent(all, agent) {
+			out = append(out, s.ID)
+		}
+		return strings.Join(out, ",")
+	}
+	for agent, want := range map[string]string{"claude": "everyone,two", "ollama": "everyone,only-ollama", "grok": "everyone", "": "everyone"} {
+		if got := ids(agent); got != want {
+			t.Errorf("%q gets %q, want %q", agent, got, want)
+		}
+	}
+	if len(ForAgent(nil, "claude")) != 0 {
+		t.Error("no skills must stay none")
+	}
+}

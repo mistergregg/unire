@@ -116,7 +116,9 @@ func TestOllamaCommandsAndLive(t *testing.T) {
 		"-c", `model_providers.unire_ollama.name="Ollama"`,
 		"-c", `model_providers.unire_ollama.base_url="http://192.168.1.50:11434/v1"`,
 		"-c", `model_providers.unire_ollama.wire_api="responses"`,
-		"-c", "features.apps=false", "-c", "features.incremental_tools=false",
+	}
+	for _, f := range []string{"apps", "incremental_tools", "incremental_tools_legacy", "incremental_tools_legacy_gcp", "deferred_tool_world_state", "plugins", "remote_plugin", "tool_suggest"} {
+		wantCfg = append(wantCfg, "-c", "features."+f+"=false")
 	}
 	want := append(append([]string{"codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check"}, wantCfg...), "--model", "qwen2.5-coder:32b", "--", "--help me")
 	if !reflect.DeepEqual(argv, want) {
@@ -138,10 +140,49 @@ func TestOllamaCommandsAndLive(t *testing.T) {
 	if joined := strings.Join(liveArgv, " "); strings.Contains(joined, "secret-k") || !strings.Contains(joined, `env_key="UNIRE_OLLAMA_KEY"`) {
 		t.Errorf("liveArgv unexpected: %v", liveArgv)
 	}
+
+	// With ContextWindow: passes model_context_window and 85% auto-compact limit.
+	withCtx := ea.WithEndpoint(EndpointConfig{URL: "http://192.168.1.50:11434", ContextWindow: 65536}).WithModel("qwen2.5-coder:32b")
+	ctxArgv, err := withCtx.Command("hi", HandsOff, "")
+	if err != nil {
+		t.Fatalf("Command with ContextWindow: %v", err)
+	}
+	if joined := strings.Join(ctxArgv, " "); !strings.Contains(joined, "-c model_context_window=65536 -c model_auto_compact_token_limit=55705") {
+		t.Errorf("Command with ContextWindow missing flags: %v", ctxArgv)
+	}
+	ctxLiveArgv, _, err := withCtx.(Live).StartLive(LiveOptions{Prompt: "hi", Mode: HandsOff, Dir: "/workspace"})
+	if err != nil {
+		t.Fatalf("StartLive with ContextWindow: %v", err)
+	}
+	if joined := strings.Join(ctxLiveArgv, " "); !strings.Contains(joined, "-c model_context_window=65536 -c model_auto_compact_token_limit=55705") {
+		t.Errorf("StartLive with ContextWindow missing flags: %v", ctxLiveArgv)
+	}
+	for _, bad := range []int{-1, 64, MinOllamaContextWindow - 1, MaxOllamaContextWindow + 1} {
+		if err := ValidateOllamaContextWindow(bad); err == nil {
+			t.Errorf("ValidateOllamaContextWindow(%d) = nil; want error", bad)
+		}
+		if _, err := ea.WithEndpoint(EndpointConfig{URL: "http://192.168.1.50:11434", ContextWindow: bad}).Command("hi", HandsOff, ""); err == nil {
+			t.Errorf("Command with invalid ContextWindow(%d) succeeded; want error", bad)
+		}
+	}
+
 	if _, ok := noKey.FollowUp("hi", HandsOff, "ref"); ok {
 		t.Error("FollowUp should return false")
 	}
 	if noKey.MemoryMode() != MemoryPrompt {
 		t.Errorf("MemoryMode = %v; want MemoryPrompt", noKey.MemoryMode())
+	}
+}
+
+func TestExplainCodexErrorOllamaAccount(t *testing.T) {
+	raw := "stream disconnected before completion: This model requires an Ollama account. Please sign in to Ollama to use this model."
+	got := explainCodexError(raw)
+	if !strings.Contains(got, "ollama signin") || !strings.Contains(got, raw) {
+		t.Fatalf("hint missing or original text lost: %q", got)
+	}
+	for _, other := range []string{"", "connection refused", "context length exceeded"} {
+		if explainCodexError(other) != other {
+			t.Fatalf("unrelated error %q was changed", other)
+		}
 	}
 }

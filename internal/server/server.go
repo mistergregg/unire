@@ -86,9 +86,10 @@ type Server struct {
 	bgCancel context.CancelFunc
 	bgWG     sync.WaitGroup
 
-	addonBuilds addonBuilder // add-on images built on this host (addons_build.go)
-	sources     sourceCache  // what was read from each add-on source (addon_sources.go)
-	httpClient  *http.Client // optional override for outbound HTTP calls (tests)
+	addonBuilds addonBuilder  // add-on images built on this host (addons_build.go)
+	addonSvc    addonServices // containers of add-ons that run services (addon_services.go)
+	sources     sourceCache   // what was read from each add-on source (addon_sources.go)
+	httpClient  *http.Client  // optional override for outbound HTTP calls (tests)
 	// addonDefault is the add-on source every install has (addon_sources.go);
 	// empty in tests unless a test sets it.
 	addonDefault addonDefault
@@ -174,6 +175,7 @@ func NewWithEgress(dataDir string, rf RunnerFactory, proxy *egress.Proxy, info e
 		st.Close()
 		return nil, err
 	}
+	s.startAddonServices()
 	return s, nil
 }
 
@@ -224,6 +226,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/sandbox", s.auth(s.putSandbox))
 	mux.HandleFunc("GET /api/addons", s.auth(s.getAddons))
 	mux.HandleFunc("PUT /api/addons", s.auth(s.putAddons))
+	mux.HandleFunc("PUT /api/addons/{id}/settings", s.auth(s.putAddonSettings))
 	mux.HandleFunc("POST /api/addons/sources", s.auth(s.addAddonSource))
 	mux.HandleFunc("POST /api/addons/sources/update", s.auth(s.updateAddonSource))
 	mux.HandleFunc("POST /api/addons/sources/remove", s.auth(s.removeAddonSource))

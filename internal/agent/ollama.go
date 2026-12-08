@@ -17,9 +17,10 @@ import (
 // Unlike cloud agents, it needs no account sign-in: the owner provides the
 // Ollama server URL (and an optional API key if behind an auth proxy).
 type ollama struct {
-	Model  string
-	URL    string
-	APIKey string
+	Model         string
+	URL           string
+	APIKey        string
+	ContextWindow int
 }
 
 func init() { Register(ollama{}) }
@@ -36,6 +37,7 @@ func (o ollama) WithModel(model string) Adapter {
 func (o ollama) WithEndpoint(cfg EndpointConfig) Adapter {
 	o.URL = cfg.URL
 	o.APIKey = cfg.APIKey
+	o.ContextWindow = cfg.ContextWindow
 	return o
 }
 
@@ -190,9 +192,48 @@ func FetchOllamaModels(ctx context.Context, client *http.Client, cfg EndpointCon
 	return ParseOllamaTags(body)
 }
 
+// ollamaOffFeatures are Codex features that can add "additional_tools" input
+// items or reach chatgpt.com, which Ollama's API cannot take.
+var ollamaOffFeatures = []string{
+	"apps",
+	"incremental_tools",
+	"incremental_tools_legacy",
+	"incremental_tools_legacy_gcp",
+	"deferred_tool_world_state",
+	"plugins",
+	"remote_plugin",
+	"tool_suggest",
+}
+
+const (
+	// MinOllamaContextWindow is the smallest non-zero context window allowed.
+	// It rejects likely typos (such as "64" for 65536) and leaves room for
+	// Codex's system prompt and auto-compaction threshold.
+	MinOllamaContextWindow = 1024
+	// MaxOllamaContextWindow bounds the token count to avoid overflow.
+	MaxOllamaContextWindow = 16777216
+)
+
+// ValidateOllamaContextWindow checks n (0 means unset / default).
+func ValidateOllamaContextWindow(n int) error {
+	if n == 0 {
+		return nil
+	}
+	if n < MinOllamaContextWindow {
+		return fmt.Errorf("context window must be at least %d tokens (or leave blank for default)", MinOllamaContextWindow)
+	}
+	if n > MaxOllamaContextWindow {
+		return fmt.Errorf("context window must be at most %d tokens", MaxOllamaContextWindow)
+	}
+	return nil
+}
+
 func (o ollama) configArgs() ([]string, error) {
 	if strings.TrimSpace(o.URL) == "" {
 		return nil, errors.New("ollama is not configured; open the Agents page and add its server URL first")
+	}
+	if err := ValidateOllamaContextWindow(o.ContextWindow); err != nil {
+		return nil, err
 	}
 	_, apiV1, err := NormalizeOllamaURL(o.URL)
 	if err != nil {
@@ -204,13 +245,24 @@ func (o ollama) configArgs() ([]string, error) {
 		"-c", `model_providers.unire_ollama.base_url="` + apiV1 + `"`,
 		"-c", `model_providers.unire_ollama.wire_api="responses"`,
 		// Codex adds extra tool definitions as "additional_tools" input items
-		// (from its ChatGPT apps/connectors). Ollama's Responses API rejects that
-		// item type, so keep them off; they need an OpenAI sign-in anyway.
-		"-c", "features.apps=false",
-		"-c", "features.incremental_tools=false",
+		// (from its ChatGPT apps/connectors and deferred tools). Ollama's
+		// Responses API rejects that item type, so keep every source of them
+		// off; they need an OpenAI sign-in anyway.
+	}
+	for _, f := range ollamaOffFeatures {
+		args = append(args, "-c", "features."+f+"=false")
 	}
 	if o.APIKey != "" {
 		args = append(args, "-c", `model_providers.unire_ollama.env_key="UNIRE_OLLAMA_KEY"`)
+	}
+	if o.ContextWindow > 0 {
+		// Tell Codex the server's context window and compact at 85% so a single
+		// large tool response does not push the next request past Ollama's cap.
+		compactAt := o.ContextWindow * 85 / 100
+		args = append(args,
+			"-c", fmt.Sprintf("model_context_window=%d", o.ContextWindow),
+			"-c", fmt.Sprintf("model_auto_compact_token_limit=%d", compactAt),
+		)
 	}
 	return args, nil
 }
@@ -264,4 +316,18 @@ func (o ollama) StartLive(opt LiveOptions) ([]string, LiveDriver, error) {
 	}
 	argv := append([]string{"codex", "app-server"}, cfgArgs...)
 	return argv, &codexLive{dir: dir, model: o.Model, resume: opt.Resume, fallback: opt.Fallback, kinds: map[int]string{}}, nil
+}
+
+// explainCodexError adds a plain hint to a Codex error when Ollama answered
+// that the request needs an Ollama account. Ollama says this for its hosted
+// web search and for cloud models, even when the chat model itself runs on the
+// owner's own server, so the bare message reads as if the local model were at
+// fault.
+func explainCodexError(msg string) string {
+	low := strings.ToLower(msg)
+	if !strings.Contains(low, "requires an ollama account") && !strings.Contains(low, "sign in to ollama") {
+		return msg
+	}
+	return "Ollama says this needs an Ollama account. That is usually its hosted web search (or a cloud model), not your local model. " +
+		"Run `ollama signin` on the Ollama host and try again. Ollama said: " + msg
 }

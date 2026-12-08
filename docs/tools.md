@@ -18,7 +18,7 @@ Which tools a session gets depends on the situation (`internal/tools`):
 
 | Situation | Tools |
 |---|---|
-| First message of a conversation | `name`, `ask`, `pr`, `pr-body`, `share`, `branches`, `repo`, `memory` (with memory on), `parent` (if it follows a parent chat) |
+| First message of a conversation | `name`, `ask`, `pr`, `pr-body`, `share`, `branches`, `repo`, `memory` (with memory on), `parent` (if it follows a parent chat), and any tool an add-on adds (see below) |
 | A reply in a conversation | `ask`, `pr`, `pr-body`, `share` (the conversation keeps its name) |
 | A reply, in a conversation with a pull request | `ask`, `pr`, `pr-body`, `share`, `pr-status`, `pr-logs`, `pr-comments`, `pr-reply`, `pr-close`, `pr-reopen` |
 
@@ -173,6 +173,10 @@ without one. The agent sees your answer, so do not paste passwords or tokens
 into it.
 
 ### `memory`
+
+## Tools an add-on adds
+
+An add-on can give agents commands of its own (`"tools"` in its `addon.json`, see [addon-settings.md](addon-settings.md)). While the add-on is on and the service that implements a tool is wanted, every agent in every chat (a reply too) is told the command with the usage text the add-on wrote. Unire answers a call live by handing it to that service and returning the text it answers with; the sandbox never talks to the service. A tool that no add-on gives is answered with "This tool is not available in this conversation." The names Unire uses itself (`pr`, `share`, `memory`, ...) cannot be taken by an add-on.
 
 `unire memory "<words>"` searches the notes of earlier sessions on this chat's repos; `unire memory <id>` reads one in full. Unire answers it live. See [memory.md](memory.md).
 

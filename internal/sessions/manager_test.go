@@ -373,6 +373,7 @@ func TestProtectedSessionJoinsNetworkAndRegistersWithProxy(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitRunning(t, st, x.ID)
+	waitRegistered(t, st, x.ID, proxy, "172.30.0.9")
 
 	// The sandbox at 172.30.0.9 is known to the proxy with this session's
 	// policy: the LAN git server and the allowed database are reachable, the
@@ -413,12 +414,30 @@ func waitRunning(t *testing.T, st *store.Store, id string) {
 	t.Helper()
 	for i := 0; i < 300; i++ {
 		if s, _, _ := st.Session(id); s.Status == store.StatusRunning {
-			time.Sleep(50 * time.Millisecond) // let the sandbox start and register
+			time.Sleep(50 * time.Millisecond) // the run continues after the status flips
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("session never started running")
+}
+
+// waitRegistered waits until the proxy knows the sandbox. The session is
+// marked running before the sandbox starts, so a fixed pause after that
+// races the registration (it lost under go test -race).
+func waitRegistered(t *testing.T, st *store.Store, id string, proxy *egress.Proxy, ip string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, ok := proxy.Policy(ip); ok {
+			return
+		}
+		if s, _, _ := st.Session(id); store.Finished(s.Status) {
+			t.Fatalf("session ended (%s) before the sandbox was registered:\n%s", s.Status, logText(st, id))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("sandbox %s was never registered:\n%s", ip, logText(st, id))
 }
 
 // ---- memory ----
@@ -563,6 +582,7 @@ func TestAgentOnlyModeStillHonoursAllowedAddresses(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitRunning(t, st, x.ID)
+	waitRegistered(t, st, x.ID, proxy, "172.30.0.9")
 	for _, c := range []struct {
 		host string
 		ip   string
@@ -618,6 +638,7 @@ func TestOllamaEndpointAllowedInProtectedModesAndRequiresConfig(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 	waitRunning(t, st, x.ID)
+	waitRegistered(t, st, x.ID, proxy, "172.30.0.9")
 	for _, c := range []struct {
 		host string
 		ip   string
@@ -1331,5 +1352,83 @@ func TestAGuessedRepoGetsNoMemoryUntilAChatChangesIt(t *testing.T) {
 	}
 	if x, _, _ := st.Session(second.ID); x.Repos[0].Guessed {
 		t.Error("a changed repo is no longer a guess")
+	}
+}
+
+type fakeAddonTools struct {
+	mu     sync.Mutex
+	given  []tools.Tool
+	calls  []string
+	agents []string // the agent each Tools call was for
+}
+
+func (f *fakeAddonTools) Tools(agent string) []tools.Tool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.agents = append(f.agents, agent)
+	return f.given
+}
+func (f *fakeAddonTools) Call(_ context.Context, tool, args string) (string, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, tool+":"+args)
+	return "answer for " + args, true
+}
+
+func TestAddonToolsAreGivenAndRoutedToTheAddon(t *testing.T) {
+	for _, given := range []bool{true, false} {
+		st, err := store.Open(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { st.Close() })
+		sb := &fakeSandbox{outFiles: map[string]string{tools.Dir + "/ask/1.q": "@call lookup\nsome words\n"}}
+		fake := &fakeAddonTools{}
+		if given {
+			fake.given = []tools.Tool{{Name: "lookup", Usage: "unire lookup \"<words>\" - look something up", Live: true}}
+		}
+		m, err := New(st, func() Config { return Config{Runner: &fakeRunner{sb: sb}, AddonTools: fake} })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Start(req("")); err != nil {
+			t.Fatal(err)
+		}
+		m.Wait()
+		sb.mu.Lock()
+		ans := sb.files[tools.Dir+"/ask/1.a"]
+		sb.mu.Unlock()
+		fake.mu.Lock()
+		calls := append([]string(nil), fake.calls...)
+		fake.mu.Unlock()
+		if given {
+			if len(calls) != 1 || calls[0] != "lookup:some words" || !strings.Contains(ans, "answer for some words") {
+				t.Errorf("given: calls %v, answer %q", calls, ans)
+			}
+		} else if len(calls) != 0 || strings.Contains(ans, "answer for") {
+			t.Errorf("not given, but the add-on was called: calls %v, answer %q", calls, ans)
+		}
+	}
+}
+
+func TestAddonToolsAreAskedForTheAgentOfTheChat(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	fake := &fakeAddonTools{}
+	m, err := New(st, func() Config { return Config{Runner: &fakeRunner{sb: &fakeSandbox{}}, AddonTools: fake} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Start(req("")); err != nil { // req() is a chat with the claude agent
+		t.Fatal(err)
+	}
+	m.Wait()
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if len(fake.agents) == 0 || fake.agents[0] != "claude" {
+		t.Errorf("the add-on tools were asked for %v, not for the chat's agent", fake.agents)
 	}
 }

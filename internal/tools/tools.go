@@ -20,6 +20,9 @@ const Dir = "/workspace/.unire-tools"
 type Tool struct {
 	Name  string // the word after `unire`
 	Usage string // what the agent is told: the command and when to use it
+	// Live marks a tool whose answer comes from Unire while the agent runs (a
+	// tool an add-on declares), like the ones in CallTools.
+	Live bool
 }
 
 // Name lets the agent give the conversation a title (and, before the first

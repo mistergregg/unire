@@ -8,6 +8,8 @@
 let pullsData = { proposals: [], pulls: [] };
 let pullsFor = ""; // the conversation pullsData belongs to
 const openPulls = new Set(); // pull requests whose details are open, by key
+let openPullTab = ""; // the pull request showing under the tab row; "" means the row is tucked away
+let pullTabCursor = ""; // which tab stays in the tab order when none is open
 const proposalEls = new Map(); // a proposal card is kept between refreshes, so what you typed in it stays
 const updateEls = new Map(); // the same for the form that updates a pull request's text
 
@@ -27,6 +29,8 @@ const pullKey = (p) => [p.serverId, p.repo, p.number].join("/");
 function resetPulls() {
   pullsData = { proposals: [], pulls: [] };
   pullsFor = "";
+  openPullTab = "";
+  pullTabCursor = "";
   proposalEls.clear();
   updateEls.clear();
   $("pulls").replaceChildren();
@@ -208,15 +212,121 @@ async function dismissProposal(p) {
   await refreshPulls();
 }
 
+// Open first, then merged, then closed, newest number first inside each group,
+// so the one still in play is at the start of the row.
+function orderedPulls(pulls) {
+  const rank = { open: 0, merged: 1, closed: 2 };
+  return [...pulls].sort((a, b) => {
+    const byState = (rank[a.state] ?? 3) - (rank[b.state] ?? 3);
+    if (byState) return byState;
+    return (b.number || 0) - (a.number || 0);
+  });
+}
+
+// Keep a chip in the row without scrolling the whole chat.
+function revealPullTab(tab) {
+  const track = tab && tab.parentElement;
+  if (!track) return;
+  const left = tab.offsetLeft;
+  const right = left + tab.offsetWidth;
+  if (left < track.scrollLeft) track.scrollLeft = left;
+  else if (right > track.scrollLeft + track.clientWidth) track.scrollLeft = right - track.clientWidth;
+}
+
+function focusPullTab(key) {
+  const box = $("pulls");
+  if (!box) return;
+  for (const tab of box.querySelectorAll(".pr-tab")) {
+    if (tab.dataset.key === key) {
+      tab.focus({ preventScroll: true });
+      revealPullTab(tab);
+      return;
+    }
+  }
+}
+
+// Two or more pull requests become a thin row. The card stays hidden until a tab
+// is clicked, and the same tab again tucks it away. One pull request stays a card.
+function pullTabs(pulls) {
+  const ordered = orderedPulls(pulls);
+  if (openPullTab && !ordered.some((p) => pullKey(p) === openPullTab)) openPullTab = "";
+  if (pullTabCursor && !ordered.some((p) => pullKey(p) === pullTabCursor)) pullTabCursor = "";
+  const cursor = openPullTab || pullTabCursor || pullKey(ordered[0]);
+  const track = el("div", { class: "pr-tab-track", role: "tablist", "aria-label": "Pull requests" });
+  track.addEventListener("keydown", (e) => {
+    const tabs = [...track.querySelectorAll(".pr-tab")];
+    const i = tabs.indexOf(document.activeElement);
+    if (i < 0) return;
+    let next = -1;
+    if (e.key === "ArrowRight") next = (i + 1) % tabs.length;
+    else if (e.key === "ArrowLeft") next = (i - 1 + tabs.length) % tabs.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = tabs.length - 1;
+    else return;
+    e.preventDefault();
+    tabs.forEach((t, n) => { t.tabIndex = n === next ? 0 : -1; });
+    tabs[next].focus({ preventScroll: true });
+    revealPullTab(tabs[next]);
+  });
+  for (const p of ordered) {
+    const key = pullKey(p);
+    const on = key === openPullTab;
+    const state = p.state || "unknown";
+    const label = "#" + p.number + (p.title ? " " + p.title : "") + ", " + state;
+    const tab = el("button", {
+      type: "button",
+      class: "pr-tab " + state + (on ? " active" : ""),
+      role: "tab",
+      "data-key": key,
+      "aria-selected": on ? "true" : "false",
+      "aria-label": label,
+      title: label,
+      tabindex: key === cursor ? "0" : "-1",
+    },
+      el("span", { class: "pr-tab-dot", "aria-hidden": "true" }),
+      el("span", { class: "pr-tab-num" }, "#" + p.number));
+    if (p.title) tab.append(el("span", { class: "pr-tab-title" }, p.title));
+    if (on) tab.setAttribute("aria-controls", "pr-tab-panel");
+    tab.addEventListener("click", () => {
+      openPullTab = openPullTab === key ? "" : key;
+      pullTabCursor = key;
+      renderPulls();
+      focusPullTab(key);
+    });
+    track.append(tab);
+  }
+  const wrap = el("div", { class: "pr-tabs" }, track);
+  const selected = ordered.find((p) => pullKey(p) === openPullTab);
+  if (selected) {
+    const card = pullCard(selected);
+    card.id = "pr-tab-panel";
+    card.setAttribute("role", "tabpanel");
+    wrap.append(card);
+  }
+  return wrap;
+}
+
+// A refresh while the row is being dragged would throw the row away mid-gesture.
+let pullsHoldRender = false;
+
 function renderPulls() {
   const box = $("pulls");
   if (!box || pullsFor !== selectedRoot) return;
+  if (box.querySelector(".pr-tab-track.dragging")) {
+    pullsHoldRender = true;
+    return;
+  }
+  pullsHoldRender = false;
   const stick = typeof nearBottom === "function" ? nearBottom() : false;
   const hide = dismissed();
   const tail = thread && thread[thread.length - 1];
   const idle = tail && isFinished(tail.s.status);
-  const cards = pullsData.pulls.map(pullCard);
-  if (pullsData.pulls.length) cards.unshift(autoFixRow());
+  const prevTrack = box.querySelector(".pr-tab-track");
+  const keepScroll = prevTrack ? prevTrack.scrollLeft : 0;
+  const cards = [];
+  if (pullsData.pulls.length) cards.push(autoFixRow());
+  if (pullsData.pulls.length >= 2) cards.push(pullTabs(pullsData.pulls));
+  else cards.push(...pullsData.pulls.map(pullCard));
   const later = [];
   for (const p of pullsData.proposals) {
     if (!idle) continue; // ask once the agent has stopped, not while it works
@@ -230,9 +340,21 @@ function renderPulls() {
   }
   if (later.length) cards.push(el("div", { class: "pr-later" }, ...later));
   box.replaceChildren(...cards);
+  const track = box.querySelector(".pr-tab-track");
+  if (track) {
+    track.scrollLeft = keepScroll;
+    const active = track.querySelector(".pr-tab.active");
+    if (active) revealPullTab(active);
+  }
+  if (typeof markDragStrips === "function") markDragStrips();
   if (typeof renderSidePRs === "function") renderSidePRs(pullsData);
   if (stick && cards.length && typeof scrollToBottom === "function") scrollToBottom();
 }
+
+document.addEventListener("dragscrollend", (e) => {
+  if (!pullsHoldRender || !e.target.classList || !e.target.classList.contains("pr-tab-track")) return;
+  renderPulls();
+});
 
 function stateButton(p, open, label) {
   const b = el("button", { type: "button", class: "small" + (open ? "" : " danger"), title: open ? "Open it again" : "Close it without merging" }, label);

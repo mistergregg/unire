@@ -101,6 +101,7 @@ func (s *Server) sessionConfig() sessions.Config {
 		AfterTurn:     s.afterTurn,
 		AfterFinish:   s.afterFinish,
 		Automations:   automationTools{s},
+		AddonTools:    addonTools{s},
 	}
 }
 

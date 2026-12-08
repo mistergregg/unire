@@ -487,6 +487,44 @@ function renderAnswer(t) {
   t.answer.replaceChildren(el("div", { class: "md" }, renderMarkdown(t.text)));
 }
 
+// The body of a "says:" activity line, or null when the line is something else.
+function saysBody(text) {
+  return typeof text === "string" && text.startsWith("says: ") ? text.slice(6) : null;
+}
+
+// Grok used to log one "says:" line per token, each a little longer than the
+// last. Those are one sentence. "I" is not swallowed by a later "It failed".
+function sameSays(a, b) {
+  if (a.endsWith("…")) a = a.slice(0, -1);
+  if (b.endsWith("…")) b = b.slice(0, -1);
+  if (!a || !b) return false;
+  const longer = a.length >= b.length ? a : b;
+  const shorter = a.length >= b.length ? b : a;
+  if (!longer.startsWith(shorter)) return false;
+  if (shorter.length >= 8) return true;
+  const extra = longer.slice(shorter.length);
+  if (extra.length > 16) return false;
+  // The rest of the current word, or exactly one more word.
+  if (extra[0] === " " || extra[0] === "\n") return !/[\s]/.test(extra.slice(1));
+  return !/[\s]/.test(extra);
+}
+
+// If this event is the same sentence growing, update the line already on
+// screen and report the text to show. Otherwise return "".
+function absorbSays(t, frag, e) {
+  const next = saysBody(e.text);
+  if (e.kind !== "log" || next == null) return "";
+  const last = (frag && frag.lastChild) || t.steps.lastElementChild;
+  if (!last || last.dataset.says !== "1") return "";
+  const prev = saysBody(last.dataset.raw || "");
+  if (!prev || !sameSays(prev, next)) return "";
+  const raw = next.length >= prev.length ? e.text : last.dataset.raw;
+  last.dataset.raw = raw;
+  const text = formatLocalResets(raw, e.ts);
+  last.textContent = "· " + text;
+  return text;
+}
+
 function addEvents(t, events, skipRender) {
   let textChanged = false;
   let stepsFrag = null;
@@ -517,8 +555,18 @@ function addEvents(t, events, skipRender) {
     }
     if (e.kind === "steerstate") { steerState(t, e); continue; }
     if (e.kind === "prtitle" || e.kind === "prbody") continue; // what the agent suggests for a pull request, used when you are asked
+    const grown = absorbSays(t, stepsFrag, e);
+    if (grown) {
+      t.lastStep = grown;
+      continue;
+    }
     if (!stepsFrag) stepsFrag = document.createDocumentFragment();
-    stepsFrag.append(logLine(e));
+    const line = logLine(e);
+    if (e.kind === "log" && saysBody(e.text) != null) {
+      line.dataset.says = "1";
+      line.dataset.raw = e.text;
+    }
+    stepsFrag.append(line);
     t.count++;
     if (e.kind === "log") t.lastStep = formatLocalResets(e.text, e.ts);
     if (e.kind === "blocked") { t.activity.open = true; t.needsLook = true; } // something needs the owner's attention
@@ -601,9 +649,10 @@ function setComposer() {
   $("reply-send").hidden = running && !steerable;
   $("reply-send").title = steerable ? "Send: the agent reads it at its next step" : "Send";
   $("steer-now").hidden = !steerable;
-  $("composer-hint").textContent = steerable
+  const histHint = replyHistory.length ? " · ↑ last message" : "";
+  $("composer-hint").textContent = (steerable
     ? "Enter: for its next step · Ctrl+Enter: send now"
-    : "Enter to send · Shift+Enter for a new line";
+    : "Enter to send · Shift+Enter for a new line") + histHint;
   $("s-stop").hidden = !running;
   $("s-stop").disabled = !tail.s.id || tail.s.id.startsWith("pending-");
   $("s-delete").hidden = running;
@@ -655,7 +704,7 @@ function autoGrow() {
   updateReplyCount();
   if (typeof nearBottom === "function" && nearBottom()) scrollToBottom();
 }
-$("reply-text").addEventListener("input", () => { autoGrow(); saveReplyDraft(); });
+$("reply-text").addEventListener("input", () => { historyPos = -1; historyDraft = ""; autoGrow(); saveReplyDraft(); });
 
 if ("scrollRestoration" in history) {
   try { history.scrollRestoration = "manual"; } catch (_) { /* not supported */ }
@@ -757,6 +806,7 @@ async function openSession(id) {
   }
   setHash(selectedRoot);
   if (typeof markChatViewed === "function") markChatViewed(rootId);
+  loadReplyHistory();
   try {
     const draft = localStorage.getItem("unire_draft_reply_" + selectedRoot);
     if (draft) { $("reply-text").value = draft; autoGrow(); }
@@ -910,6 +960,7 @@ async function sendReply(text) {
   $("chat").append(t.root);
   $("reply-text").value = "";
   clearReplyDraft();
+  rememberReply(text);
   replyAttach.clear();
   autoGrow();
   setComposer();
@@ -958,6 +1009,7 @@ function steer(text, now) {
   steerCard(tail, { text: tempId + "\n" + (now ? "now" : "next") + "\n" + text, images: images.map((a) => ({ name: a.name, src: a.data, image: a.image })) });
   $("reply-text").value = "";
   clearReplyDraft();
+  rememberReply(text);
   replyAttach.clear();
   autoGrow();
   scrollToBottom();
@@ -1005,6 +1057,86 @@ $("reply-text").addEventListener("keydown", (e) => {
 $("steer-now").addEventListener("click", () => {
   const text = $("reply-text").value.trim();
   if (text) steer(text, true);
+});
+
+// ---- the ↑ key brings back what you said before ----
+// Like a shell: with the message box empty (or the caret at its very start), ↑
+// fills it with your last message in this chat; ↑ again goes further back and ↓
+// comes forward again, ending with what you had typed before browsing. Sent
+// messages are kept per chat in localStorage, newest first. Typing your own text
+// ends the browsing: ↑ then starts again from the newest.
+const REPLY_HISTORY_MAX = 50;
+let replyHistory = [];
+let historyPos = -1; // -1: the box holds your own text, not a history entry
+let historyDraft = ""; // what the box held when browsing began, for ↓ to bring back
+
+function loadReplyHistory() {
+  replyHistory = [];
+  historyPos = -1;
+  historyDraft = "";
+  if (!selectedRoot) return;
+  try {
+    const v = JSON.parse(localStorage.getItem("unire_reply_history_" + selectedRoot) || "[]");
+    if (Array.isArray(v)) replyHistory = v.filter((x) => typeof x === "string" && x).slice(0, REPLY_HISTORY_MAX);
+  } catch (_) { /* not remembered */ }
+}
+
+function rememberReply(text) {
+  historyPos = -1;
+  historyDraft = "";
+  if (!text) return;
+  replyHistory.unshift(text);
+  if (replyHistory.length > REPLY_HISTORY_MAX) replyHistory.length = REPLY_HISTORY_MAX;
+  try {
+    if (selectedRoot) localStorage.setItem("unire_reply_history_" + selectedRoot, JSON.stringify(replyHistory));
+  } catch (_) { /* not remembered */ }
+}
+
+function fillReplyFromHistory() {
+  const box = $("reply-text");
+  box.value = replyHistory[historyPos];
+  box.setSelectionRange(box.value.length, box.value.length);
+  autoGrow();
+}
+
+function historyUp() {
+  if (!replyHistory.length) return false;
+  if (historyPos === -1) {
+    historyDraft = $("reply-text").value;
+    historyPos = 0;
+  } else if (historyPos < replyHistory.length - 1) {
+    historyPos++;
+  }
+  fillReplyFromHistory();
+  return true;
+}
+
+function historyDown() {
+  if (historyPos === -1) return false;
+  historyPos--;
+  if (historyPos === -1) {
+    const box = $("reply-text");
+    box.value = historyDraft;
+    historyDraft = "";
+    box.setSelectionRange(box.value.length, box.value.length);
+    autoGrow();
+  } else {
+    fillReplyFromHistory();
+  }
+  return true;
+}
+
+// ↑ pulls history when the box is empty or the caret is at its very start, so it
+// still moves the caret inside a message being written; while browsing history,
+// both arrows step through it.
+$("reply-text").addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+  const box = $("reply-text");
+  if (e.key === "ArrowUp" && (historyPos >= 0 || box.selectionStart === 0)) {
+    if (historyUp()) e.preventDefault();
+  } else if (e.key === "ArrowDown" && historyPos >= 0) {
+    if (historyDown()) e.preventDefault();
+  }
 });
 
 $("s-stop").addEventListener("click", () => guarded($("s-stop"), async () => {

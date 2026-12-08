@@ -17,6 +17,23 @@ function el(tag, attrs, ...kids) {
   return n;
 }
 
+// A box for a secret (an API key, a token) that the browser must never fill in: a
+// saved website password has no business here. The real value lives in the vault and
+// is never sent back, so the box starts empty and its placeholder says whether one is
+// saved. "autocomplete=off" is ignored for password fields, so: new-password, the
+// password managers' ignore flags, and read-only until the box is used (a browser does
+// not fill a read-only field).
+function secretInput(attrs) {
+  const input = el("input", Object.assign({
+    type: "password", autocomplete: "new-password", spellcheck: "false", autocapitalize: "off",
+    "data-lpignore": "true", "data-1p-ignore": "true", "data-form-type": "other", readonly: "",
+  }, attrs || {}));
+  const unlock = () => input.removeAttribute("readonly");
+  input.addEventListener("focus", unlock);
+  input.addEventListener("pointerdown", unlock);
+  return input;
+}
+
 // ---- icons: small line icons. The markup is fixed text written here, never data. ----
 const ICONS = {
   agents: '<rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 8V5M9 13h.01M15 13h.01M9 16.5h6"/><circle cx="12" cy="4" r="1"/>',
@@ -35,6 +52,11 @@ const ICONS = {
   bell: '<path d="M6 16v-5a6 6 0 0112 0v5l2 2H4z"/><path d="M10 21h4"/>',
   download: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>',
+  eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  eyeOff: '<path d="M3 3l18 18"/><path d="M10.6 5.1A10 10 0 0112 5c6.4 0 10 7 10 7a17 17 0 01-3.2 4M6.5 6.6A17 17 0 002 12s3.6 7 10 7c1.6 0 3-.4 4.3-1"/><path d="M9.9 9.9a3 3 0 004.2 4.2"/>',
+  grip: '<circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/>',
+  up: '<path d="M6 15l6-6 6 6"/>',
+  down: '<path d="M6 9l6 6 6-6"/>',
   zoomIn: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
   zoomOut: '<path d="M4 14h6v6M20 10h-6V4M14 10l-7 7M10 14l-7 7"/>',
   close: '<path d="M18 6L6 18M6 6l12 12"/>',
@@ -310,7 +332,7 @@ async function openServers() {
 }
 
 function serverCard(s) {
-  const tokenInput = el("input", { type: "password", placeholder: "New token", autocomplete: "new-password", spellcheck: "false" });
+  const tokenInput = secretInput({ placeholder: "New token", name: "unire-server-token" });
   const status = el("span", { class: "muted" });
   const testBtn = el("button", {}, "Test");
   const prBtn = el("button", { title: "Check that the token can open and follow pull requests (changes nothing)" }, "Check pull requests");
@@ -593,9 +615,11 @@ $("sb-form").addEventListener("submit", (e) => {
 // host and gives the agent their skills.
 let addonPoll = null;
 let addonServers = [];
+let addonAgentList = []; // the agents an add-on can be chosen for: [{id, label}]
 // keep: re-render without losing ticks the owner has not saved yet.
 function fillAddons(r, keep) {
   const addons = r.addons || [];
+  addonAgentList = r.agentOptions || [];
   const ticked = {};
   if (keep) document.querySelectorAll("[data-addon]").forEach((b) => { ticked[b.dataset.addon] = b.checked; });
   const groups = [];
@@ -606,11 +630,18 @@ function fillAddons(r, keep) {
     const list = addons.filter((a) => (a.source || "") === g);
     if (!list.length) continue;
     if (g) rows.push(el("h3", { class: "addon-group-title" }, g));
-    rows.push(...list.map((a) => addonRow(a, ticked)));
+    rows.push(...list.map((a) => addonRowSafe(a, ticked)));
   }
   if (!rows.length) rows.push(el("p", { class: "muted small" }, "No add-ons yet. Add a source below, for example mistergregg/unire-addons for 3D printing and electronics."));
   $("addon-list").replaceChildren(...rows);
   fillAddonSources(r);
+  fillAddonBuild(r);
+  scheduleAddonPoll(r);
+}
+
+// The line (and build log) under the add-ons that says what chats will run in.
+function fillAddonBuild(r) {
+  const addons = r.addons || [];
   const on = addons.filter((a) => a.enabled).map((a) => a.name);
   const b = r.build;
   let text = "No add-ons: chats run in " + r.base + ".";
@@ -622,14 +653,51 @@ function fillAddons(r, keep) {
   const log = $("addon-log");
   log.hidden = !(b && b.log && b.state !== "ready");
   log.textContent = b && b.log ? b.log.split("\n").slice(-12).join("\n") : "";
+}
+
+// While an image builds or a service starts, look again every few seconds. The look
+// only updates the status lines: it must never rebuild the rows, which would throw
+// away what the owner is typing or has reordered and not saved yet.
+function scheduleAddonPoll(r) {
   clearTimeout(addonPoll);
-  if (b && b.state === "building" && activeSettingsTab === "sandboxes") {
-    addonPoll = setTimeout(() => api("GET", "/api/addons").then((x) => fillAddons(x, true)).catch(() => {}), 5000);
+  const starting = (r.addons || []).some((x) => (x.services || []).some((v) => v.state === "starting"));
+  if (((r.build && r.build.state === "building") || starting) && activeSettingsTab === "sandboxes") {
+    addonPoll = setTimeout(() => api("GET", "/api/addons").then(refreshAddonStatus).catch(() => {}), 5000);
   }
+}
+
+function refreshAddonStatus(r) {
+  const shown = [...document.querySelectorAll("[data-addon]")].map((b) => b.dataset.addon).sort().join(",");
+  const now = (r.addons || []).map((a) => a.id).sort().join(",");
+  if (shown !== now) return fillAddons(r, true); // an add-on came or went: a full redraw is right
+  for (const a of r.addons || []) {
+    const box = document.querySelector('[data-addon-svcs="' + a.id + '"]');
+    if (box) box.replaceWith(addonServices(a));
+  }
+  fillAddonBuild(r);
+  scheduleAddonPoll(r);
 }
 
 // One add-on: tick box, name, summary, size or "skill only", and the install
 // script (it runs as root in the image build) so it can be read before ticking.
+// "Used by": which agents the add-on is for. Every agent gets an add-on that is on
+// unless the owner picks some here (say, only the agents that have no search of their
+// own). Shown for an add-on that is ticked; saved with the tick boxes.
+function addonUsedBy(a, box) {
+  const wrap = el("div", { class: "addon-agents", role: "group", "aria-label": "Agents that use " + a.name });
+  if (!addonAgentList.length) { wrap.hidden = true; return wrap; }
+  const have = new Set(a.agents || []);
+  wrap.append(el("span", { class: "muted small" }, "Used by:"));
+  for (const ag of addonAgentList) {
+    const cb = el("input", { type: "checkbox", "data-addon-agent": a.id, value: ag.id, "aria-label": ag.label + " uses " + a.name });
+    cb.checked = have.has(ag.id);
+    wrap.append(el("label", { class: "addon-agent" }, cb, ag.label));
+  }
+  wrap.hidden = !box.checked;
+  box.addEventListener("change", () => { wrap.hidden = !box.checked; });
+  return wrap;
+}
+
 function addonRow(a, ticked) {
   const box = el("input", { type: "checkbox", id: "addon-on-" + a.id, "data-addon": a.id, "aria-label": a.name });
   box.checked = a.id in ticked ? ticked[a.id] : a.enabled;
@@ -638,10 +706,120 @@ function addonRow(a, ticked) {
   if (a.skillOnly) title.append(el("span", { class: "badge" }, "skill only"));
   const info = el("div", { class: "grow" }, title,
     el("p", { class: "setting-row-desc muted" }, (a.summary || "") + (a.size && !a.skillOnly ? " (" + a.size + ")" : "")));
+  info.append(addonUsedBy(a, box));
   if (a.install) info.append(el("details", { class: "addon-install" }, el("summary", {}, "Install script"), el("pre", {}, a.install)));
+  // What an add-on declares is shown by code that must never take the page down: if its
+  // settings or services cannot be drawn, the row still shows, with the reason.
+  try {
+    if ((a.services || []).length) info.append(addonServices(a));
+    if ((a.settings || []).length) info.append(addonSettings(a));
+  } catch (e) {
+    info.append(el("p", { class: "small addon-broken" }, "Its settings could not be shown: " + (e && e.message ? e.message : e)));
+  }
   return el("div", { class: "setting-row setting-row-inline" },
     el("div", { class: "setting-row-info" }, info),
     el("div", { class: "setting-row-control" }, box));
+}
+
+// What an add-on's services are doing (containers Unire runs for it).
+const SERVICE_TEXT = { starting: "starting", running: "running", failed: "failed", unavailable: "unavailable", off: "not needed with these settings", stopped: "" };
+function addonServices(a) {
+  const rows = (a.services || []).filter((v) => SERVICE_TEXT[v.state]).map((v) => {
+    const line = el("div", { class: "addon-svc svc-" + v.state }, el("span", { class: "svc-dot" }), el("span", {}, v.name + ": " + SERVICE_TEXT[v.state]));
+    if (v.error) line.append(el("span", { class: "muted small" }, " (" + v.error + ")"));
+    return line;
+  });
+  return el("div", { class: "addon-svcs", "data-addon-svcs": a.id }, ...rows);
+}
+
+// The settings an add-on asks for, saved on their own (not with the tick boxes).
+// A secret is never sent back: it shows as saved, and stays unless a new one is typed or removed.
+function addonSettings(a) {
+  const fields = {};
+  const rows = [];
+  const refresh = () => {
+    for (const st of a.settings) {
+      const row = fields[st.key].row;
+      row.hidden = !!(st.show && valueOf(st.show.setting) !== st.show.equals);
+    }
+  };
+  const valueOf = (key) => {
+    const f = fields[key];
+    if (!f) return "";
+    if (f.widget) return f.widget.value();
+    return f.input.type === "checkbox" ? String(f.input.checked) : f.input.value;
+  };
+  for (const st of a.settings) {
+    let input, widget = null;
+    if (st.type === "order") {
+      // A list to put in order and switch on or off; the widget holds its value.
+      widget = orderList(st.options || [], st.labels || {}, st.value, () => refresh());
+      input = widget.node;
+      input.id = "addon-set-" + a.id + "-" + st.key;
+    } else if (st.type === "select") {
+      input = el("select", { id: "addon-set-" + a.id + "-" + st.key }, ...(st.options || []).map((o) => el("option", { value: o }, (st.labels && st.labels[o]) || o)));
+      input.value = st.value;
+    } else if (st.type === "bool") {
+      input = el("input", { type: "checkbox", id: "addon-set-" + a.id + "-" + st.key });
+      input.checked = st.value === "true";
+    } else {
+      const id = "addon-set-" + a.id + "-" + st.key;
+      if (st.type === "secret") {
+        input = secretInput({ id, name: "addon-secret-" + a.id + "-" + st.key, placeholder: st.set ? "saved: leave empty to keep it" : "" });
+      } else {
+        input = el("input", { type: st.type === "number" ? "number" : "text", id, autocomplete: "off", spellcheck: "false" });
+        if (st.type === "number") input.step = "any";
+        input.value = st.value || "";
+      }
+    }
+    input.addEventListener("input", refresh);
+    input.addEventListener("change", refresh);
+    if (!widget) input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save.click(); } });
+    const label = el("label", { class: "label", for: input.id }, st.label);
+    const row = el("div", { class: "addon-field" + (widget ? " addon-field-order" : "") }, label, input);
+    let remove = null;
+    if (st.type === "secret" && st.set) {
+      remove = el("input", { type: "checkbox", id: input.id + "-remove" });
+      row.append(el("label", { class: "muted small addon-remove" }, remove, " remove"));
+    }
+    if (st.help) row.append(el("p", { class: "muted small addon-field-help" }, st.help));
+    fields[st.key] = { input, row, remove, st, widget };
+    rows.push(row);
+  }
+  const save = el("button", { type: "button", class: "small" }, "Save settings");
+  save.addEventListener("click", () => guarded(save, async () => {
+    const values = {}, clear = [];
+    for (const { input, remove, st, widget } of Object.values(fields)) {
+      if (widget) values[st.key] = widget.value();
+      else if (st.type === "secret") {
+        if (remove && remove.checked) clear.push(st.key);
+        else if (input.value) values[st.key] = input.value;
+      } else values[st.key] = input.type === "checkbox" ? String(input.checked) : input.value;
+    }
+    fillAddons(await api("PUT", "/api/addons/" + encodeURIComponent(a.id) + "/settings", { values, clear }), true);
+    banner(a.name + " settings saved.");
+  }));
+  refresh();
+  const box = el("details", { class: "addon-settings" }, el("summary", {}, "Settings"), ...rows, el("div", { class: "addon-settings-actions" }, save));
+  if (a.enabled) box.open = true;
+  return box;
+}
+
+// One add-on that cannot be drawn at all must not blank the others: it gets a plain
+// row that still has its tick box, so it can be turned off.
+function addonRowSafe(a, ticked) {
+  try {
+    return addonRow(a, ticked);
+  } catch (e) {
+    const id = String((a && a.id) || "?");
+    const box = el("input", { type: "checkbox", id: "addon-on-" + id, "data-addon": id, "aria-label": id });
+    box.checked = id in ticked ? ticked[id] : !!(a && a.enabled);
+    return el("div", { class: "setting-row setting-row-inline" },
+      el("div", { class: "setting-row-info" }, el("div", { class: "grow" },
+        el("label", { class: "setting-row-title setting-row-label", for: "addon-on-" + id }, String((a && a.name) || id)),
+        el("p", { class: "small addon-broken" }, "This add-on could not be shown: " + (e && e.message ? e.message : e)))),
+      el("div", { class: "setting-row-control" }, box));
+  }
 }
 
 function fillAddonSources(r) {
@@ -713,7 +891,15 @@ $("addon-form").addEventListener("submit", (e) => {
   e.preventDefault();
   guarded($("addon-submit"), async () => {
     const enabled = [...document.querySelectorAll("[data-addon]")].filter((b) => b.checked).map((b) => b.dataset.addon);
-    fillAddons(await api("PUT", "/api/addons", { enabled }));
+    const agents = {};
+    for (const id of enabled) {
+      const boxes = [...document.querySelectorAll('[data-addon-agent="' + id + '"]')];
+      if (!boxes.length) continue;
+      const picked = boxes.filter((b) => b.checked).map((b) => b.value);
+      if (!picked.length) throw new Error("Pick at least one agent for " + id + ", or untick the add-on.");
+      agents[id] = picked;
+    }
+    fillAddons(await api("PUT", "/api/addons", { enabled, agents }));
     banner(enabled.length ? "Add-ons saved. The image is being prepared; it applies to the next run." : "Add-ons turned off. The next run uses the plain sandbox image.");
   });
 });
@@ -1022,6 +1208,123 @@ function initImageModal() {
 }
 
 initImageModal();
+
+// The pull-request chips and the agent usage chips sit in a sideways row with the
+// scrollbar hidden. A sideways wheel already moves them. Holding the row and
+// dragging does the same for a mouse that only scrolls up and down. A short
+// press still clicks the chip. Touch keeps the browser's own scrolling.
+const DRAG_STRIPS = ".pr-tab-track, .usage-track";
+const DRAG_SLOP = 5;
+let dragStripsReady = false;
+let dragStripFrame = 0;
+
+function markDragStrips() {
+  const apply = () => {
+    for (const track of document.querySelectorAll(DRAG_STRIPS)) {
+      track.classList.toggle("drag-x", track.scrollWidth > track.clientWidth + 1);
+    }
+  };
+  apply();
+  if (dragStripFrame) return;
+  dragStripFrame = requestAnimationFrame(() => {
+    dragStripFrame = 0;
+    apply();
+  });
+}
+
+function initDragStrips() {
+  if (dragStripsReady) return;
+  dragStripsReady = true;
+  let drag = null;
+  let suppressClick = false;
+
+  function endDrag(e) {
+    if (!drag) return;
+    if (e && e.pointerId !== undefined && e.type !== "blur" && e.pointerId !== drag.pointerId) return;
+    const state = drag;
+    drag = null;
+    state.track.classList.remove("dragging");
+    document.documentElement.classList.remove("drag-scrolling");
+    if (state.captured) {
+      try { state.track.releasePointerCapture(state.pointerId); } catch (_) { /* pointer already gone */ }
+    }
+    if (!state.dragged) return;
+    suppressClick = true;
+    setTimeout(() => { suppressClick = false; }, 0);
+    const detail = {};
+    if (e && e.type !== "blur" && e.clientX !== undefined) {
+      detail.x = e.clientX;
+      detail.y = e.clientY;
+    }
+    state.track.dispatchEvent(new CustomEvent("dragscrollend", { bubbles: true, detail }));
+  }
+
+  document.addEventListener("pointerdown", (e) => {
+    if (drag) return;
+    if (e.pointerType === "touch" || e.button !== 0 || e.isPrimary === false) return;
+    const track = e.target.closest && e.target.closest(DRAG_STRIPS);
+    if (!track) return;
+    if (e.target.closest && e.target.closest("input, textarea, select, [contenteditable='true']")) return;
+    if (track.scrollWidth <= track.clientWidth + 1) return;
+    drag = {
+      track,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startScroll: track.scrollLeft,
+      dragged: false,
+      captured: false,
+    };
+  });
+
+  document.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (!drag.dragged) {
+      if (Math.abs(dx) < DRAG_SLOP) {
+        if (Math.abs(dy) >= DRAG_SLOP) drag = null; // went up or down first: not a sideways drag
+        return;
+      }
+      drag.dragged = true;
+      drag.track.classList.add("dragging");
+      document.documentElement.classList.add("drag-scrolling");
+      if (window.getSelection) {
+        const sel = window.getSelection();
+        if (sel && sel.removeAllRanges) sel.removeAllRanges();
+      }
+      try {
+        drag.track.setPointerCapture(e.pointerId);
+        drag.captured = true;
+      } catch (_) { /* synthetic events have nothing to capture */ }
+      drag.track.dispatchEvent(new Event("dragscroll", { bubbles: true }));
+    }
+    drag.track.scrollLeft = drag.startScroll - dx;
+  });
+
+  document.addEventListener("pointerup", endDrag);
+  document.addEventListener("pointercancel", endDrag);
+  window.addEventListener("blur", endDrag);
+
+  // The click that follows a drag would open the chip under the pointer.
+  document.addEventListener("click", (e) => {
+    if (!suppressClick) return;
+    suppressClick = false;
+    if (e.target.closest && e.target.closest(DRAG_STRIPS)) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+
+  document.addEventListener("pointerover", (e) => {
+    const track = e.target.closest && e.target.closest(DRAG_STRIPS);
+    if (!track) return;
+    track.classList.toggle("drag-x", track.scrollWidth > track.clientWidth + 1);
+  });
+  window.addEventListener("resize", markDragStrips);
+}
+
+initDragStrips();
 
 // ---- Resizable and Collapsible Sides ----
 const DEFAULT_LEFT_WIDTH = 270;

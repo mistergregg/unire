@@ -74,6 +74,18 @@ type Config struct {
 	// Automations gives the chat of a scheduled task its extra tools (listing and
 	// merging pull requests). Nil: no chat gets them.
 	Automations Automations
+	// AddonTools gives agents the commands that add-ons declare and answers them
+	// (see package addons, "tools"). Nil: none.
+	AddonTools AddonTools
+}
+
+// AddonTools is the commands of the add-ons that are on.
+type AddonTools interface {
+	// Tools are the commands to give the agent now: those of add-ons the owner
+	// chose it for, whose service is wanted.
+	Tools(agent string) []tools.Tool
+	// Call answers one of them; ok is false when the name is none of them.
+	Call(ctx context.Context, tool, args string) (answer string, ok bool)
 }
 
 // Automations answers the tools of an automation's chat.
@@ -401,7 +413,7 @@ func (m *Manager) run(ctx context.Context, j job) {
 	}
 	wo.Ask = m.askFunc(spec.ID)
 	wo.Resume, wo.Fallback = j.resume, j.fallback
-	wo.Skills = cfg.Skills
+	wo.Skills = workflow.ForAgent(cfg.Skills, spec.Agent)
 	if cfg.Attachments != "" && len(cfg.LiveExts) > 0 {
 		wo.LiveExts = cfg.LiveExts
 		wo.OnLiveFile = m.liveFileSaver(cfg.Attachments, spec.ID)
@@ -466,6 +478,16 @@ func (m *Manager) run(ctx context.Context, j job) {
 	if cfg.RepoAudit != nil {
 		wo.Tools = append(wo.Tools, tools.RepoAudit)
 	}
+	addonTool := map[string]bool{}
+	if cfg.AddonTools != nil {
+		for _, t := range cfg.AddonTools.Tools(spec.Agent) {
+			if addonTool[t.Name] {
+				continue
+			}
+			addonTool[t.Name] = true
+			wo.Tools = append(wo.Tools, t)
+		}
+	}
 	following := false
 	if cfg.Upstream != nil {
 		if rs, ok, _ := m.st.Session(j.root); ok && rs.UpstreamID != "" {
@@ -501,6 +523,11 @@ func (m *Manager) run(ctx context.Context, j job) {
 		if tool == tools.RepoAudit.Name && cfg.RepoAudit != nil {
 			_, refs := m.jobRepos(&j)
 			return cfg.RepoAudit.AuditRepos(ctx, args, refs)
+		}
+		if addonTool[tool] {
+			if answer, ok := cfg.AddonTools.Call(ctx, tool, args); ok {
+				return answer
+			}
 		}
 		if tool == tools.Parent.Name && following {
 			return cfg.Upstream.Latest(ctx, j.root)

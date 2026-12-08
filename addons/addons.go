@@ -37,6 +37,11 @@ type Addon struct {
 	Viewers []Viewer `json:"viewers,omitempty"`
 	// Env is set in the image after the add-on is installed (sorted by key).
 	Env map[string]string `json:"-"`
+	// Settings are what the owner can configure; Services are containers Unire
+	// runs for the add-on (settings.go).
+	Settings []Setting   `json:"-"`
+	Services []Service   `json:"-"`
+	Tools    []AgentTool `json:"-"`
 	// Files is the add-on's folder. Skill is what is copied into the agents'
 	// skills folders (path within the skill -> content), SKILL.md included.
 	Files fs.FS             `json:"-"`
@@ -114,6 +119,10 @@ func Dockerfile(list []Addon) string {
 // image) the same when only they change.
 var notInImage = map[string]bool{"SKILL.md": true, "addon.json": true}
 
+// inServices reports whether p is in the add-on's services folder, whose files
+// are for its containers only (settings.go).
+func inServices(p string) bool { return strings.HasPrefix(p, ServicesDir+"/") }
+
 // Context is the build context for list, as a tar stream for `docker build -`:
 // the Dockerfile and the folder of each add-on with an install.sh. Hash
 // identifies its content, so an image built from it can be tagged and found again.
@@ -139,7 +148,7 @@ func Context(list []Addon) (tarball []byte, hash string, err error) {
 			return nil, "", fmt.Errorf("add-on %s has no files", a.ID)
 		}
 		err := fs.WalkDir(a.Files, ".", func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || notInImage[p] || strings.HasPrefix(p, ViewerDir+"/") {
+			if err != nil || d.IsDir() || notInImage[p] || inServices(p) || strings.HasPrefix(p, ViewerDir+"/") {
 				return err
 			}
 			data, err := fs.ReadFile(a.Files, p)

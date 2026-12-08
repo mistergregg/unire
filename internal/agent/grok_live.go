@@ -90,6 +90,8 @@ type grokLive struct {
 	running    string // promptID Grok says is running, from the queue notification
 	textFor    string // promptID the current assistant text belongs to
 	buf        string // assistant text accumulated for the current turn
+	announced  int    // bytes of buf already covered by a "says:" line
+	said       bool   // the text since announced already has its one activity line
 	step       int
 	failed     bool
 	sawTurn    bool // a prompt has finished (or the run failed)
@@ -482,6 +484,13 @@ func (d *grokLive) finishPrompt(ev *Event, promptID, failure string, result map[
 	if strings.TrimSpace(text) == "" && failure != "" {
 		text = failure
 	}
+	// A short stretch never filled the preview, so it is logged once here.
+	// A long one was already logged when it was clipped, and logging it
+	// again would repeat the start of the reply.
+	tail := text
+	if text == d.buf && d.announced > 0 && d.announced <= len(d.buf) {
+		tail = d.buf[d.announced:]
+	}
 	if strings.TrimSpace(text) != "" {
 		ev.Answer = text
 		ev.Text = text
@@ -495,7 +504,13 @@ func (d *grokLive) finishPrompt(ev *Event, promptID, failure string, result map[
 	d.step++
 	if stop == "refusal" && ev.Progress == "" {
 		ev.Progress = "grok refused the turn"
+	} else if ev.Progress == "" && !d.said {
+		if line, _ := replyPreview(tail); line != "" {
+			ev.Progress = line
+		}
 	}
+	d.said = false
+	d.announced = 0
 }
 
 // onRequest answers something Grok asked, so the turn does not wait forever.
@@ -616,8 +631,10 @@ func (d *grokLive) onUpdate(ev *Event, params map[string]any) {
 		}
 		if d.gap {
 			// Text before and after a tool call arrives as separate messages that
-			// are joined into one reply, so keep them apart.
+			// are joined into one reply, so keep them apart. The next stretch
+			// gets its own activity line.
 			d.gap = false
+			d.said = false
 			if d.buf != "" && !strings.HasSuffix(d.buf, "\n\n") {
 				sep := "\n\n"
 				if strings.HasSuffix(d.buf, "\n") {
@@ -630,15 +647,34 @@ func (d *grokLive) onUpdate(ev *Event, params map[string]any) {
 		ev.Fragment = delta
 		ev.Text = d.buf
 		ev.Step = d.step
-		// The same clipped line repeats once the reply is long, and the log
-		// already hides a repeat, so this does not grow with every token.
-		ev.Progress = "says: " + clip(d.buf, 200)
+		// One line per stretch. The log only hides an identical line, so a
+		// preview that grows by a token was a new line every time: the first
+		// 200 characters of one sentence showed up about a hundred times.
+		// Log it once, when the preview is clipped. Shorter text is logged
+		// when the stretch ends (the next tool, or the end of the turn).
+		if !d.said {
+			if line, settled := replyPreview(d.tail()); settled {
+				ev.Progress = line
+				d.said = true
+			}
+		}
 	case "tool_call":
+		var lines []string
+		if !d.said {
+			if line, _ := replyPreview(d.tail()); line != "" {
+				lines = append(lines, line)
+			}
+		}
 		if d.buf != "" {
 			d.gap = true
+			d.announced = len(d.buf)
+			d.said = true
 		}
 		if p := grokToolLine(upd); p != "" {
-			ev.Progress = p
+			lines = append(lines, p)
+		}
+		if len(lines) > 0 {
+			ev.Progress = strings.Join(lines, "\n")
 		}
 	case "tool_call_update":
 		status, _ := upd["status"].(string)
@@ -650,6 +686,26 @@ func (d *grokLive) onUpdate(ev *Event, params map[string]any) {
 			}
 		}
 	}
+}
+
+// tail is the part of the reply that does not already have an activity line.
+func (d *grokLive) tail() string {
+	if d.announced < 0 || d.announced > len(d.buf) {
+		return d.buf
+	}
+	return d.buf[d.announced:]
+}
+
+// replyPreview is one activity line for text the agent has said. settled is
+// true once the line is clipped to 200 characters, so the rest of that
+// stretch is not logged again.
+func replyPreview(text string) (line string, settled bool) {
+	flat := strings.Join(strings.Fields(text), " ")
+	if flat == "" {
+		return "", false
+	}
+	const n = 200
+	return "says: " + clip(flat, n), len([]rune(flat)) > n
 }
 
 func grokContentText(v any) string {

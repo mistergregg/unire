@@ -16,7 +16,7 @@ import (
 //	                  description, then the instructions
 //	<id>/install.sh   optional: run as root in the image build, with the folder
 //	                  at /opt/unire-addons/<id>
-//	<id>/addon.json   optional: {"name", "summary", "size", "env", "viewers"}
+//	<id>/addon.json   optional: {"name", "summary", "size", "env", "settings", "services", "tools", "viewers"}
 //	<id>/viewer/...   optional: pages that show files in the side panel (viewers.go)
 //	<id>/...          anything else it needs (bin/ is made executable)
 //
@@ -99,7 +99,11 @@ type meta struct {
 	Summary string            `json:"summary"`
 	Size    string            `json:"size"`
 	Env     map[string]string `json:"env"`
-	Viewers []viewerMeta      `json:"viewers"`
+
+	Settings []Setting    `json:"settings"`
+	Services []Service    `json:"services"`
+	Tools    []AgentTool  `json:"tools"`
+	Viewers  []viewerMeta `json:"viewers"`
 }
 
 func loadOne(fsys fs.FS, dir, id, source string) (Addon, error) {
@@ -128,9 +132,13 @@ func loadOne(fsys fs.FS, dir, id, source string) (Addon, error) {
 		return Addon{}, err
 	}
 	a.SkillOnly = a.Install == ""
-	a.Name = firstOf(m.Name, title(skillName), title(id))
-	a.Summary = firstOf(m.Summary, description)
-	a.Size, a.Env = m.Size, m.Env
+	a.Name = cut(firstOf(m.Name, title(skillName), title(id)), 100)
+	a.Summary = cut(firstOf(m.Summary, description), 600)
+	a.Size, a.Env = cut(m.Size, 60), m.Env
+	if err := validateExtras(id, m.Settings, m.Services, m.Tools); err != nil {
+		return Addon{}, fmt.Errorf("addon.json: %v", err)
+	}
+	a.Settings, a.Services, a.Tools = m.Settings, m.Services, m.Tools
 	if a.Viewers, err = loadViewers(sub, m.Viewers); err != nil {
 		return Addon{}, err
 	}
@@ -162,7 +170,7 @@ func skillFiles(sub fs.FS, onlyMarkdown bool) (map[string][]byte, error) {
 			}
 			return nil
 		}
-		if !d.Type().IsRegular() || p == "addon.json" || p == "install.sh" || (onlyMarkdown && path.Ext(p) != ".md") {
+		if !d.Type().IsRegular() || p == "addon.json" || p == "install.sh" || inServices(p) || (onlyMarkdown && path.Ext(p) != ".md") {
 			return nil
 		}
 		b, err := fs.ReadFile(sub, p)
@@ -229,6 +237,14 @@ func title(id string) string {
 		return ""
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// cut shortens text that is shown to the owner, so an add-on cannot fill the screen.
+func cut(s string, max int) string {
+	if r := []rune(s); len(r) > max {
+		return string(r[:max-1]) + "\u2026"
+	}
+	return s
 }
 
 func firstOf(s ...string) string {

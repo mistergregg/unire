@@ -615,25 +615,32 @@ func TestOllamaEndpointConfigModelsAndLaunch(t *testing.T) {
 		t.Fatalf("claude endpoint = %d; want 400", code)
 	}
 
-	// Bad URL is rejected cleanly.
+	// Bad URL or invalid contextWindow is rejected cleanly.
 	if code, _ := e.do("PUT", "/api/agents/ollama/endpoint", map[string]any{"url": "not-a-url"}); code != 400 {
 		t.Fatalf("bad URL = %d; want 400", code)
 	}
+	if code, _ := e.do("PUT", "/api/agents/ollama/endpoint", map[string]any{"url": ollamaSrv.URL, "contextWindow": 64}); code != 400 {
+		t.Fatalf("too small contextWindow = %d; want 400", code)
+	}
+	if code, _ := e.do("PUT", "/api/agents/ollama/endpoint", map[string]any{"url": ollamaSrv.URL, "contextWindow": -1}); code != 400 {
+		t.Fatalf("negative contextWindow = %d; want 400", code)
+	}
 
 	// Save Ollama URL without API key: probes /api/tags and saves models.
-	code, body := e.do("PUT", "/api/agents/ollama/endpoint", map[string]any{"url": ollamaSrv.URL + "/v1"})
+	code, body := e.do("PUT", "/api/agents/ollama/endpoint", map[string]any{"url": ollamaSrv.URL + "/v1", "contextWindow": 65536})
 	if code != 200 {
 		t.Fatalf("PUT endpoint = %d %s", code, body)
 	}
 	var res struct {
-		EndpointURL string   `json:"endpointUrl"`
-		HasAPIKey   bool     `json:"hasApiKey"`
-		Models      []string `json:"models"`
+		EndpointURL   string   `json:"endpointUrl"`
+		HasAPIKey     bool     `json:"hasApiKey"`
+		ContextWindow int      `json:"contextWindow"`
+		Models        []string `json:"models"`
 	}
 	if err := json.Unmarshal([]byte(body), &res); err != nil {
 		t.Fatal(err)
 	}
-	if res.EndpointURL != ollamaSrv.URL || res.HasAPIKey || !slices.Equal(res.Models, []string{"qwen2.5-coder:32b", "llama3.3:70b"}) {
+	if res.EndpointURL != ollamaSrv.URL || res.HasAPIKey || res.ContextWindow != 65536 || !slices.Equal(res.Models, []string{"qwen2.5-coder:32b", "llama3.3:70b"}) {
 		t.Fatalf("unexpected endpoint response: %+v", res)
 	}
 	mu.Lock()
@@ -642,13 +649,13 @@ func TestOllamaEndpointConfigModelsAndLaunch(t *testing.T) {
 	}
 	mu.Unlock()
 
-	// Save an API key, then update URL without re-sending key: key is preserved.
+	// Save an API key, then update URL without re-sending key or contextWindow: both are preserved.
 	code, body = e.do("PUT", "/api/agents/ollama/endpoint", map[string]any{"url": ollamaSrv.URL, "apiKey": "tok-abc"})
-	if code != 200 || !strings.Contains(body, `"hasApiKey":true`) {
+	if code != 200 || !strings.Contains(body, `"hasApiKey":true`) || !strings.Contains(body, `"contextWindow":65536`) {
 		t.Fatalf("PUT with apiKey = %d %s", code, body)
 	}
 	code, body = e.do("PUT", "/api/agents/ollama/endpoint", map[string]any{"url": ollamaSrv.URL + "/"})
-	if code != 200 || !strings.Contains(body, `"hasApiKey":true`) {
+	if code != 200 || !strings.Contains(body, `"hasApiKey":true`) || !strings.Contains(body, `"contextWindow":65536`) {
 		t.Fatalf("PUT keeping apiKey = %d %s", code, body)
 	}
 	mu.Lock()
@@ -674,7 +681,7 @@ func TestOllamaEndpointConfigModelsAndLaunch(t *testing.T) {
 			ollamaView = a
 		}
 	}
-	if ollamaView == nil || ollamaView["loggedIn"] != true || ollamaView["endpointUrl"] != ollamaSrv.URL {
+	if ollamaView == nil || ollamaView["loggedIn"] != true || ollamaView["endpointUrl"] != ollamaSrv.URL || ollamaView["contextWindow"] != float64(65536) {
 		t.Fatalf("unexpected ollama view: %v", ollamaView)
 	}
 	if gotModels, _ := ollamaView["models"].([]any); len(gotModels) != 1 || gotModels[0] != "deepseek-r1:14b" {
@@ -687,13 +694,23 @@ func TestOllamaEndpointConfigModelsAndLaunch(t *testing.T) {
 	}
 	e.srv.sessions.Wait()
 
-	// Clear API key, then delete endpoint altogether.
-	code, body = e.do("PUT", "/api/agents/ollama/endpoint", map[string]any{"url": ollamaSrv.URL, "clearKey": true})
-	if code != 200 || !strings.Contains(body, `"hasApiKey":false`) {
+	// Clear contextWindow explicitly, clear API key, then delete endpoint altogether.
+	code, body = e.do("PUT", "/api/agents/ollama/endpoint", map[string]any{"url": ollamaSrv.URL, "contextWindow": 0})
+	if code != 200 || !strings.Contains(body, `"contextWindow":0`) {
+		t.Fatalf("clear contextWindow = %d %s", code, body)
+	}
+	if ep := e.srv.agentEndpoint("ollama"); ep.ContextWindow != 0 {
+		t.Fatalf("agentEndpoint.ContextWindow = %d; want 0", ep.ContextWindow)
+	}
+	code, body = e.do("PUT", "/api/agents/ollama/endpoint", map[string]any{"url": ollamaSrv.URL, "clearKey": true, "contextWindow": 32768})
+	if code != 200 || !strings.Contains(body, `"hasApiKey":false`) || !strings.Contains(body, `"contextWindow":32768`) {
 		t.Fatalf("clearKey = %d %s", code, body)
 	}
-	if code, body := e.do("DELETE", "/api/agents/ollama/endpoint", nil); code != 200 || !strings.Contains(body, `"endpointUrl":""`) {
+	if code, body := e.do("DELETE", "/api/agents/ollama/endpoint", nil); code != 200 || !strings.Contains(body, `"endpointUrl":""`) || !strings.Contains(body, `"contextWindow":0`) {
 		t.Fatalf("DELETE endpoint = %d %s", code, body)
+	}
+	if ep := e.srv.agentEndpoint("ollama"); ep.ContextWindow != 0 {
+		t.Fatalf("agentEndpoint.ContextWindow after DELETE = %d; want 0", ep.ContextWindow)
 	}
 	if code, _ := e.do("POST", "/api/sessions", map[string]any{"agent": "ollama", "prompt": "hi"}); code != 400 {
 		t.Fatalf("start after DELETE = %d; want 400", code)

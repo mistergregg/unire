@@ -373,6 +373,7 @@ func TestProtectedSessionJoinsNetworkAndRegistersWithProxy(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitRunning(t, st, x.ID)
+	waitRegistered(t, st, x.ID, proxy, "172.30.0.9")
 
 	// The sandbox at 172.30.0.9 is known to the proxy with this session's
 	// policy: the LAN git server and the allowed database are reachable, the
@@ -413,12 +414,30 @@ func waitRunning(t *testing.T, st *store.Store, id string) {
 	t.Helper()
 	for i := 0; i < 300; i++ {
 		if s, _, _ := st.Session(id); s.Status == store.StatusRunning {
-			time.Sleep(50 * time.Millisecond) // let the sandbox start and register
+			time.Sleep(50 * time.Millisecond) // the run continues after the status flips
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("session never started running")
+}
+
+// waitRegistered waits until the proxy knows the sandbox. The session is
+// marked running before the sandbox starts, so a fixed pause after that
+// races the registration (it lost under go test -race).
+func waitRegistered(t *testing.T, st *store.Store, id string, proxy *egress.Proxy, ip string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, ok := proxy.Policy(ip); ok {
+			return
+		}
+		if s, _, _ := st.Session(id); store.Finished(s.Status) {
+			t.Fatalf("session ended (%s) before the sandbox was registered:\n%s", s.Status, logText(st, id))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("sandbox %s was never registered:\n%s", ip, logText(st, id))
 }
 
 // ---- memory ----
@@ -563,6 +582,7 @@ func TestAgentOnlyModeStillHonoursAllowedAddresses(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitRunning(t, st, x.ID)
+	waitRegistered(t, st, x.ID, proxy, "172.30.0.9")
 	for _, c := range []struct {
 		host string
 		ip   string
@@ -618,6 +638,7 @@ func TestOllamaEndpointAllowedInProtectedModesAndRequiresConfig(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 	waitRunning(t, st, x.ID)
+	waitRegistered(t, st, x.ID, proxy, "172.30.0.9")
 	for _, c := range []struct {
 		host string
 		ip   string

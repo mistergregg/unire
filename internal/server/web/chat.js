@@ -487,6 +487,44 @@ function renderAnswer(t) {
   t.answer.replaceChildren(el("div", { class: "md" }, renderMarkdown(t.text)));
 }
 
+// The body of a "says:" activity line, or null when the line is something else.
+function saysBody(text) {
+  return typeof text === "string" && text.startsWith("says: ") ? text.slice(6) : null;
+}
+
+// Grok used to log one "says:" line per token, each a little longer than the
+// last. Those are one sentence. "I" is not swallowed by a later "It failed".
+function sameSays(a, b) {
+  if (a.endsWith("…")) a = a.slice(0, -1);
+  if (b.endsWith("…")) b = b.slice(0, -1);
+  if (!a || !b) return false;
+  const longer = a.length >= b.length ? a : b;
+  const shorter = a.length >= b.length ? b : a;
+  if (!longer.startsWith(shorter)) return false;
+  if (shorter.length >= 8) return true;
+  const extra = longer.slice(shorter.length);
+  if (extra.length > 16) return false;
+  // The rest of the current word, or exactly one more word.
+  if (extra[0] === " " || extra[0] === "\n") return !/[\s]/.test(extra.slice(1));
+  return !/[\s]/.test(extra);
+}
+
+// If this event is the same sentence growing, update the line already on
+// screen and report the text to show. Otherwise return "".
+function absorbSays(t, frag, e) {
+  const next = saysBody(e.text);
+  if (e.kind !== "log" || next == null) return "";
+  const last = (frag && frag.lastChild) || t.steps.lastElementChild;
+  if (!last || last.dataset.says !== "1") return "";
+  const prev = saysBody(last.dataset.raw || "");
+  if (!prev || !sameSays(prev, next)) return "";
+  const raw = next.length >= prev.length ? e.text : last.dataset.raw;
+  last.dataset.raw = raw;
+  const text = formatLocalResets(raw, e.ts);
+  last.textContent = "· " + text;
+  return text;
+}
+
 function addEvents(t, events, skipRender) {
   let textChanged = false;
   let stepsFrag = null;
@@ -516,8 +554,18 @@ function addEvents(t, events, skipRender) {
     }
     if (e.kind === "steerstate") { steerState(t, e); continue; }
     if (e.kind === "prtitle" || e.kind === "prbody") continue; // what the agent suggests for a pull request, used when you are asked
+    const grown = absorbSays(t, stepsFrag, e);
+    if (grown) {
+      t.lastStep = grown;
+      continue;
+    }
     if (!stepsFrag) stepsFrag = document.createDocumentFragment();
-    stepsFrag.append(logLine(e));
+    const line = logLine(e);
+    if (e.kind === "log" && saysBody(e.text) != null) {
+      line.dataset.says = "1";
+      line.dataset.raw = e.text;
+    }
+    stepsFrag.append(line);
     t.count++;
     if (e.kind === "log") t.lastStep = formatLocalResets(e.text, e.ts);
     if (e.kind === "blocked") { t.activity.open = true; t.needsLook = true; } // something needs the owner's attention

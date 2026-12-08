@@ -177,6 +177,7 @@ function show(name) {
   if (name === "sessions") setViewHash("");
   else if (name !== "auth" && name !== "session" && name !== "repomem" && name !== "settings" && name !== "health" && name !== "task") setViewHash(name);
   if (name === "sessions" || name === "auth") window.scrollTo(0, 0);
+  if (name === "session") measureChatHead();
   if ((name === "new" || name === "session") && typeof refreshUsage === "function") refreshUsage();
 }
 
@@ -198,6 +199,15 @@ function measureTop() {
 }
 measureTop();
 if (topBar && window.ResizeObserver) new ResizeObserver(measureTop).observe(topBar);
+
+// Mobile fixed chat-head height so #view-session reserves its exact space.
+const chatHead = document.querySelector("#view-session .chat-head");
+function measureChatHead() {
+  if (!chatHead) return;
+  const h = chatHead.offsetHeight;
+  if (h > 0) document.documentElement.style.setProperty("--chat-head-h", h + "px");
+}
+if (chatHead && window.ResizeObserver) new ResizeObserver(measureChatHead).observe(chatHead);
 
 let setupMode = false;
 function showAuth(needsLogin) {

@@ -285,6 +285,17 @@ a.side-item { color: inherit; text-decoration: none; }
 .side-viewer-body { margin-top: 8px; overflow: auto; max-height: calc(100vh - var(--top-h) - 180px); }
 .side-viewer-body pre.log { margin: 0; font-size: 12px; line-height: 1.45; border-radius: 6px; }
 .side-viewer-body img { max-width: 100%; height: auto; border-radius: 6px; border: 1px solid var(--line); }
+/* Live files (web/viewers.js): an add-on viewer fills the panel; CSV is a table. */
+.side-viewer-body .addon-viewer-frame { display: block; width: 100%; height: calc(100vh - var(--top-h) - 190px); min-height: 320px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.side-viewer-actions .live-sub { margin-right: 6px; white-space: nowrap; }
+.viewer-problem { margin-bottom: 6px; }
+.live-card .live-card-row { display: flex; align-items: center; gap: 4px; padding: 6px 10px; min-width: 0; }
+.live-card .live-card-row .share-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.live-card .live-card-row .actions { margin-left: auto; }
+.live-csv-wrap { overflow: auto; }
+.live-csv { border-collapse: collapse; font-size: 12px; }
+.live-csv th, .live-csv td { border: 1px solid var(--line); padding: 3px 6px; text-align: left; white-space: nowrap; }
+.live-csv th { position: sticky; top: 0; background: var(--panel, var(--bg)); }
 
 /* Side PRs list */
 .side-prs-list { display: flex; flex-direction: column; gap: 8px; }

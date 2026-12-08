@@ -57,6 +57,9 @@ type Server struct {
 	store   *store.Store
 	vault   *vault.Vault
 
+	// viewerKey is in the address of add-on viewer files (see viewers_api.go).
+	viewerKey string
+
 	sessions      *sessions.Manager
 	pulls         *pulls.Service
 	keep          keepTries // pull requests being brought up to date with their base
@@ -154,7 +157,7 @@ func NewWithEgress(dataDir string, rf RunnerFactory, proxy *egress.Proxy, info e
 		return nil, err
 	}
 	bgCtx, bgCancel := context.WithCancel(context.Background())
-	s := &Server{dataDir: dataDir, store: st, vault: v, runnerFactory: rf, egressProxy: proxy, egressInfo: info,
+	s := &Server{viewerKey: newViewerKey(), dataDir: dataDir, store: st, vault: v, runnerFactory: rf, egressProxy: proxy, egressInfo: info,
 		terminalFor: dockerTerminal, signins: statusCache{m: map[string]statusEntry{}}, failures: map[string]failure{}, now: time.Now,
 		bgCtx: bgCtx, bgCancel: bgCancel,
 		usage:  usageProbes{last: map[string]time.Time{}, busy: map[string]bool{}, note: map[string]string{}},
@@ -295,6 +298,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/sessions/{id}/stop", s.auth(s.stopSession))
 	mux.HandleFunc("DELETE /api/sessions/{id}", s.auth(s.deleteSession))
 
+	mux.HandleFunc("GET /api/viewers", s.auth(s.listViewers))
+	mux.HandleFunc("GET /addon-viewers/{key}/{addon}/{file...}", s.viewerFile)
 	mux.HandleFunc("GET /api/types", s.auth(s.types))
 	mux.HandleFunc("GET /api/servers", s.auth(s.listServers))
 	mux.HandleFunc("POST /api/servers", s.auth(s.addServer))
@@ -331,11 +336,14 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		csp := "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"
+		// Add-on viewers are frames of this server (viewers_api.go), previews of their own ports.
+		frames := "'self'"
 		if s.previews != nil && s.previews.hub != nil {
 			if src := previewFrameSource(r); src != "" {
-				csp += "; frame-src 'self' " + src
+				frames += " " + src
 			}
 		}
+		csp += "; frame-src " + frames
 		h.Set("Content-Security-Policy", csp)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")

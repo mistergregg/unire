@@ -7,6 +7,8 @@ Each coding session runs in a sandbox container. The agent inside works unattend
 - Sandboxes are attached to a Docker network named `unire-sandbox` that has **no route out**. A sandbox cannot reach the internet, your LAN, or the Docker host directly.
 - The only way out is Unire's built-in filtering proxy, reached as `unire-egress:3128` (the sandbox's `HTTP_PROXY` and `HTTPS_PROXY` point at it). The proxy sees which sandbox is calling by its address on that network and applies that session's policy.
 - For each connection the proxy resolves the destination itself and connects to an address the policy allows. It connects to the checked address, not the name, so a name cannot resolve differently the second time.
+- Java does not read those variables, so the sandbox also sets `JAVA_TOOL_OPTIONS` with the JVM's own proxy properties: Maven, Gradle and every other JVM program use the proxy too (a JVM prints "Picked up JAVA_TOOL_OPTIONS" on stderr when it starts).
+- Add-ons can use the proxy to give the sandbox a repository that needs a login without the login entering the sandbox: see the gateway in [addon-settings.md](addon-settings.md).
 - Git, npm, pip, curl and Claude Code all use the proxy settings. Anything that ignores them (raw sockets, SSH, database clients) simply has no route and fails with "Network is unreachable".
 - Blocked and first-time connections appear in the session log. A blocked one has an **Allow** button that adds the address to your allowed list for future sessions.
 

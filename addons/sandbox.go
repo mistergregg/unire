@@ -134,9 +134,13 @@ type SandboxWanted struct {
 // values of the settings now. A file that cannot be written (a value with
 // characters that would break it) is left out and named in problems.
 func (a Addon) SandboxSetup(value func(key string) string) (env map[string]string, files []SandboxWanted, problems []string) {
+	gateway := a.GatewayInUse(value)
 	get := func(name string) (string, bool) {
 		if _, ok := a.Setting(name); !ok {
 			return "", false
+		}
+		if gateway && name == a.Gateway.URL {
+			return GatewayURL(a.ID), true // the sandbox never gets the login, so it asks Unire
 		}
 		return value(name), true
 	}

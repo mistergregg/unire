@@ -104,6 +104,7 @@ type meta struct {
 	Services []Service    `json:"services"`
 	Tools    []AgentTool  `json:"tools"`
 	Sandbox  SandboxSpec  `json:"sandbox"`
+	Gateway  *GatewaySpec `json:"gateway"`
 	Viewers  []viewerMeta `json:"viewers"`
 }
 
@@ -151,6 +152,10 @@ func loadOne(fsys fs.FS, dir, id, source string) (Addon, error) {
 		return Addon{}, err
 	}
 	a.Sandbox = m.Sandbox
+	if err := validateGateway(m.Gateway, byKey); err != nil {
+		return Addon{}, fmt.Errorf("addon.json: %v", err)
+	}
+	a.Gateway = m.Gateway
 	if a.Viewers, err = loadViewers(sub, m.Viewers); err != nil {
 		return Addon{}, err
 	}

@@ -27,7 +27,7 @@ An add-on can ask the owner for **settings** and can run **services** (container
 
 ## Settings
 
-Shown under the add-on in Settings, Sandboxes & Network, with their own **Save settings** button (they are saved separately from the tick boxes and apply at once).
+Shown under the add-on in Settings, Add-ons, with their own **Save settings** button (they are saved separately from the tick boxes and apply at once).
 
 | Field | |
 |---|---|
@@ -38,6 +38,8 @@ Shown under the add-on in Settings, Sandboxes & Network, with their own **Save s
 | `options`, `labels` | for a `select` or an `order`: the choices, and optionally the text shown for each (`{"id": "Text"}`) |
 | `help` | one line under the field |
 | `show` | `{"setting", "equals"}`: show the field only while another setting has that value |
+| `build` | `true`: the value is part of the image (see Build settings) |
+| `within` | for a `select`: the name of an `order` setting; the value must be one switched on there |
 
 - **`order`** is a list of the options in the order they are tried, each on or off: the owner drags a row by its handle (or uses the arrows) and closes the eye on one to skip it. Its value is the option ids in order, comma separated, an id that is off with a leading `!`: `local,!web`. An option left out is off, at the end. The add-on reads it however it likes (a service gets it as an environment variable).
 - Plain values are kept in the settings table as `addon_<id>_<key>`. A **secret** is kept in the vault as `addon.<id>.<key>`, is never sent back to the browser (Settings shows "saved"), stays when a save leaves the field empty, and is removed with the **remove** box. A very long add-on id can make that name too long; the add-on is then skipped with a reason.
@@ -45,6 +47,29 @@ Shown under the add-on in Settings, Sandboxes & Network, with their own **Save s
 - At most 30 settings and 2000 characters per value.
 - API: `GET /api/addons` lists them (`settings`, with `value`, or `set` for a secret); `PUT /api/addons/<id>/settings` with `{"values": {key: value}, "clear": [secret keys]}`.
 - Server code reads a value with `Server.addonValue` (`internal/server/addon_settings.go`).
+
+## Build settings
+
+A setting with `"build": true` is read when the image is built: `install.sh` gets it as the environment variable `UNIRE_<KEY>` (upper case, dashes become underscores), for example `UNIRE_JDKS='jdk17,!jdk21'`. The value is part of the image's hash, so changing it builds the image again (and an unchanged value does not). Only a `select`, `order`, `bool` or `number` can be a build setting, so nothing typed freely reaches the build. A build setting with no value and no default is not passed. Saving settings starts the build when one changed.
+
+`within` ties a select to an order: the Java add-on lets the owner pick which JDKs to install (an `order`, each on or off) and a default JDK (a `select` with `"within": "jdks"`). Settings only offers the switched-on options, and a save that picks an off one is refused.
+
+## Sandbox
+
+`"sandbox"` sets up every chat's sandbox from the settings, without building the image again; it applies from the next turn of any chat.
+
+```json
+"sandbox": {
+  "env": {"JAVA_HOME": "/opt/jdk/${default-jdk}"},
+  "files": [{"to": "~/.m2/settings.xml", "from": "sandbox/settings.xml", "if": "mirror-url"}]
+}
+```
+
+- **`env`** is set for the agent's commands. Values may use `${key}`.
+- **`files`** are written into the home folder (`to` is `~/` and a clean path) from the add-on's `sandbox/` folder, with `${key}` filled in. A file is written while the setting named by `if` has a value, and removed when it does not (no `if`: always written).
+- A file must contain the text `unire-managed`. Unire only replaces or removes a file that has it, so a file the owner made at the same path is never touched.
+- A secret cannot be used (the sandbox is where the agent runs; keep keys in a service). A value with characters that could break a file (`< > & " ' ` + "`" + ` $ \` or a line break) is not written into one: the file is left out and the reason logged.
+- `sandbox/` is not part of the image or the agent's skill.
 
 ## Services
 

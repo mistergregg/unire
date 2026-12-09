@@ -42,6 +42,11 @@ type Addon struct {
 	Settings []Setting   `json:"-"`
 	Services []Service   `json:"-"`
 	Tools    []AgentTool `json:"-"`
+	// Sandbox is what the add-on sets up in every chat's sandbox from its settings.
+	Sandbox SandboxSpec `json:"-"`
+	// BuildValues are the values of its build settings (key -> value), set by the
+	// server before the image is built; they are part of the image's hash.
+	BuildValues map[string]string `json:"-"`
 	// Files is the add-on's folder. Skill is what is copied into the agents'
 	// skills folders (path within the skill -> content), SKILL.md included.
 	Files fs.FS             `json:"-"`
@@ -99,7 +104,7 @@ func Dockerfile(list []Addon) string {
 	var ids []string
 	for _, a := range list {
 		ids = append(ids, a.ID)
-		fmt.Fprintf(&b, "\n# add-on %s\nCOPY %s /opt/unire-addons/%s\nRUN sh /opt/unire-addons/%s/install.sh\n", a.ID, a.ID, a.ID, a.ID)
+		fmt.Fprintf(&b, "\n# add-on %s\nCOPY %s /opt/unire-addons/%s\nRUN %ssh /opt/unire-addons/%s/install.sh\n", a.ID, a.ID, a.ID, buildPrefix(a), a.ID)
 		keys := make([]string, 0, len(a.Env))
 		for k := range a.Env {
 			keys = append(keys, k)
@@ -110,6 +115,22 @@ func Dockerfile(list []Addon) string {
 		}
 	}
 	fmt.Fprintf(&b, "\nUSER node\nLABEL unire.addons=%q\n", strings.Join(ids, ","))
+	return b.String()
+}
+
+// buildPrefix is the VAR='value' words in front of install.sh for the add-on's
+// build settings (sorted). Values are single-quoted; a build setting is only a
+// select, order, bool or number, so they hold nothing a shell would act on.
+func buildPrefix(a Addon) string {
+	keys := make([]string, 0, len(a.BuildValues))
+	for k := range a.BuildValues {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		fmt.Fprintf(&b, "%s='%s' ", BuildEnvName(k), strings.ReplaceAll(a.BuildValues[k], "'", ""))
+	}
 	return b.String()
 }
 
@@ -148,7 +169,7 @@ func Context(list []Addon) (tarball []byte, hash string, err error) {
 			return nil, "", fmt.Errorf("add-on %s has no files", a.ID)
 		}
 		err := fs.WalkDir(a.Files, ".", func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || notInImage[p] || inServices(p) || strings.HasPrefix(p, ViewerDir+"/") {
+			if err != nil || d.IsDir() || notInImage[p] || inServices(p) || inSandboxDir(p) || strings.HasPrefix(p, ViewerDir+"/") {
 				return err
 			}
 			data, err := fs.ReadFile(a.Files, p)

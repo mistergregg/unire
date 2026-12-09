@@ -54,6 +54,11 @@ type Options struct {
 	// before the agent starts (see skills.go). Nothing about them is added to
 	// the prompt.
 	Skills []Skill
+	// SandboxEnv and SandboxFiles are what add-ons set up in the sandbox from
+	// their settings (see sandbox.go): environment for the agent's commands, and
+	// files in the home folder.
+	SandboxEnv   map[string]string
+	SandboxFiles []SandboxFile
 	// Ask shows the agent's questions to the owner (the ask tool). AskPoll is how
 	// often the sandbox is checked for new ones; zero means two seconds.
 	Ask     AskFunc
@@ -200,12 +205,18 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 	if spec.Model != "" {
 		adapter = adapter.WithModel(spec.Model) // used by the one-shot commands and the live start
 	}
-	var agentEnv map[string]string
+	agentEnv := map[string]string{}
+	for k, v := range opt.SandboxEnv {
+		agentEnv[k] = v
+	}
 	if ea, ok := adapter.(agent.EndpointAdapter); ok {
 		adapter = ea.WithEndpoint(opt.AgentEndpoint)
-		if env := adapter.(agent.EndpointAdapter).ExecEnv(); len(env) > 0 {
-			agentEnv = env
+		for k, v := range adapter.(agent.EndpointAdapter).ExecEnv() {
+			agentEnv[k] = v
 		}
+	}
+	if len(agentEnv) == 0 {
+		agentEnv = nil
 	}
 	ref := newRef()
 	if _, err := adapter.Command(spec.Prompt, spec.Mode, ref); err != nil {
@@ -317,6 +328,7 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 		prompt += "\n\n---\n\n" + opt.Guide
 	}
 	w.installSkills(ctx, opt.Skills)
+	w.installSandboxFiles(ctx, opt.SandboxFiles)
 	// The prompt for a fresh conversation, if the saved one cannot be carried on, gets the
 	// same memory, tools and note on where the code is.
 	if fb := opt.Fallback; fb != "" {

@@ -103,6 +103,7 @@ type meta struct {
 	Settings []Setting    `json:"settings"`
 	Services []Service    `json:"services"`
 	Tools    []AgentTool  `json:"tools"`
+	Sandbox  SandboxSpec  `json:"sandbox"`
 	Viewers  []viewerMeta `json:"viewers"`
 }
 
@@ -139,6 +140,17 @@ func loadOne(fsys fs.FS, dir, id, source string) (Addon, error) {
 		return Addon{}, fmt.Errorf("addon.json: %v", err)
 	}
 	a.Settings, a.Services, a.Tools = m.Settings, m.Services, m.Tools
+	byKey := map[string]Setting{}
+	for _, st := range m.Settings {
+		byKey[st.Key] = st
+	}
+	if err := validateSandbox(m.Sandbox, byKey); err != nil {
+		return Addon{}, fmt.Errorf("addon.json: %v", err)
+	}
+	if err := loadSandboxFiles(sub, &m.Sandbox); err != nil {
+		return Addon{}, err
+	}
+	a.Sandbox = m.Sandbox
 	if a.Viewers, err = loadViewers(sub, m.Viewers); err != nil {
 		return Addon{}, err
 	}
@@ -170,7 +182,7 @@ func skillFiles(sub fs.FS, onlyMarkdown bool) (map[string][]byte, error) {
 			}
 			return nil
 		}
-		if !d.Type().IsRegular() || p == "addon.json" || p == "install.sh" || inServices(p) || (onlyMarkdown && path.Ext(p) != ".md") {
+		if !d.Type().IsRegular() || p == "addon.json" || p == "install.sh" || inServices(p) || inSandboxDir(p) || (onlyMarkdown && path.Ext(p) != ".md") {
 			return nil
 		}
 		b, err := fs.ReadFile(sub, p)

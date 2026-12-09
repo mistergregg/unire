@@ -57,6 +57,28 @@ type Proxy struct {
 	byIP     map[string]*registration
 	resolver *net.Resolver
 	dialer   net.Dialer
+	// gateways answers plain http:// requests to a virtual host name (see SetGateway).
+	gateways map[string]http.Handler
+}
+
+// SetGateway makes requests through the proxy to the plain http:// host name
+// answered by h instead of being forwarded: Unire serves them itself. A sandbox
+// can only reach a gateway through the proxy, and only a registered sandbox gets
+// that far. An add-on uses it to give the sandbox a repository that needs a login
+// without the login ever being in the sandbox.
+func (p *Proxy) SetGateway(host string, h http.Handler) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.gateways == nil {
+		p.gateways = map[string]http.Handler{}
+	}
+	p.gateways[strings.ToLower(host)] = h
+}
+
+func (p *Proxy) gateway(host string) http.Handler {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.gateways[strings.ToLower(host)]
 }
 
 // NewProxy returns a proxy with no sandboxes registered.
@@ -247,6 +269,10 @@ var hopHeaders = []string{"Connection", "Proxy-Connection", "Proxy-Authenticate"
 func (p *Proxy) forward(w http.ResponseWriter, req *http.Request, r *registration) {
 	if !req.URL.IsAbs() || req.URL.Scheme != "http" {
 		http.Error(w, "Unire proxy: only absolute http:// requests and CONNECT are supported", http.StatusBadRequest)
+		return
+	}
+	if h := p.gateway(req.URL.Hostname()); h != nil && req.URL.Port() == "" {
+		h.ServeHTTP(w, req)
 		return
 	}
 	out := req.Clone(req.Context())

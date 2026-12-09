@@ -204,3 +204,34 @@ func TestPlainRequestsWithoutProxyFormAreRejected(t *testing.T) {
 		t.Errorf("got %d, want 400", resp.StatusCode)
 	}
 }
+
+func TestAGatewayHostIsAnsweredByUnireAndOnlyForSandboxes(t *testing.T) {
+	p := NewProxy()
+	p.SetGateway("unire-artifacts", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("gw:" + r.URL.Path))
+	}))
+	req := httptest.NewRequest("GET", "http://unire-artifacts/demo/x", nil)
+	req.RemoteAddr = "10.9.9.9:1234"
+	rec := httptest.NewRecorder()
+	p.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("an unregistered client reached the gateway: %d", rec.Code)
+	}
+	p.Register("10.9.9.9", Policy{Mode: ModeInternet}, nil, nil)
+	rec = httptest.NewRecorder()
+	p.Handler().ServeHTTP(rec, req)
+	if rec.Body.String() != "gw:/demo/x" {
+		t.Fatalf("gateway answer = %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestJavaGoesThroughTheProxyToo(t *testing.T) {
+	env := Info{ProxyURL: "http://unire-egress:3128"}.ProxyEnv()
+	o := env["JAVA_TOOL_OPTIONS"]
+	if !strings.Contains(o, "-Dhttps.proxyHost=unire-egress") || !strings.Contains(o, "-Dhttps.proxyPort=3128") {
+		t.Errorf("JAVA_TOOL_OPTIONS = %q", o)
+	}
+	if _, ok := (Info{}).ProxyEnv()["JAVA_TOOL_OPTIONS"]; ok {
+		t.Error("no proxy address, but Java options were set")
+	}
+}

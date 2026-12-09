@@ -72,3 +72,33 @@ func TestSandboxRejectsSecretAndBadPath(t *testing.T) {
 		}
 	}
 }
+
+func TestGatewayManifestRules(t *testing.T) {
+	good := `{"settings":[{"key":"u","label":"U","type":"url"},{"key":"n","label":"N","type":"text"},{"key":"p","label":"P","type":"secret"}],"gateway":{"url":"u","user":"n","password":"p"}}`
+	for body, ok := range map[string]bool{
+		good: true,
+		`{"settings":[{"key":"u","label":"U","type":"url"}],"gateway":{"url":"u"}}`:                                                      false, // no login settings
+		`{"settings":[{"key":"u","label":"U","type":"url"}],"gateway":{"url":"nope","user":"u"}}`:                                        false,
+		`{"settings":[{"key":"u","label":"U","type":"url"},{"key":"p","label":"P","type":"text"}],"gateway":{"url":"u","password":"p"}}`: false, // a password must be a secret
+	} {
+		fsys := javaFS()
+		fsys["j/addon.json"] = &fstest.MapFile{Data: []byte(body)}
+		delete(fsys, "j/sandbox/settings.xml")
+		if list, _ := Load(fsys, "j"); (len(list) == 1) != ok {
+			t.Errorf("%s: loaded=%v want %v", body, len(list) == 1, ok)
+		}
+	}
+	fsys := javaFS()
+	fsys["j/addon.json"] = &fstest.MapFile{Data: []byte(good[:len(good)-1] + `,"sandbox":{"env":{"R":"${u}"}}}`)}
+	delete(fsys, "j/sandbox/settings.xml")
+	list, _ := Load(fsys, "j")
+	a := list[0]
+	vals := map[string]string{"u": "https://r.example/m/"}
+	if env, _, _ := a.SandboxSetup(func(k string) string { return vals[k] }); env["R"] != "https://r.example/m/" {
+		t.Errorf("no login: %v", env)
+	}
+	vals["p"] = "x"
+	if env, _, _ := a.SandboxSetup(func(k string) string { return vals[k] }); env["R"] != "http://unire-artifacts/j/" {
+		t.Errorf("with a login: %v", env)
+	}
+}

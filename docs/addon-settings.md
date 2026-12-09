@@ -71,6 +71,22 @@ A setting with `"build": true` is read when the image is built: `install.sh` get
 - A secret cannot be used (the sandbox is where the agent runs; keep keys in a service). A value with characters that could break a file (`< > & " ' ` + "`" + ` $ \` or a line break) is not written into one: the file is left out and the reason logged.
 - `sandbox/` is not part of the image or the agent's skill.
 
+## Gateway (a repository that needs a login)
+
+`"gateway"` lets the sandbox use a web repository (an artifact repository, a package index) that needs a login, without the login being in the sandbox. It names three settings: the repository's address (a `url`), a user (a `text`) and a password (a `secret`); the user or the password may be left out.
+
+```json
+"gateway": {"url": "mirror-url", "user": "mirror-user", "password": "mirror-password"}
+```
+
+- While the owner has saved a user or a password, `${mirror-url}` in the add-on's `sandbox` env and files is the gateway's address, `http://unire-artifacts/<add-on id>/`, instead of the real one. Without a login nothing changes: the sandbox gets the real address and reaches it through the network proxy as before.
+- The sandbox calls that name through the network proxy (the only way out of a sandbox). The proxy answers it itself, only for a registered sandbox (`Proxy.SetGateway`, `internal/egress/proxy.go`), and Unire fetches the same path below the real address with the login added (`internal/server/addon_gateway.go`). The login is read when each request comes, so a change applies at once, and it never reaches the sandbox, its environment, its files or the logs.
+- Only `GET` and `HEAD` are served, a path with `..` is refused, redirects are followed (Go drops the login when one goes to another host), and a `401` or `403` from the repository is reported as "refused the login" instead of passing its answer on.
+- A login is never sent over plain `http://` except to the owner's own network (a private or loopback address, or a name with no dot or ending `.local`, `.lan`, `.internal`).
+- It needs network protection (Internet only or Agent only). In Full access a sandbox has no proxy and cannot reach the gateway.
+- The repository must use links relative to itself in what it serves (Maven repositories, and the usual PyPI-style indexes of Artifactory, Nexus and devpi, do): an absolute link to the real host would be fetched directly, without the login.
+- The Java and Python add-ons in `unire-addons` use it.
+
 ## Services
 
 A service runs while its add-on is on **and** its `when` holds (no `when`: always). Unire needs Docker for this; without it the service shows **unavailable** and the add-on's other rules (such as an external address) still work.

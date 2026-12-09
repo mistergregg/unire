@@ -4,7 +4,9 @@
 //   unire-lsp def     <file>:<line>[:<col>] [name]   where the symbol is defined
 //   unire-lsp symbols <file>                          the symbols a file declares
 // Lines and columns start at 1. Give a name instead of a column to find it on that
-// line. Go files use gopls; .ts/.tsx/.js/.jsx use typescript-language-server.
+// line. Go files use gopls; .ts/.tsx/.js/.jsx use typescript-language-server; .py uses
+// pyright-langserver and .java uses jdtls (both come with the python and java add-ons;
+// the first call on a Java project waits for jdtls to import it, which can take minutes).
 'use strict';
 const { spawn } = require('child_process');
 const fs = require('fs');
@@ -24,6 +26,9 @@ const servers = {
   '.tsx': { argv: ['typescript-language-server', '--stdio'], id: 'typescriptreact' },
   '.js': { argv: ['typescript-language-server', '--stdio'], id: 'javascript' },
   '.jsx': { argv: ['typescript-language-server', '--stdio'], id: 'javascriptreact' },
+  '.py': { argv: ['pyright-langserver', '--stdio'], id: 'python' },
+  '.pyi': { argv: ['pyright-langserver', '--stdio'], id: 'python' },
+  '.java': { argv: ['jdtls'], id: 'java', slow: true },
 };
 const srv = servers[ext];
 if (!srv) { console.error('unire-lsp: no language server for ' + ext); process.exit(1); }
@@ -46,11 +51,20 @@ if (cmd !== 'symbols') {
   }
 }
 
-// Find the project root: the nearest folder above the file with go.mod or package.json.
+// Find the project root: the nearest folder above the file with a project file.
+const markers = ['go.mod', 'package.json', 'pyproject.toml', 'setup.py', 'setup.cfg', 'pyrightconfig.json', 'requirements.txt',
+  'pom.xml', 'build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts'];
+const javaMarkers = markers.slice(-5);
+const has = (d, list) => list.some(m => fs.existsSync(path.join(d, m)));
 let root = path.dirname(file);
 for (let d = root; ; d = path.dirname(d)) {
-  if (fs.existsSync(path.join(d, 'go.mod')) || fs.existsSync(path.join(d, 'package.json'))) { root = d; break; }
+  if (has(d, markers)) { root = d; break; }
   if (d === path.dirname(d)) break;
+}
+// A Java module belongs to the project above it (the parent pom or settings.gradle): jdtls
+// has to be started there to see all the modules.
+if (ext === '.java') {
+  for (let d = path.dirname(root); has(root, javaMarkers) && d !== path.dirname(d) && has(d, javaMarkers); d = path.dirname(d)) root = d;
 }
 const uri = p => 'file://' + p;
 
@@ -83,6 +97,8 @@ child.stdout.on('data', chunk => {
     if (msg.id !== undefined && waiting.has(msg.id)) {
       const w = waiting.get(msg.id); waiting.delete(msg.id);
       msg.error ? w.reject(new Error(msg.error.message)) : w.resolve(msg.result);
+    } else if (msg.method === 'language/status' && msg.params && msg.params.type === 'ServiceReady') {
+      ready();
     } else if (msg.id !== undefined && msg.method) {
       send({ id: msg.id, result: null }); // the server asked us something; "nothing" is fine
     }
@@ -100,12 +116,19 @@ const walk = (syms, depth) => syms.forEach(s => {
   if (s.children) walk(s.children, depth + 1);
 });
 
-const timer = setTimeout(() => { console.error('unire-lsp: the language server did not answer in 120 seconds'); child.kill(); process.exit(1); }, 120000);
+// jdtls answers before it has imported the project and then finds nothing, so it is
+// waited for ("ServiceReady", or give up waiting after a while and ask anyway).
+let ready = () => {};
+const limit = srv.slow ? 600 : 120;
+const timer = setTimeout(() => { console.error('unire-lsp: the language server did not answer in ' + limit + ' seconds'); child.kill(); process.exit(1); }, limit * 1000);
 
 (async () => {
   await request('initialize', { processId: process.pid, rootUri: uri(root), capabilities: {}, workspaceFolders: [{ uri: uri(root), name: 'root' }] });
   send({ method: 'initialized', params: {} });
   send({ method: 'textDocument/didOpen', params: { textDocument: { uri: uri(file), languageId: srv.id, version: 1, text } } });
+  if (srv.slow) {
+    await new Promise(resolve => { const t = setTimeout(resolve, 300000); ready = () => { clearTimeout(t); resolve(); }; });
+  }
   const doc = { uri: uri(file) };
   const pos = { line: line0, character: col0 };
   let out;

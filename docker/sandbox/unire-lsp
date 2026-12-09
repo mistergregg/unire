@@ -72,6 +72,15 @@ let child;
 try { child = spawn(srv.argv[0], srv.argv.slice(1), { cwd: root, stdio: ['pipe', 'pipe', 'inherit'] }); }
 catch (e) { console.error('unire-lsp: cannot start ' + srv.argv[0]); process.exit(1); }
 child.on('error', () => { console.error('unire-lsp: cannot start ' + srv.argv[0]); process.exit(1); });
+// A language server that stops before it has answered (jdtls on a Java it does not support,
+// say) will never answer: say so now instead of waiting for the time limit.
+let finished = false;
+child.stdin.on('error', () => {}); // a server that is already gone: the exit handler below says so
+child.on('exit', (code, sig) => {
+  if (finished) return;
+  console.error('unire-lsp: ' + srv.argv[0] + ' stopped before it answered (' + (sig ? 'signal ' + sig : 'exit code ' + code) + '). Run ' + srv.argv[0] + ' by hand to see why.');
+  process.exit(1);
+});
 
 let nextId = 1, buf = Buffer.alloc(0);
 const waiting = new Map();
@@ -120,7 +129,7 @@ const walk = (syms, depth) => syms.forEach(s => {
 // waited for ("ServiceReady", or give up waiting after a while and ask anyway).
 let ready = () => {};
 const limit = srv.slow ? 600 : 120;
-const timer = setTimeout(() => { console.error('unire-lsp: the language server did not answer in ' + limit + ' seconds'); child.kill(); process.exit(1); }, limit * 1000);
+const timer = setTimeout(() => { console.error('unire-lsp: the language server did not answer in ' + limit + ' seconds'); finished = true; child.kill(); process.exit(1); }, limit * 1000);
 
 (async () => {
   await request('initialize', { processId: process.pid, rootUri: uri(root), capabilities: {}, workspaceFolders: [{ uri: uri(root), name: 'root' }] });
@@ -140,5 +149,6 @@ const timer = setTimeout(() => { console.error('unire-lsp: the language server d
   else if (cmd === 'symbols') walk(out, 0);
   else out.map(loc).sort().forEach(l => console.log(l));
   clearTimeout(timer);
+  finished = true;
   child.kill();
-})().catch(e => { console.error('unire-lsp: ' + e.message); child.kill(); process.exit(1); });
+})().catch(e => { console.error('unire-lsp: ' + e.message); finished = true; child.kill(); process.exit(1); });

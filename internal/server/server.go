@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mistergregg/unire/addons"
 	"io"
 	"io/fs"
 	"net"
@@ -162,6 +163,7 @@ func NewWithEgress(dataDir string, rf RunnerFactory, proxy *egress.Proxy, info e
 		bgCtx: bgCtx, bgCancel: bgCancel,
 		usage:  usageProbes{last: map[string]time.Time{}, busy: map[string]bool{}, note: map[string]string{}},
 		models: modelsProbes{last: map[string]time.Time{}, busy: map[string]bool{}, dirty: map[string]bool{}, gen: map[string]uint64{}, note: map[string]string{}}}
+	proxy.SetGateway(addons.GatewayHost, s.gatewayHandler())
 	s.pulls = &pulls.Service{Store: st, Provider: s.provider}
 	s.previews = newPreviewService()
 	s.stopCleanup = make(chan struct{})

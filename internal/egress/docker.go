@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"strings"
@@ -28,13 +29,31 @@ type Info struct {
 // ProxyEnv returns the environment that points a sandbox's tools at the proxy.
 func (i Info) ProxyEnv() map[string]string {
 	u := i.ProxyURL
-	return map[string]string{
+	env := map[string]string{
 		"HTTP_PROXY": u, "HTTPS_PROXY": u, "http_proxy": u, "https_proxy": u,
 		// The sandbox's own localhost never goes through the proxy: a server the agent starts in
 		// the sandbox (to test its work) is reached directly. Through the proxy it would be
 		// refused, and even if allowed it would mean the proxy's localhost, not the sandbox's.
 		"NO_PROXY": "localhost,127.0.0.1,::1,[::1]", "no_proxy": "localhost,127.0.0.1,::1,[::1]",
 	}
+	// Java (Maven, Gradle, anything on a JVM) ignores the variables above and reads
+	// system properties instead.
+	if opts := javaProxyOptions(u); opts != "" {
+		env["JAVA_TOOL_OPTIONS"] = opts
+	}
+	return env
+}
+
+// javaProxyOptions are the JVM system properties that send HTTP and HTTPS through
+// the proxy at proxyURL ("" if it is not a usable http:// address).
+func javaProxyOptions(proxyURL string) string {
+	u, err := url.Parse(proxyURL)
+	if err != nil || u.Scheme != "http" || u.Hostname() == "" || u.Port() == "" {
+		return ""
+	}
+	h, p := u.Hostname(), u.Port()
+	return "-Dhttp.proxyHost=" + h + " -Dhttp.proxyPort=" + p + " -Dhttps.proxyHost=" + h + " -Dhttps.proxyPort=" + p +
+		" -Dhttp.nonProxyHosts=localhost|127.0.0.1|[::1]"
 }
 
 func docker(ctx context.Context, args ...string) (string, error) {

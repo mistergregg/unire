@@ -44,6 +44,8 @@ type Addon struct {
 	Tools    []AgentTool `json:"-"`
 	// Sandbox is what the add-on sets up in every chat's sandbox from its settings.
 	Sandbox SandboxSpec `json:"-"`
+	// Gateway lets the sandbox use a repository that needs a login (gateway.go).
+	Gateway *GatewaySpec `json:"-"`
 	// BuildValues are the values of its build settings (key -> value), set by the
 	// server before the image is built; they are part of the image's hash.
 	BuildValues map[string]string `json:"-"`

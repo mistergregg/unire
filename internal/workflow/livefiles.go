@@ -46,7 +46,11 @@ func liveFind(exts []string) []string {
 		if i > 0 {
 			argv = append(argv, "-o")
 		}
-		argv = append(argv, "-iname", "*"+e)
+		if strings.HasPrefix(e, ".") {
+			argv = append(argv, "-iname", "*"+e)
+		} else {
+			argv = append(argv, "-iname", e) // a file name pattern
+		}
 	}
 	return append(argv, ")", "-printf", `%T@\t%s\t%P\n`)
 }
@@ -125,12 +129,21 @@ func (w *worker) watchLiveFiles(ctx context.Context, done context.Context) {
 	}
 }
 
-// cleanExts keeps extensions like ".docx", lower-cased, once each.
+// cleanExts keeps extensions like ".docx" and file name patterns like
+// "unire-report*.json", lower-cased, once each.
 func cleanExts(list []string) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, e := range list {
 		e = strings.ToLower(strings.TrimSpace(e))
+		if strings.ContainsAny(e, "*?") {
+			if len(e) < 3 || len(e) > 60 || strings.ContainsAny(e[:1], "*?") || strings.ContainsAny(e, "[]\\/ ") || seen[e] {
+				continue
+			}
+			seen[e] = true
+			out = append(out, e)
+			continue
+		}
 		if !strings.HasPrefix(e, ".") {
 			e = "." + e
 		}

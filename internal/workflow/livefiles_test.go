@@ -62,7 +62,12 @@ func writeAt(t *testing.T, p, data string, when time.Time) {
 
 func startWatch(t *testing.T, root string, seen *liveSeen) (stop func()) {
 	t.Helper()
-	w := &worker{sb: dirSandbox{root}, opt: Options{LiveExts: []string{".docx", "XLSX"}, OnLiveFile: seen.add, LivePoll: 30 * time.Millisecond}}
+	return startWatchEvery(t, root, seen, 30*time.Millisecond)
+}
+
+func startWatchEvery(t *testing.T, root string, seen *liveSeen, poll time.Duration) (stop func()) {
+	t.Helper()
+	w := &worker{sb: dirSandbox{root}, opt: Options{LiveExts: []string{".docx", "XLSX"}, OnLiveFile: seen.add, LivePoll: poll}}
 	ctx, cancel := context.WithCancel(context.Background())
 	done, finish := context.WithCancel(ctx)
 	ended := make(chan struct{})
@@ -109,11 +114,14 @@ func TestLiveFilesWaitUntilAFileStopsChanging(t *testing.T) {
 	root := t.TempDir()
 	base := time.Now().Add(-time.Hour)
 	var seen liveSeen
-	stop := startWatch(t, root, &seen)
+	// The writer is far faster than the watcher looks, so that a slow or loaded machine (the
+	// race detector, a busy CI runner) pausing the writer for a moment cannot let two looks in a
+	// row see the same file, which would count as saved.
+	stop := startWatchEvery(t, root, &seen, 200*time.Millisecond)
 	p := filepath.Join(root, "doc.docx")
-	for i := 0; i < 8; i++ { // saved on every look: never stable
+	for i := 0; i < 50; i++ { // saved between every two looks: never stable
 		writeAt(t, p, strings.Repeat("x", i+1), base.Add(time.Duration(i)*time.Second))
-		time.Sleep(15 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
 	}
 	if n := len(seen.paths()); n > 1 {
 		t.Fatalf("a file being written was shown %d times: %v", n, seen.paths())
@@ -133,5 +141,42 @@ func TestLiveFilesNeedExtensionsAndAHandler(t *testing.T) {
 	w.watchLiveFiles(ctx, ctx) // no handler: returns at once
 	if got := cleanExts([]string{"DOCX", ".xlsx", ".docx", "*.x", "a/b", ".", ""}); strings.Join(got, ",") != ".docx,.xlsx" {
 		t.Fatalf("cleanExts = %v", got)
+	}
+}
+
+func TestLiveFilesCanWatchAFileNamePattern(t *testing.T) {
+	got := cleanExts([]string{".docx", "Unire-Report*.json", "*.json", "a?b.txt", "x/y*.z"})
+	if strings.Join(got, ",") != ".docx,unire-report*.json,a?b.txt" {
+		t.Fatalf("cleanExts = %v", got)
+	}
+	argv := strings.Join(liveFind(got), " ")
+	if !strings.Contains(argv, "-iname *.docx") || !strings.Contains(argv, "-iname unire-report*.json") {
+		t.Errorf("find = %s", argv)
+	}
+}
+
+func TestLiveFilesShowOnlyTheFileNamedByAPattern(t *testing.T) {
+	if _, err := exec.LookPath("find"); err != nil {
+		t.Skip("no find")
+	}
+	root := t.TempDir()
+	var seen liveSeen
+	w := &worker{sb: dirSandbox{root}, opt: Options{LiveExts: []string{"unire-report*.json"}, OnLiveFile: seen.add, LivePoll: 30 * time.Millisecond}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done, finish := context.WithCancel(ctx)
+	ended := make(chan struct{})
+	go func() { defer close(ended); w.watchLiveFiles(ctx, done) }()
+	time.Sleep(60 * time.Millisecond)
+	old := time.Now().Add(-time.Minute)
+	writeAt(t, filepath.Join(root, "unire-report.json"), `{"unireReport":1}`, old)
+	writeAt(t, filepath.Join(root, "repo", "package.json"), `{"name":"x"}`, old)
+	writeAt(t, filepath.Join(root, "repo", "data.json"), `{}`, old)
+	time.Sleep(400 * time.Millisecond)
+	finish()
+	<-ended
+	got := strings.Join(seen.paths(), "|")
+	if got != `unire-report.json={"unireReport":1}` {
+		t.Fatalf("shown = %q (only the report may be shown, not other .json files)", got)
 	}
 }

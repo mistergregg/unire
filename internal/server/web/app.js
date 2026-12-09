@@ -626,12 +626,22 @@ $("sb-form").addEventListener("submit", (e) => {
 let addonPoll = null;
 let addonServers = [];
 let addonAgentList = []; // the agents an add-on can be chosen for: [{id, label}]
-// keep: re-render without losing ticks the owner has not saved yet.
+// keep: re-render without losing ticks the owner has not saved yet, or a
+// Settings panel they had opened. Settings start closed: an enabled add-on
+// can have a long form, and opening every one on load buries the list.
 function fillAddons(r, keep) {
   const addons = r.addons || [];
   addonAgentList = r.agentOptions || [];
   const ticked = {};
-  if (keep) document.querySelectorAll("[data-addon]").forEach((b) => { ticked[b.dataset.addon] = b.checked; });
+  const openSettings = new Set();
+  if (keep) {
+    document.querySelectorAll("[data-addon]").forEach((b) => { ticked[b.dataset.addon] = b.checked; });
+    document.querySelectorAll("details.addon-settings[open]").forEach((d) => {
+      const row = d.closest(".setting-row");
+      const cb = row && row.querySelector("[data-addon]");
+      if (cb) openSettings.add(cb.dataset.addon);
+    });
+  }
   const groups = [];
   for (const s of r.sources || []) if (!groups.includes(s.repo)) groups.push(s.repo);
   for (const a of addons) if (!groups.includes(a.source || "")) groups.push(a.source || "");
@@ -640,7 +650,7 @@ function fillAddons(r, keep) {
     const list = addons.filter((a) => (a.source || "") === g);
     if (!list.length) continue;
     if (g) rows.push(el("h3", { class: "addon-group-title" }, g));
-    rows.push(...list.map((a) => addonRowSafe(a, ticked)));
+    rows.push(...list.map((a) => addonRowSafe(a, ticked, openSettings)));
   }
   if (!rows.length) rows.push(el("p", { class: "muted small" }, "No add-ons yet. Add a source below, for example mistergregg/unire-addons for 3D printing and electronics."));
   $("addon-list").replaceChildren(...rows);
@@ -708,7 +718,7 @@ function addonUsedBy(a, box) {
   return wrap;
 }
 
-function addonRow(a, ticked) {
+function addonRow(a, ticked, openSettings) {
   const box = el("input", { type: "checkbox", id: "addon-on-" + a.id, "data-addon": a.id, "aria-label": a.name });
   box.checked = a.id in ticked ? ticked[a.id] : a.enabled;
   const title = el("div", { class: "addon-title" },
@@ -722,7 +732,7 @@ function addonRow(a, ticked) {
   // settings or services cannot be drawn, the row still shows, with the reason.
   try {
     if ((a.services || []).length) info.append(addonServices(a));
-    if ((a.settings || []).length) info.append(addonSettings(a));
+    if ((a.settings || []).length) info.append(addonSettings(a, openSettings.has(a.id)));
   } catch (e) {
     info.append(el("p", { class: "small addon-broken" }, "Its settings could not be shown: " + (e && e.message ? e.message : e)));
   }
@@ -744,7 +754,7 @@ function addonServices(a) {
 
 // The settings an add-on asks for, saved on their own (not with the tick boxes).
 // A secret is never sent back: it shows as saved, and stays unless a new one is typed or removed.
-function addonSettings(a) {
+function addonSettings(a, stayOpen) {
   const fields = {};
   const rows = [];
   const refresh = () => {
@@ -820,15 +830,15 @@ function addonSettings(a) {
   }));
   refresh();
   const box = el("details", { class: "addon-settings" }, el("summary", {}, "Settings"), ...rows, el("div", { class: "addon-settings-actions" }, save));
-  if (a.enabled) box.open = true;
+  if (stayOpen) box.open = true;
   return box;
 }
 
 // One add-on that cannot be drawn at all must not blank the others: it gets a plain
 // row that still has its tick box, so it can be turned off.
-function addonRowSafe(a, ticked) {
+function addonRowSafe(a, ticked, openSettings) {
   try {
-    return addonRow(a, ticked);
+    return addonRow(a, ticked, openSettings);
   } catch (e) {
     const id = String((a && a.id) || "?");
     const box = el("input", { type: "checkbox", id: "addon-on-" + id, "data-addon": id, "aria-label": id });

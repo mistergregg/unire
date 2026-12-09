@@ -135,3 +135,40 @@ func TestLiveFilesNeedExtensionsAndAHandler(t *testing.T) {
 		t.Fatalf("cleanExts = %v", got)
 	}
 }
+
+func TestLiveFilesCanWatchAFileNamePattern(t *testing.T) {
+	got := cleanExts([]string{".docx", "Unire-Report*.json", "*.json", "a?b.txt", "x/y*.z"})
+	if strings.Join(got, ",") != ".docx,unire-report*.json,a?b.txt" {
+		t.Fatalf("cleanExts = %v", got)
+	}
+	argv := strings.Join(liveFind(got), " ")
+	if !strings.Contains(argv, "-iname *.docx") || !strings.Contains(argv, "-iname unire-report*.json") {
+		t.Errorf("find = %s", argv)
+	}
+}
+
+func TestLiveFilesShowOnlyTheFileNamedByAPattern(t *testing.T) {
+	if _, err := exec.LookPath("find"); err != nil {
+		t.Skip("no find")
+	}
+	root := t.TempDir()
+	var seen liveSeen
+	w := &worker{sb: dirSandbox{root}, opt: Options{LiveExts: []string{"unire-report*.json"}, OnLiveFile: seen.add, LivePoll: 30 * time.Millisecond}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done, finish := context.WithCancel(ctx)
+	ended := make(chan struct{})
+	go func() { defer close(ended); w.watchLiveFiles(ctx, done) }()
+	time.Sleep(60 * time.Millisecond)
+	old := time.Now().Add(-time.Minute)
+	writeAt(t, filepath.Join(root, "unire-report.json"), `{"unireReport":1}`, old)
+	writeAt(t, filepath.Join(root, "repo", "package.json"), `{"name":"x"}`, old)
+	writeAt(t, filepath.Join(root, "repo", "data.json"), `{}`, old)
+	time.Sleep(400 * time.Millisecond)
+	finish()
+	<-ended
+	got := strings.Join(seen.paths(), "|")
+	if got != `unire-report.json={"unireReport":1}` {
+		t.Fatalf("shown = %q (only the report may be shown, not other .json files)", got)
+	}
+}

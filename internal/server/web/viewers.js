@@ -29,9 +29,16 @@ const extOf = (name) => {
   return i < 0 ? "" : name.slice(i).toLowerCase();
 };
 
+// A viewer claims an extension (".docx") or a file name pattern ("unire-report*.json").
+function viewerClaims(entry, name) {
+  const base = name.slice(name.lastIndexOf("/") + 1).toLowerCase();
+  if (!/[*?]/.test(entry)) return extOf(base) === entry;
+  const re = new RegExp("^" + entry.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$");
+  return re.test(base);
+}
+
 function viewerFor(name) {
-  const ext = extOf(name);
-  return (viewerList || []).find((v) => v.extensions.includes(ext)) || null;
+  return (viewerList || []).find((v) => v.extensions.some((e) => viewerClaims(e, name))) || null;
 }
 
 const LIVE_IMAGES = [".png", ".jpg", ".jpeg", ".gif", ".webp"];

@@ -16,6 +16,8 @@ import (
 //	"viewers": [{"id": "office", "name": "Office documents",
 //	             "extensions": [".docx", ".xlsx"], "entry": "viewer/index.html"}]
 //
+// "extensions" may also hold file name patterns such as "unire-report*.json".
+//
 // The viewer/ folder is not part of the sandbox image or the agent's skill.
 
 // ViewerDir is the folder of an add-on that holds its viewers' files.
@@ -46,6 +48,26 @@ type viewerMeta struct {
 
 var viewerExt = regexp.MustCompile(`^\.[a-z0-9]{1,10}$`)
 
+// viewerName is a file name pattern a viewer may claim instead of an extension:
+// "unire-report*.json" (only * and ? are wildcards). It is matched against the
+// file's name, not its folders. Use it for files with a common extension that
+// are only wanted under one name.
+var viewerName = regexp.MustCompile(`^[a-z0-9][a-z0-9._*?-]{1,58}$`)
+
+// IsNamePattern reports whether a viewer entry is a name pattern, not an extension.
+func IsNamePattern(entry string) bool { return strings.ContainsAny(entry, "*?") }
+
+// MatchesFile reports whether a viewer entry (an extension like ".docx" or a name
+// pattern) matches the file at p.
+func MatchesFile(entry, p string) bool {
+	base := strings.ToLower(path.Base(p))
+	if IsNamePattern(entry) {
+		ok, _ := path.Match(entry, base)
+		return ok
+	}
+	return strings.ToLower(path.Ext(base)) == entry
+}
+
 // loadViewers checks the viewers addon.json declares against the folder.
 func loadViewers(sub fs.FS, list []viewerMeta) ([]Viewer, error) {
 	if len(list) > maxViewers {
@@ -68,11 +90,17 @@ func loadViewers(sub fs.FS, list []viewerMeta) ([]Viewer, error) {
 		exts := map[string]bool{}
 		for _, e := range m.Extensions {
 			e = strings.ToLower(strings.TrimSpace(e))
-			if !strings.HasPrefix(e, ".") {
-				e = "." + e
-			}
-			if !viewerExt.MatchString(e) {
-				return nil, fmt.Errorf("addon.json: viewer %s: %q is not a file extension", v.ID, e)
+			if IsNamePattern(e) {
+				if !viewerName.MatchString(e) {
+					return nil, fmt.Errorf("addon.json: viewer %s: %q is not a file name pattern", v.ID, e)
+				}
+			} else {
+				if !strings.HasPrefix(e, ".") {
+					e = "." + e
+				}
+				if !viewerExt.MatchString(e) {
+					return nil, fmt.Errorf("addon.json: viewer %s: %q is not a file extension", v.ID, e)
+				}
 			}
 			if !exts[e] {
 				exts[e] = true
@@ -121,11 +149,16 @@ func ViewerFile(a Addon, p string) ([]byte, error) {
 // ViewerFor returns the viewer of list that shows files ending in ext, and its
 // add-on: the first add-on in list that has one wins.
 func ViewerFor(list []Addon, ext string) (Addon, Viewer, bool) {
-	ext = strings.ToLower(ext)
+	return ViewerForFile(list, "file"+strings.ToLower(ext))
+}
+
+// ViewerForFile is ViewerFor for a file's name (or path): a viewer claims it by
+// extension or by name pattern.
+func ViewerForFile(list []Addon, name string) (Addon, Viewer, bool) {
 	for _, a := range list {
 		for _, v := range a.Viewers {
 			for _, e := range v.Extensions {
-				if e == ext {
+				if MatchesFile(e, name) {
 					return a, v, true
 				}
 			}

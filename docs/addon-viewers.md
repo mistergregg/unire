@@ -16,7 +16,7 @@ Unire draws images and CSV itself. Other kinds of file are shown by a **viewer**
 2. **Keeping versions.** Each saved version is stored with the turn's attachments (`internal/sessions/livefiles.go`), so it is served, backed up and deleted with the chat like an attachment, and still shows after the sandbox is gone. The newest 3 versions of each file are kept. The chat gets a `livefile` event: `<path in the workspace>\n<stored file>\n<size>`.
 3. **The panel** (`web/viewers.js`) fetches the version and draws it, or hands it to the add-on's viewer.
 
-The watched kinds are the built-in ones (`.png .jpg .jpeg .gif .webp .csv`) plus the extensions of the viewers of the add-ons that are on (`liveExts` in `internal/server/viewers_api.go`). Markdown and text are not watched: agents edit them all the time in code repos, and the panel would keep jumping.
+The watched kinds are the built-in ones (`.png .jpg .jpeg .gif .webp .csv`) plus the extensions and file name patterns of the viewers of the add-ons that are on (`liveExts` in `internal/server/viewers_api.go`). Markdown and text are not watched: agents edit them all the time in code repos, and the panel would keep jumping.
 
 ## Viewers are boxed in
 
@@ -58,6 +58,7 @@ In the add-on's `addon.json`:
 ]
 ```
 
+- `extensions` may also hold **file name patterns**, for a common extension that is only wanted under one name: `"unire-report*.json"` (only `*` and `?` are wildcards; the name is matched without its folders, case-insensitively, and must start with a letter or digit, so a pattern cannot claim every `.json`). The `test-report` add-on uses it for the report its `unire-report` command writes (`MatchesFile` in `addons/viewers.go`, `viewerClaims` in `web/viewers.js`, `liveFind` in `internal/workflow/livefiles.go`).
 - Up to 4 viewers per add-on and 20 extensions each; `entry` is an `.html` file in `viewer/` (default `viewer/index.html`). Mistakes are listed as problems of the source in Settings.
 - The `viewer/` folder is not part of the sandbox image or the agent's skill, so changing a viewer never rebuilds the image.
 - An add-on with an `addon.json` and a `viewer/` folder is an add-on even without `SKILL.md` or `install.sh`.

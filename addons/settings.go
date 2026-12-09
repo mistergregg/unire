@@ -92,6 +92,56 @@ type Setting struct {
 	// Labels name the options for the owner (option id -> text).
 	Labels map[string]string `json:"labels,omitempty"`
 	Show   *When             `json:"show,omitempty"` // only shown while another setting has this value
+	// Build makes the value part of the image: install.sh gets it as the
+	// environment variable UNIRE_<KEY> (dashes become underscores) and the
+	// image is built again when it changes. Only a select, an order, a bool or
+	// a number can be one, so nothing the owner types reaches the build.
+	Build bool `json:"build,omitempty"`
+	// Within, for a select, names an order setting: the value must be one that is
+	// switched on there (a default JDK must be one of the JDKs installed).
+	Within string `json:"within,omitempty"`
+}
+
+// BuildEnvName is the environment variable install.sh reads a build setting from.
+func BuildEnvName(key string) string {
+	return "UNIRE_" + strings.ToUpper(strings.ReplaceAll(key, "-", "_"))
+}
+
+// OrderOn is the ids switched on in the value of an order setting, in order:
+// "a,!b,c" gives a and c.
+func OrderOn(v string) []string {
+	var out []string
+	for _, part := range strings.Split(v, ",") {
+		part = strings.TrimSpace(part)
+		if part != "" && !strings.HasPrefix(part, "!") {
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
+// CheckWithin checks the selects that must be one of an order setting's
+// switched-on options, given the values now (by key, defaults filled in).
+func (a Addon) CheckWithin(value func(key string) string) error {
+	for _, s := range a.Settings {
+		if s.Within == "" || s.Type != TypeSelect {
+			continue
+		}
+		v := value(s.Key)
+		if v == "" {
+			continue
+		}
+		on := OrderOn(value(s.Within))
+		found := false
+		for _, o := range on {
+			found = found || o == v
+		}
+		if !found {
+			from, _ := a.Setting(s.Within)
+			return fmt.Errorf("%s is %q, which is not switched on in %s", s.Label, v, from.Label)
+		}
+	}
+	return nil
 }
 
 // Service is a container the add-on needs. Unire runs it on its own Docker
@@ -278,6 +328,12 @@ func validateExtras(id string, settings []Setting, services []Service, tools []A
 		default:
 			return fmt.Errorf("setting %q has unknown type %q", s.Key, s.Type)
 		}
+		if s.Build && s.Type != TypeSelect && s.Type != TypeOrder && s.Type != TypeBool && s.Type != TypeNumber {
+			return fmt.Errorf("setting %q: only a select, order, bool or number can be a build setting", s.Key)
+		}
+		if s.Within != "" && s.Type != TypeSelect {
+			return fmt.Errorf("setting %q: within only works for a select", s.Key)
+		}
 		if s.Type == TypeSecret {
 			if s.Default != "" {
 				return fmt.Errorf("secret setting %q cannot have a default", s.Key)
@@ -294,6 +350,11 @@ func validateExtras(id string, settings []Setting, services []Service, tools []A
 		byKey[s.Key] = s
 	}
 	for _, s := range settings {
+		if s.Within != "" {
+			if o, ok := byKey[s.Within]; !ok || o.Type != TypeOrder {
+				return fmt.Errorf("setting %q: within %q must be an order setting", s.Key, s.Within)
+			}
+		}
 		if s.Show != nil {
 			if _, ok := byKey[s.Show.Setting]; !ok || s.Show.Setting == s.Key {
 				return fmt.Errorf("setting %q depends on %q, which is not another setting", s.Key, s.Show.Setting)

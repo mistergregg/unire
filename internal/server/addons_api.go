@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -18,7 +19,48 @@ import (
 func (s *Server) enabledAddons() []addons.Addon {
 	v, _, _ := s.store.Setting("addons")
 	list, _ := s.addonCatalog()
-	return addons.Pick(list, strings.Split(v, ","))
+	on := addons.Pick(list, strings.Split(v, ","))
+	for i := range on {
+		on[i].BuildValues = s.addonBuildValues(on[i])
+	}
+	return on
+}
+
+// addonBuildValues are the values of the add-on's build settings that have one.
+func (s *Server) addonBuildValues(a addons.Addon) map[string]string {
+	var out map[string]string
+	for _, st := range a.Settings {
+		if v := s.addonValue(a, st); st.Build && v != "" {
+			if out == nil {
+				out = map[string]string{}
+			}
+			out[st.Key] = v
+		}
+	}
+	return out
+}
+
+// sandboxSetup is what the add-ons that are on set up in every sandbox from
+// their settings: environment, and files in the home folder.
+func (s *Server) sandboxSetup(on []addons.Addon) (map[string]string, []workflow.SandboxFile) {
+	env := map[string]string{}
+	var files []workflow.SandboxFile
+	for _, a := range on {
+		if a.Sandbox.Empty() {
+			continue
+		}
+		e, f, problems := a.SandboxSetup(func(key string) string { return s.addonValueOf(a, key) })
+		for _, p := range problems {
+			log.Printf("add-on %s: sandbox: %s", a.ID, p)
+		}
+		for k, v := range e {
+			env[k] = v
+		}
+		for _, x := range f {
+			files = append(files, workflow.SandboxFile{To: x.To, Text: x.Text, Remove: x.Remove})
+		}
+	}
+	return env, files
 }
 
 // sessionRunner is the runner new runs use, and the skills the agent is given:

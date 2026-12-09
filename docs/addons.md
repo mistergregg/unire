@@ -1,6 +1,6 @@
 # Add-ons
 
-Settings, Sandboxes & Network, **Add-ons** turns on extra tool sets for the sandbox. Add-ons are independent: tick any mix and chats get all of them together.
+Settings, **Add-ons** turns on extra tool sets for the sandbox. Add-ons are independent: tick any mix and chats get all of them together.
 
 An add-on can give two things: **tools** in the sandbox (its `install.sh`, run when the image is built), and a **skill** for the agent (its `SKILL.md`), which the agent opens by itself when the work needs it. A folder with only a `SKILL.md` is a skill-only add-on: it needs no image build.
 
@@ -15,7 +15,7 @@ An add-on that is on is for every agent: each one finds its skill and is given i
 ## How it works
 
 - **One image, built on your server.** Unire writes a Dockerfile `FROM` the sandbox image with an install step for each add-on that is on (`addons.Dockerfile`), and runs `docker build` through the Docker socket it already uses. Nothing is downloaded from a registry for add-ons, so any combination works. The agents, git and checking tools of the sandbox image are all still there.
-- **When.** Saving the Add-ons card starts the build in the background. A chat that starts before the first build finishes waits for it (its activity log says so). The card shows the build state and, while building or after a failure, the end of the build output.
+- **When.** Saving the Add-ons tab starts the build in the background. A chat that starts before the first build finishes waits for it (its activity log says so). The card shows the build state and, while building or after a failure, the end of the build output.
 - **Updates.** Images are tagged `unire-sandbox-addons:<set>-<build>`, where `<set>` is the add-ons' files plus the sandbox image name and `<build>` adds the sandbox image's id. When the sandbox image is updated, chats keep using the previous build (`unire-sandbox-addons:<set>`) while the new one is built, so only the very first build makes anyone wait. Older builds of the same set are untagged after a new one succeeds.
 - **Skills, not prompt text.** Nothing about add-ons is added to the agent's prompt. Before each turn Unire puts the skill of every add-on that is on in the chat's own workspace, in the project skills folders the agents read: `/workspace/.claude/skills/<id>/` (Claude Code, and Grok, which is started with `--trust` so it reads them) and `/workspace/.agents/skills/<id>/` (Codex and Antigravity). Each agent sees the skills' one-line descriptions and opens one when the task calls for it, as it does outside Unire. Each chat has its own workspace, so changing add-ons never touches a chat that is running; the next turn of a chat gets the change. Skills of add-ons turned off are removed (`/workspace/.unire-skills` lists what Unire put there), even when none are on; an unchanged skill is left as it is, and other skills in those folders are left alone. For an add-on with tools only its markdown files are copied (the rest is in the image under `/opt/unire-addons/<id>`); a skill-only add-on is copied whole (up to 2 MB).
 - **Sign-in** and the login command keep using the plain sandbox image; the login volume is the same.
@@ -40,6 +40,7 @@ The folder format:
 <id>/addon.json   optional: {"name", "summary", "size", "env", "settings", "services", "viewers"}
 <id>/bin/...      commands (made executable)
 <id>/viewer/...   optional: pages that show files in the chat's side panel
+<id>/sandbox/...  optional: files written into every sandbox from the settings (addon-settings.md)
 ```
 
 An add-on can also bring **viewers**: pages that show kinds of file (like `.docx`) in the side panel while the agent saves them. See [addon-viewers.md](addon-viewers.md).

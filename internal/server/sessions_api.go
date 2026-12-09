@@ -84,10 +84,13 @@ func (s *Server) sessionConfig() sessions.Config {
 	// Add-ons that are turned on: sandboxes start in an image that has them,
 	// and the agent is told about their tools.
 	rn, skills := s.sessionRunner(sb)
+	sandboxEnv, sandboxFiles := s.sandboxSetup(s.enabledAddons())
 	allow := allowedEntries(s.allowList())
 	return sessions.Config{
 		Runner: rn, Memory: sb.EffectiveMemory(), CPUs: sb.CPUs,
 		Skills:        skills,
+		SandboxEnv:    sandboxEnv,
+		SandboxFiles:  sandboxFiles,
 		LiveExts:      s.liveExts(),
 		AgentEndpoint: s.agentEndpoint,
 		Egress:        sessions.Egress{Proxy: s.egressProxy, Info: s.egressInfo, Allow: allow},

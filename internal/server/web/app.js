@@ -232,7 +232,7 @@ async function navigateHash() {
   if (tm) {
     try { return await openTask(decodeURIComponent(tm[1])); } catch (_) {}
   }
-  const sm = /^#settings(?:\/(general|sandboxes|account))?$/.exec(h);
+  const sm = /^#settings(?:\/(general|sandboxes|addons|account))?$/.exec(h);
   if (sm) return await openSettings(sm[1] || "general");
   const hm = /^#health(?:\/(checks|errors))?$/.exec(h);
   if (hm) return await openHealth(hm[1] || "checks");
@@ -537,7 +537,7 @@ if ($("scheme-picker")) {
   });
 }
 
-const SETTINGS_TABS = ["general", "sandboxes", "account"];
+const SETTINGS_TABS = ["general", "sandboxes", "addons", "account"];
 let activeSettingsTab = "general";
 
 function selectSettingsTab(tab, updateHash) {
@@ -661,7 +661,7 @@ function fillAddonBuild(r) {
 function scheduleAddonPoll(r) {
   clearTimeout(addonPoll);
   const starting = (r.addons || []).some((x) => (x.services || []).some((v) => v.state === "starting"));
-  if (((r.build && r.build.state === "building") || starting) && activeSettingsTab === "sandboxes") {
+  if (((r.build && r.build.state === "building") || starting) && activeSettingsTab === "addons") {
     addonPoll = setTimeout(() => api("GET", "/api/addons").then(refreshAddonStatus).catch(() => {}), 5000);
   }
 }
@@ -741,7 +741,16 @@ function addonSettings(a) {
     for (const st of a.settings) {
       const row = fields[st.key].row;
       row.hidden = !!(st.show && valueOf(st.show.setting) !== st.show.equals);
+      if (st.within && st.type === "select") limitToOn(fields[st.key].input, valueOf(st.within));
     }
+  };
+  // A select that must be one of an order's switched-on options (a default JDK
+  // must be an installed one): the others are disabled, and the choice moves to
+  // the first one that is on if the current one was switched off.
+  const limitToOn = (select, order) => {
+    const on = order.split(",").map((x) => x.trim()).filter((x) => x && !x.startsWith("!"));
+    for (const o of select.options) o.disabled = !on.includes(o.value);
+    if (select.selectedOptions[0] && select.selectedOptions[0].disabled && on.length) select.value = on[0];
   };
   const valueOf = (key) => {
     const f = fields[key];

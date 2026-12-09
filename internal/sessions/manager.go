@@ -64,6 +64,10 @@ type Config struct {
 	// Skills are the skills of the add-ons turned on in Settings, installed in
 	// the agents' skills folders for each turn (see workflow.Skill).
 	Skills []workflow.Skill
+	// SandboxEnv and SandboxFiles are what add-ons set up in every sandbox from
+	// their settings (see workflow.SandboxFile).
+	SandboxEnv   map[string]string
+	SandboxFiles []workflow.SandboxFile
 	// LiveExts are the kinds of file (".docx") a viewer can show: while the agent
 	// works, each saved version of one is kept with the attachments and put in the
 	// chat as a "livefile" event (see livefiles.go). Empty: none are watched.
@@ -414,6 +418,7 @@ func (m *Manager) run(ctx context.Context, j job) {
 	wo.Ask = m.askFunc(spec.ID)
 	wo.Resume, wo.Fallback = j.resume, j.fallback
 	wo.Skills = workflow.ForAgent(cfg.Skills, spec.Agent)
+	wo.SandboxEnv, wo.SandboxFiles = cfg.SandboxEnv, cfg.SandboxFiles
 	if cfg.Attachments != "" && len(cfg.LiveExts) > 0 {
 		wo.LiveExts = cfg.LiveExts
 		wo.OnLiveFile = m.liveFileSaver(cfg.Attachments, spec.ID)

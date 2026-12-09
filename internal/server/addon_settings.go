@@ -129,6 +129,21 @@ func (s *Server) putAddonSettings(w http.ResponseWriter, r *http.Request) {
 			plain[key] = v
 		}
 	}
+	merged := func(key string) string {
+		if v, ok := plain[key]; ok {
+			if v == "" {
+				if st, ok := a.Setting(key); ok {
+					return st.Default
+				}
+			}
+			return v
+		}
+		return s.addonValueOf(a, key)
+	}
+	if err := a.CheckWithin(merged); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	for _, key := range req.Clear {
 		if st, ok := a.Setting(key); !ok || st.Type != addons.TypeSecret {
 			writeErr(w, http.StatusBadRequest, fmt.Sprintf("%q is not a secret setting of %s", key, a.Name))
@@ -152,6 +167,7 @@ func (s *Server) putAddonSettings(w http.ResponseWriter, r *http.Request) {
 			_ = s.vault.Delete(addonSecretName(a.ID, key))
 		}
 	}
+	s.startAddonBuild() // a build setting (which JDKs) changes the image
 	s.startAddonServices()
 	s.getAddons(w, r)
 }

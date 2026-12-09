@@ -62,7 +62,12 @@ func writeAt(t *testing.T, p, data string, when time.Time) {
 
 func startWatch(t *testing.T, root string, seen *liveSeen) (stop func()) {
 	t.Helper()
-	w := &worker{sb: dirSandbox{root}, opt: Options{LiveExts: []string{".docx", "XLSX"}, OnLiveFile: seen.add, LivePoll: 30 * time.Millisecond}}
+	return startWatchEvery(t, root, seen, 30*time.Millisecond)
+}
+
+func startWatchEvery(t *testing.T, root string, seen *liveSeen, poll time.Duration) (stop func()) {
+	t.Helper()
+	w := &worker{sb: dirSandbox{root}, opt: Options{LiveExts: []string{".docx", "XLSX"}, OnLiveFile: seen.add, LivePoll: poll}}
 	ctx, cancel := context.WithCancel(context.Background())
 	done, finish := context.WithCancel(ctx)
 	ended := make(chan struct{})
@@ -109,11 +114,14 @@ func TestLiveFilesWaitUntilAFileStopsChanging(t *testing.T) {
 	root := t.TempDir()
 	base := time.Now().Add(-time.Hour)
 	var seen liveSeen
-	stop := startWatch(t, root, &seen)
+	// The writer is far faster than the watcher looks, so that a slow or loaded machine (the
+	// race detector, a busy CI runner) pausing the writer for a moment cannot let two looks in a
+	// row see the same file, which would count as saved.
+	stop := startWatchEvery(t, root, &seen, 200*time.Millisecond)
 	p := filepath.Join(root, "doc.docx")
-	for i := 0; i < 8; i++ { // saved on every look: never stable
+	for i := 0; i < 50; i++ { // saved between every two looks: never stable
 		writeAt(t, p, strings.Repeat("x", i+1), base.Add(time.Duration(i)*time.Second))
-		time.Sleep(15 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
 	}
 	if n := len(seen.paths()); n > 1 {
 		t.Fatalf("a file being written was shown %d times: %v", n, seen.paths())

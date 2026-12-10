@@ -25,7 +25,16 @@ type Recipe struct {
 	// Port is the port the app listens on inside the container.
 	Port  int
 	Ready Ready
+	// HostHeader, when set, is the Host header the app is sent instead of the browser's. Dev servers
+	// such as Vite refuse a host name they do not know ("Blocked request"), so these recipes say
+	// "localhost", which they always allow.
+	HostHeader string
 }
+
+// SandboxImage as a recipe's Image means the image the agent's sandboxes run in (the sandbox image
+// with the add-ons that are on), so the app runs with the toolchain the agent used. The server
+// resolves it (internal/server/previews_api.go previewImage).
+const SandboxImage = "@sandbox"
 
 // Catalog is the built-in recipes, by name. Treat it as read-only.
 var Catalog = map[string]Recipe{
@@ -37,6 +46,23 @@ var Catalog = map[string]Recipe{
 		Command: []string{"flutter", "run", "-d", "web-server", "--web-hostname", "0.0.0.0", "--web-port", "8080"},
 		Port:    8080,
 		Ready:   Ready{HTTPPath: "/"},
+	},
+	// Vite (React, Vue, Svelte, ... with Vite): npm install when node_modules is missing, then the
+	// project's own dev script. It runs in the sandbox image, which has Node. A pnpm or yarn project is
+	// installed with that tool (through corepack). HMR works through the preview proxy.
+	"vite": {
+		Name:  "vite",
+		Image: SandboxImage,
+		Command: []string{"sh", "-c", `export COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=true
+if [ ! -d node_modules ]; then
+  if [ -f pnpm-lock.yaml ]; then corepack pnpm install
+  elif [ -f yarn.lock ]; then corepack yarn install
+  else npm install --no-audit --no-fund; fi || exit 1
+fi
+exec npm run dev -- --host 0.0.0.0 --port 8080 --strictPort`, "preview"},
+		Port:       8080,
+		Ready:      Ready{HTTPPath: "/"},
+		HostHeader: "localhost",
 	},
 	"static": {
 		Name:    "static",

@@ -116,7 +116,7 @@ func (s *Server) previewStatusView(r *http.Request, key string) *previewStatusVi
 	}
 	v := &previewStatusView{State: string(st.State), Message: st.Message, Logs: st.Logs}
 	if st.State == preview.StateReady && s.previews.hub != nil {
-		port, err := s.previews.hub.Open(key, st.Target)
+		port, err := s.previews.hub.OpenHost(key, st.Target, st.HostHeader)
 		if err != nil {
 			v.State, v.Message = string(preview.StateFailed), err.Error()
 			return v
@@ -210,7 +210,7 @@ func (s *Server) startPreview(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "there is no such preview in this workspace")
 		return
 	}
-	image, err := s.previewImage(r.Context(), pv.Recipe.Name)
+	image, err := s.previewImage(r.Context(), pv.Recipe.Name, pv.Image)
 	if err != nil {
 		writeErr(w, http.StatusConflict, err.Error())
 		return
@@ -287,13 +287,17 @@ func (s *Server) previewLogs(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, logs)
 }
 
-// previewImage is the image to run a recipe's preview in instead of the recipe's own: the sandbox image
-// with the add-ons, when an add-on that is on says its image runs that recipe (addon.json "previews").
-// The preview then has the toolchain the agent worked with, at the same version, and nothing more is
-// downloaded. "" means the recipe's own image. It is an error while that image is still being built.
-func (s *Server) previewImage(ctx context.Context, recipe string) (string, error) {
+// previewImage is the image to run a recipe's preview in instead of the recipe's own ("" keeps it):
+//   - a recipe whose image is preview.SandboxImage runs in the image the agent's sandboxes run in (the
+//     sandbox image, with the add-ons that are on);
+//   - a recipe that an add-on that is on says its image runs (addon.json "previews") runs in the
+//     sandbox image with the add-ons.
+//
+// The preview then has the toolchain and version the agent used, and nothing more is downloaded. It is
+// an error while the add-ons' image is still being built.
+func (s *Server) previewImage(ctx context.Context, recipe, recipeImage string) (string, error) {
 	on := s.enabledAddons()
-	claimed := false
+	claimed := recipeImage == preview.SandboxImage
 	for _, a := range on {
 		if a.SkillOnly {
 			continue
@@ -305,7 +309,14 @@ func (s *Server) previewImage(ctx context.Context, recipe string) (string, error
 	if !claimed {
 		return "", nil
 	}
-	image, err := s.addonBuilds.image(ctx, s.bgCtx, &s.bgWG, s.sandbox().Image, addons.Installed(on), false, nil)
+	installed := addons.Installed(on)
+	if len(installed) == 0 {
+		if recipeImage == preview.SandboxImage {
+			return s.sandbox().Image, nil // no add-ons: the sandbox image itself
+		}
+		return "", nil
+	}
+	image, err := s.addonBuilds.image(ctx, s.bgCtx, &s.bgWG, s.sandbox().Image, installed, false, nil)
 	if errors.Is(err, errAddonBuilding) {
 		return "", fmt.Errorf("the sandbox image with the add-ons is still being built: try again when Settings, Add-ons says it is ready")
 	}

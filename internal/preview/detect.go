@@ -1,6 +1,7 @@
 package preview
 
 import (
+	"encoding/json"
 	"io/fs"
 	"path"
 	"sort"
@@ -47,7 +48,8 @@ func Detect(repo fs.FS) []Preview {
 }
 
 // detectDir picks a recipe for one directory. A pubspec.yaml means Flutter; a
-// bare index.html means a static site.
+// package.json that uses Vite means Vite; a bare index.html means a static site
+// (a Vite project has an index.html too, so package.json is looked at first).
 func detectDir(repo fs.FS, dir string) (Preview, bool) {
 	has := func(name string) bool {
 		info, err := fs.Stat(repo, path.Join(dir, name))
@@ -57,6 +59,8 @@ func detectDir(repo fs.FS, dir string) (Preview, bool) {
 	switch {
 	case has("pubspec.yaml"):
 		name = "flutter"
+	case usesVite(repo, dir):
+		name = "vite"
 	case has("index.html"):
 		name = "static"
 	default:
@@ -64,4 +68,23 @@ func detectDir(repo fs.FS, dir string) (Preview, bool) {
 	}
 	r, _ := fromCatalog(name)
 	return Preview{Name: name, Dir: dir, Recipe: r}, true
+}
+
+// usesVite reports whether dir has a package.json that lists vite as a dependency and a "dev" script.
+func usesVite(repo fs.FS, dir string) bool {
+	data, err := fs.ReadFile(repo, path.Join(dir, "package.json"))
+	if err != nil || len(data) > 1<<20 {
+		return false
+	}
+	var pkg struct {
+		Scripts         map[string]string `json:"scripts"`
+		Dependencies    map[string]string `json:"dependencies"`
+		DevDependencies map[string]string `json:"devDependencies"`
+	}
+	if json.Unmarshal(data, &pkg) != nil || pkg.Scripts["dev"] == "" {
+		return false
+	}
+	_, a := pkg.Dependencies["vite"]
+	_, b := pkg.DevDependencies["vite"]
+	return a || b
 }

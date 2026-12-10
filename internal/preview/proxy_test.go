@@ -435,3 +435,32 @@ func TestParsePortRange(t *testing.T) {
 		}
 	}
 }
+
+func TestAHostHeaderOverrideIsWhatTheAppIsSent(t *testing.T) {
+	f := newFixture(t, func(w http.ResponseWriter, r *http.Request) {})
+	seen := make(chan string, 4)
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { seen <- r.Host; io.WriteString(w, "ok") }))
+	defer app.Close()
+	for name, override := range map[string]string{"s7.keep": "", "s7.local": "localhost"} {
+		port, err := f.hub.OpenHost(name, strings.TrimPrefix(app.URL, "http://"), override)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tok := f.hub.Signer.Mint(name, PurposeSession, time.Minute)
+		req, _ := http.NewRequest("GET", "http://127.0.0.1:"+strconv.Itoa(port)+"/", nil)
+		req.Host = "myserver.lan:9101"
+		req.AddCookie(&http.Cookie{Name: sessionCookieName(port), Value: tok})
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		want := "myserver.lan:9101"
+		if override != "" {
+			want = override
+		}
+		if got := <-seen; got != want {
+			t.Errorf("override %q: the app was sent Host %q, want %q", override, got, want)
+		}
+	}
+}

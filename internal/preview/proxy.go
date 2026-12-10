@@ -83,7 +83,10 @@ func ParsePortRange(s string) (low, high int, err error) {
 // Open starts proxying a free port of the range to target ("host:port" on the
 // container network) and returns that port. Calling it again for the same key
 // with the same target returns the same port.
-func (h *Hub) Open(key, target string) (int, error) {
+func (h *Hub) Open(key, target string) (int, error) { return h.OpenHost(key, target, "") }
+
+// OpenHost is Open with a Host header to send the app instead of the browser's ("" keeps the browser's).
+func (h *Hub) OpenHost(key, target, hostHeader string) (int, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
@@ -104,7 +107,7 @@ func (h *Hub) Open(key, target string) (int, error) {
 		return 0, err
 	}
 	l := &listener{port: port, target: target, ln: ln}
-	l.srv = &http.Server{Handler: h.handler(key, port, target), ReadHeaderTimeout: 10 * time.Second}
+	l.srv = &http.Server{Handler: h.handler(key, port, target, hostHeader), ReadHeaderTimeout: 10 * time.Second}
 	h.byKey[key] = l
 	go l.srv.Serve(ln)
 	return port, nil
@@ -171,12 +174,15 @@ func (h *Hub) CloseAll() {
 	}
 }
 
-func (h *Hub) handler(key string, port int, target string) http.Handler {
+func (h *Hub) handler(key string, port int, target, hostHeader string) http.Handler {
 	up := &url.URL{Scheme: "http", Host: target}
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(up)
 			pr.Out.Host = pr.In.Host // some dev servers check it
+			if hostHeader != "" {
+				pr.Out.Host = hostHeader // and some refuse any name but localhost
+			}
 			pr.Out.Header.Set("Cookie", filterCookieHeader(pr.In.Header.Values("Cookie")))
 			if pr.Out.Header.Get("Cookie") == "" {
 				pr.Out.Header.Del("Cookie")

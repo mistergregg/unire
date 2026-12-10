@@ -231,7 +231,13 @@ func TestJavaGoesThroughTheProxyToo(t *testing.T) {
 	if !strings.Contains(o, "-Dhttps.proxyHost=unire-egress") || !strings.Contains(o, "-Dhttps.proxyPort=3128") {
 		t.Errorf("JAVA_TOOL_OPTIONS = %q", o)
 	}
+	if env["NODE_USE_ENV_PROXY"] != "1" {
+		t.Errorf("Node's fetch must be told to use the proxy: %v", env)
+	}
 	if _, ok := (Info{}).ProxyEnv()["JAVA_TOOL_OPTIONS"]; ok {
 		t.Error("no proxy address, but Java options were set")
+	}
+	if _, ok := (Info{}).ProxyEnv()["NODE_USE_ENV_PROXY"]; ok {
+		t.Error("no proxy address, but Node was told to use one")
 	}
 }

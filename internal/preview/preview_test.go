@@ -168,3 +168,54 @@ func TestCatalogRecipesAreValid(t *testing.T) {
 		}
 	}
 }
+
+func withPackage(pkg string, names ...string) fstest.MapFS {
+	m := files(names...)
+	m["package.json"] = &fstest.MapFile{Data: []byte(pkg)}
+	return m
+}
+
+func TestDetectViteEvenThoughItHasAnIndexHTML(t *testing.T) {
+	repo := withPackage(`{"scripts":{"dev":"vite"},"dependencies":{"react":"^19"},"devDependencies":{"vite":"^8"}}`, "index.html", "src/main.jsx")
+	got := Detect(repo)
+	if len(got) != 1 || got[0].Recipe.Name != "vite" || got[0].Image != SandboxImage || got[0].HostHeader != "localhost" {
+		t.Fatalf("got %+v", got)
+	}
+	if got[0].Port != 8080 || got[0].Ready.HTTPPath != "/" {
+		t.Fatalf("recipe %+v", got[0].Recipe)
+	}
+}
+
+func TestOtherPackagesAreNotVite(t *testing.T) {
+	for name, pkg := range map[string]string{
+		"no vite":       `{"scripts":{"dev":"serve"},"dependencies":{"serve":"1"}}`,
+		"no dev script": `{"scripts":{"build":"vite build"},"devDependencies":{"vite":"^8"}}`,
+		"not json":      `{nope`,
+	} {
+		got := Detect(withPackage(pkg, "index.html"))
+		if len(got) != 1 || got[0].Recipe.Name != "static" {
+			t.Errorf("%s: got %+v, want the static recipe", name, got)
+		}
+	}
+	if got := Detect(withPackage(`{"scripts":{"dev":"serve"}}`)); len(got) != 0 {
+		t.Errorf("a package.json alone is not previewable: %+v", got)
+	}
+}
+
+func TestViteInASubfolderOfAMonorepo(t *testing.T) {
+	repo := fstest.MapFS{"web/package.json": {Data: []byte(`{"scripts":{"dev":"vite"},"devDependencies":{"vite":"^8"}}`)}, "api/main.go": {Data: []byte("x")}}
+	got := Detect(repo)
+	if len(got) != 1 || got[0].Name != "web" || got[0].Recipe.Name != "vite" || got[0].Dir != "web" {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestConfigCanChooseViteButNotItsImageOrHostHeader(t *testing.T) {
+	ps, err := ParseConfig([]byte(`{"previews":[{"name":"ui","recipe":"vite","dir":"web","command":["npm","run","start"]}]}`))
+	if err != nil || len(ps) != 1 || ps[0].Image != SandboxImage || ps[0].HostHeader != "localhost" || ps[0].Command[2] != "start" {
+		t.Fatalf("got %+v %v", ps, err)
+	}
+	if _, err := ParseConfig([]byte(`{"previews":[{"name":"ui","recipe":"vite","host_header":"evil"}]}`)); err == nil {
+		t.Fatal("a config must not set the host header")
+	}
+}

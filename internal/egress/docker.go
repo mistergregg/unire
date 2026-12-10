@@ -41,6 +41,11 @@ func (i Info) ProxyEnv() map[string]string {
 	if opts := javaProxyOptions(u); opts != "" {
 		env["JAVA_TOOL_OPTIONS"] = opts
 	}
+	// Node's built-in fetch (corepack, which installs pnpm and yarn, and every tool that uses fetch)
+	// ignores them too, until told to read them (Node 22.21 and later; older Nodes ignore this).
+	if u != "" {
+		env["NODE_USE_ENV_PROXY"] = "1"
+	}
 	return env
 }
 

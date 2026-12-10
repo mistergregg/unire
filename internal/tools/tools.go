@@ -236,7 +236,8 @@ func WithAutoOpen(set []Tool) []Tool {
 var (
 	PRStatus = Tool{
 		Name: "pr-status",
-		Usage: `unire pr-status - show this conversation's pull request and the state of its checks (builds and tests). Use it to see whether your changes pass. ` +
+		Usage: `unire pr-status - show this conversation's pull request and the state of its checks (builds and tests) and its actions (the workflow runs). Use it to see whether your changes pass. ` +
+			`After one is merged it also lists the actions that ran on the branch it merged into. ` +
 			`You cannot merge a pull request: the owner does that. To close or reopen one, use pr-close or pr-reopen; never undo your own commits to get the same effect.`,
 	}
 	PRComments = Tool{

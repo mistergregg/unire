@@ -297,6 +297,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/sessions/{id}/fork", s.auth(s.getFork))
 	mux.HandleFunc("GET /api/sessions/{id}/links", s.auth(s.getLinks))
 	mux.HandleFunc("POST /api/sessions/{id}/parent", s.auth(s.setParent))
+	mux.HandleFunc("GET /api/pulls", s.auth(s.listAllPulls))
 	mux.HandleFunc("GET /api/sessions/{id}/pulls", s.auth(s.getPulls))
 	mux.HandleFunc("POST /api/sessions/{id}/pulls", s.auth(s.openPull))
 	mux.HandleFunc("POST /api/sessions/{id}/pulls/dismiss", s.auth(s.dismissPullProposal))

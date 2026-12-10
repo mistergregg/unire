@@ -135,7 +135,7 @@ which Unire answers while the agent runs (the sandbox script writes the request
 as `@call <tool>` in the same folder questions use, and waits for the answer):
 
 ```
-unire pr-status                      # the pull request and each check's state
+unire pr-status                      # the pull request, each check, and the actions (workflow runs); after a merge, the actions on the branch it landed on too
 unire pr-comments                    # reviews and comments, with file and line
 unire pr-reply "added the test"      # a comment on the pull request
 ```

@@ -1,9 +1,10 @@
 "use strict";
 
 // Pull requests of the open conversation: Unire asks whether to open one for a
-// branch the agent pushed, then follows it (its state, checks and comments) and
-// can hand a failing check or a review comment back to the agent as a reply.
-// Uses the helpers from app.js and chat.js.
+// branch the agent pushed, then follows it (its state, checks, actions and
+// comments) and can hand a failing check or a review comment back to the agent
+// as a reply. After a merge it also follows the actions on the branch it landed
+// on. Uses the helpers from app.js and chat.js.
 
 let pullsData = { proposals: [], pulls: [] };
 let pullsFor = ""; // the conversation pullsData belongs to
@@ -63,11 +64,117 @@ async function watchPulls(token) {
 const CHECK_TEXT = { success: "checks passed", failure: "checks failing", pending: "checks running", none: "no checks" };
 
 function summaryLine(p) {
-  const failed = p.checks.filter((c) => c.state === "failure").length;
+  const failed = (p.checks || []).filter((c) => c.state === "failure").length;
   const bits = [CHECK_TEXT[p.summary] || ""];
-  if (p.summary === "failure" && failed) bits[0] = failed + " of " + p.checks.length + " checks failing";
-  if (p.comments.length) bits.push(p.comments.length + (p.comments.length === 1 ? " comment" : " comments"));
+  if (p.summary === "failure" && failed) bits[0] = failed + " of " + (p.checks || []).length + " checks failing";
+  if ((p.comments || []).length) bits.push(p.comments.length + (p.comments.length === 1 ? " comment" : " comments"));
   return bits.filter(Boolean).join(" · ");
+}
+
+// A workflow run that is also listed as a check (the fallback when the token
+// cannot read check runs) is shown once, under Actions.
+function visibleChecks(p) {
+  const keys = new Set((p.actions || []).map((a) => a.name + "\n" + (a.url || "")));
+  return (p.checks || []).filter((c) => !keys.has(c.name + "\n" + (c.url || "")));
+}
+
+function rollup(actions) {
+  if (!actions || !actions.length) return "none";
+  if (actions.some((a) => a.state === "failure")) return "failure";
+  if (actions.some((a) => a.state === "pending")) return "pending";
+  return "success";
+}
+
+function actionPhrase(actions, summary) {
+  const named = (state) => actions.filter((a) => a.state === state).map((a) => a.name);
+  if (summary === "failure") {
+    const n = named("failure");
+    return n.slice(0, 3).join(", ") + (n.length > 3 ? "…" : "") + " failing";
+  }
+  if (summary === "pending") {
+    const n = named("pending");
+    return (n.length ? n.slice(0, 2).join(", ") + " " : "") + "running";
+  }
+  if (summary === "success") return "passed";
+  return "";
+}
+
+// The line next to the checks: the actions on the branch it merged into, once
+// those exist, otherwise the actions on the pull request itself.
+function actionStatus(p) {
+  const onBranch = p.state === "merged" && p.branchActions && p.branchActions.length;
+  const list = onBranch ? p.branchActions : (p.actions || []);
+  if (!list.length) return null;
+  const summary = onBranch ? (p.branchSummary || rollup(list)) : rollup(list);
+  const phrase = actionPhrase(list, summary);
+  if (!phrase) return null;
+  const text = onBranch ? ("on " + (p.base || "the branch") + ": " + phrase) : ("actions: " + phrase);
+  return { summary, text };
+}
+
+function actionStatusSpan(p) {
+  const s = actionStatus(p);
+  if (!s) return null;
+  return el("span", { class: "pr-checks " + s.summary }, s.text);
+}
+
+function actionItems(actions) {
+  return el("ul", { class: "pr-list" }, ...actions.map((a) =>
+    el("li", { class: "pr-check " + (a.state || "pending") }, el("span", { class: "dot" }),
+      a.url ? el("a", { href: a.url, target: "_blank", rel: "noopener noreferrer" }, a.name) : a.name,
+      el("span", { class: "muted" }, " " + (a.state || "")))));
+}
+
+function appendActionLists(parent, p) {
+  if (p.actions && p.actions.length) {
+    parent.append(el("div", { class: "pr-action-label" }, "Actions"), actionItems(p.actions));
+  }
+  if (p.state === "merged" && p.branchActions && p.branchActions.length) {
+    parent.append(el("div", { class: "pr-action-label" }, "Actions on " + (p.base || "the branch it merged into")), actionItems(p.branchActions));
+  }
+}
+
+function clipTask(s) {
+  const chars = [...s];
+  return chars.length > 80 ? chars.slice(0, 80).join("") : s;
+}
+
+function branchFailurePrompt(p) {
+  const where = p.base || "the default branch";
+  const failed = (p.branchActions || []).filter((a) => a.state === "failure");
+  const lines = (failed.length ? failed : (p.branchActions || [])).map((a) => "- " + a.name + (a.url ? ": " + a.url : "")).join("\n");
+  return "Pull request " + p.repo + " #" + p.number + " (" + p.url + ") was merged into " + where + ", and the actions there failed:\n" +
+    lines + "\n\nFind out why. Fix it on a new branch from " + where + " and open a pull request. Do not push straight to " + where + ".";
+}
+
+function repoForPull(p, repos) {
+  const found = (repos || []).find((r) => r.serverId === p.serverId && r.fullName === p.repo);
+  if (!found || !found.cloneUrl) return null;
+  return { serverId: found.serverId, fullName: found.fullName, cloneUrl: found.cloneUrl, base: p.base || "" };
+}
+
+// Opens the New chat form, starting from the branch the pull request landed on.
+// Nothing is sent until the owner presses Start, and the agent is told not to
+// push straight to that branch.
+async function lookAtBranchFailure(p, repos) {
+  const repo = repoForPull(p, repos);
+  const where = p.base || "the default branch";
+  await openNew({
+    task: clipTask("Actions failed on " + (p.base || "main") + " after #" + p.number),
+    repos: repo ? [repo] : [],
+    prompt: branchFailurePrompt(p),
+    note: "Starts from " + where + ", where the actions ran after #" + p.number + " merged. Nothing starts until you press Start.",
+  });
+}
+
+function branchFailureButton(p, repos) {
+  const where = p.base || "the default branch";
+  const b = el("button", {
+    type: "button", class: "small",
+    title: "Opens a new chat starting from " + where + ". Nothing starts until you press Start.",
+  }, "Look at this in a new chat");
+  b.addEventListener("click", () => guarded(b, () => lookAtBranchFailure(p, repos)));
+  return b;
 }
 
 // What the agent is told when you hand it a problem: the facts, and to push to the
@@ -91,14 +198,19 @@ function pullCard(p) {
   const details = el("details", { class: "pr-details" });
   details.open = openPulls.has(key);
   details.addEventListener("toggle", () => { if (details.open) openPulls.add(key); else openPulls.delete(key); });
-  details.append(el("summary", {}, el("span", { class: "muted" }, p.repo + " · " + p.branch + (p.base ? " → " + p.base : "")), checks));
+  const summaryBits = [el("span", { class: "muted" }, p.repo + " · " + p.branch + (p.base ? " → " + p.base : "")), checks];
+  const actionLine = actionStatusSpan(p);
+  if (actionLine) summaryBits.push(actionLine);
+  details.append(el("summary", {}, ...summaryBits));
   if (p.error) details.append(el("p", { class: "err" }, "Could not read it from the server: " + p.error));
-  if (p.checks.length) {
-    details.append(el("ul", { class: "pr-list" }, ...p.checks.map((c) =>
+  const shownChecks = visibleChecks(p);
+  if (shownChecks.length) {
+    details.append(el("ul", { class: "pr-list" }, ...shownChecks.map((c) =>
       el("li", { class: "pr-check " + c.state }, el("span", { class: "dot" }),
         c.url ? el("a", { href: c.url, target: "_blank", rel: "noopener noreferrer" }, c.name) : c.name,
         el("span", { class: "muted" }, " " + c.state)))));
   }
+  appendActionLists(details, p);
   if (p.comments.length) {
     details.append(el("div", { class: "pr-comments" }, ...p.comments.map((c) =>
       el("div", { class: "pr-comment" },
@@ -114,6 +226,9 @@ function pullCard(p) {
     if (p.comments.length) actions.append(handButton("Ask the agent to address the comments", commentsMessage(p), free));
     // Auto-fix used all its tries: start over, the current commit included.
     if (pullsData.autoFix !== false && p.fixTries >= (pullsData.maxFix || 4)) actions.append(retryButton(free));
+  } else if (p.state === "merged" && p.branchSummary === "failure") {
+    const repos = (typeof thread !== "undefined" && thread[0] && thread[0].s && thread[0].s.repos) || [];
+    actions.append(branchFailureButton(p, repos));
   }
   // Closing or reopening is done on the git server, not by the agent. Nothing is merged.
   actions.append(anotherButton(p, details));
@@ -507,6 +622,8 @@ function updateForm(p, up) {
 
 // ---- cross-repo pull requests overview ----
 let prOverviewState = "all"; // "all", "open", "merged", "closed"
+let prOverviewWatch = 0;
+const prLive = new Map(); // pullKey -> the live view, including actions
 
 function initPullsOverview() {
   const toolbar = document.querySelector("#view-prs .prs-toolbar");
@@ -529,11 +646,34 @@ function initPullsOverview() {
 }
 initPullsOverview();
 
+async function refreshPullOverview() {
+  try {
+    const d = await api("GET", "/api/pulls");
+    prLive.clear();
+    for (const p of (d && d.pulls) || []) prLive.set(pullKey(p), p);
+  } catch (_) { /* the list still shows, without the action lines */ }
+}
+
 async function openPullsOverview() {
   stopPolling();
   show("prs");
+  const token = ++prOverviewWatch;
   await refreshSidebar();
+  await refreshPullOverview();
+  if (prOverviewWatch !== token || currentView !== "prs") return;
   renderPullsOverview();
+  watchPullOverview(token);
+}
+
+// Looks again while this page is open: a merge starts new actions, and they finish later.
+async function watchPullOverview(token) {
+  while (prOverviewWatch === token && currentView === "prs") {
+    await new Promise((res) => setTimeout(res, 30000));
+    if (prOverviewWatch !== token || currentView !== "prs") return;
+    await refreshPullOverview();
+    if (prOverviewWatch !== token || currentView !== "prs") return;
+    renderPullsOverview();
+  }
 }
 
 function renderPullsOverview() {
@@ -543,10 +683,12 @@ function renderPullsOverview() {
   const rows = [];
   for (const s of sideList || []) {
     for (const p of s.pulls || []) {
-      const state = p.state || "open";
+      const live = prLive.get(pullKey(p));
+      const shown = live ? Object.assign({}, p, live) : p;
+      const state = shown.state || "open";
       if (prOverviewState !== "all" && state !== prOverviewState) continue;
-      if (q && !(p.repo + " " + p.title + " " + p.branch + " " + (p.base || "") + " " + s.task + " #" + p.number).toLowerCase().includes(q)) continue;
-      rows.push({ s, p, state });
+      if (q && !(shown.repo + " " + shown.title + " " + shown.branch + " " + (shown.base || "") + " " + s.task + " #" + shown.number).toLowerCase().includes(q)) continue;
+      rows.push({ s, p: shown, state });
     }
   }
   const rank = { open: 0, merged: 1, closed: 2 };
@@ -568,14 +710,18 @@ function renderPullsOverview() {
     const extIcon = el("span", { class: "btn-icon", "aria-hidden": "true" });
     extIcon.innerHTML = iconSvg("external");
     const extLink = el("a", { class: "button ghost compact", href: p.url, target: "_blank", rel: "noopener noreferrer" }, "Git server", extIcon);
+    const rowActions = el("div", { class: "pr-actions" }, chatBtn, extLink);
+    if (p.state === "merged" && p.branchSummary === "failure") rowActions.append(branchFailureButton(p, s.repos));
+    const status = actionStatusSpan(p);
 
-    return el("div", { class: "pr-overview-card " + state },
+    return el("div", { class: "pr-overview-card " + (p.state || state) },
       el("div", { class: "pr-head" },
         el("a", { class: "pr-title", href: p.url, target: "_blank", rel: "noopener noreferrer" }, "#" + p.number + " " + p.title),
-        el("span", { class: "pr-state " + state }, state)),
+        el("span", { class: "pr-state " + (p.state || state) }, p.state || state)),
       el("div", { class: "pr-overview-meta" },
         el("span", {}, p.repo + " · ", el("code", {}, p.branch), p.base ? " → " + p.base : ""),
         el("span", {}, s.task + " · " + ago(lastTouched(s)))),
-      el("div", { class: "pr-actions" }, chatBtn, extLink));
+      status ? el("div", { class: "pr-overview-meta" }, status) : "",
+      rowActions);
   }));
 }

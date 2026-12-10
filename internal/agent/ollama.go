@@ -249,6 +249,10 @@ func (o ollama) configArgs() ([]string, error) {
 		// Responses API rejects that item type, so keep every source of them
 		// off; they need an OpenAI sign-in anyway.
 	}
+	// Codex otherwise sends usage metrics (token counts, model name, timings
+	// and an install id) to ab.chatgpt.com. An Ollama chat is meant to stay on
+	// the owner's own machines, so turn that off.
+	args = append(args, "-c", "analytics.enabled=false")
 	for _, f := range ollamaOffFeatures {
 		args = append(args, "-c", "features."+f+"=false")
 	}

@@ -310,13 +310,7 @@ async function openNew(prefill) {
     $("n-query").disabled = false;
     $("n-query").placeholder = "Add a repo: search your git servers";
   }
-  if (networkInfo) {
-    const def = networkInfo.modes.find((m) => m.id === networkInfo.mode);
-    $("n-network").replaceChildren(
-      el("option", { value: "" }, "Default: " + (def ? def.label : networkInfo.mode)),
-      ...networkInfo.modes.map((m) => el("option", { value: m.id }, m.label)));
-    updateNetworkDesc();
-  }
+  if (networkInfo) fillNetworkSelect();
 
   show("new");
   if (sideList.length) renderSidebar(sideList);
@@ -343,14 +337,8 @@ async function openNew(prefill) {
     }),
     api("GET", "/api/network").then((net) => {
       if (!active()) return;
-      const prevNet = $("n-network").value;
       networkInfo = net;
-      const def = net.modes.find((m) => m.id === net.mode);
-      $("n-network").replaceChildren(
-        el("option", { value: "" }, "Default: " + (def ? def.label : net.mode)),
-        ...net.modes.map((m) => el("option", { value: m.id }, m.label)));
-      if (prevNet && net.modes.some((m) => m.id === prevNet)) $("n-network").value = prevNet;
-      updateNetworkDesc();
+      fillNetworkSelect();
     }),
     api("GET", "/api/agents").then((agents) => {
       if (!active()) return;
@@ -360,13 +348,36 @@ async function openNew(prefill) {
       $("n-agent").replaceChildren(...agents.map((a) => el("option", { value: a.id }, agentOptionLabel(a))));
       if (prevAgent && agents.some((a) => a.id === prevAgent)) $("n-agent").value = prevAgent;
       newModel.fill(agents.find((a) => a.id === $("n-agent").value), prevModel);
+      fillNetworkSelect();
     }),
   ]);
 }
 
+// The mode a new chat with the chosen agent gets when "Default" is picked: the
+// saved default, or the agent's own (an agent on the owner's server starts in
+// agent-only mode).
+function defaultNetworkMode() {
+  const own = networkInfo.agentModes && networkInfo.agentModes[$("n-agent").value];
+  return own || networkInfo.mode;
+}
+
+// fillNetworkSelect lists the modes, naming the default the chosen agent gets,
+// and keeps the owner's pick.
+function fillNetworkSelect() {
+  if (!networkInfo) return;
+  const prev = $("n-network").value;
+  const id = defaultNetworkMode();
+  const def = networkInfo.modes.find((m) => m.id === id);
+  $("n-network").replaceChildren(
+    el("option", { value: "" }, "Default: " + (def ? def.label : id)),
+    ...networkInfo.modes.map((m) => el("option", { value: m.id }, m.label)));
+  if (prev && networkInfo.modes.some((m) => m.id === prev)) $("n-network").value = prev;
+  updateNetworkDesc();
+}
+
 function updateNetworkDesc() {
   if (!networkInfo) return;
-  const id = $("n-network").value || networkInfo.mode;
+  const id = $("n-network").value || defaultNetworkMode();
   const warn = id === "full" ? " Use this only for repos you trust." : "";
   const off = !networkInfo.protection.available && id !== "full" ? " Not available right now: " + networkInfo.protection.reason + "." : "";
   $("n-network-desc").textContent = modeText(id) + warn + off;
@@ -462,7 +473,10 @@ $("n-ws-save").addEventListener("click", () => guarded($("n-ws-save"), async () 
 // The model for the first message follows the agent picked for it.
 let newAgents = [];
 const newModel = modelPicker($("n-model"), $("n-model-name"));
-$("n-agent").addEventListener("change", () => newModel.fill(newAgents.find((a) => a.id === $("n-agent").value), ""));
+$("n-agent").addEventListener("change", () => {
+  newModel.fill(newAgents.find((a) => a.id === $("n-agent").value), "");
+  fillNetworkSelect();
+});
 
 // Private reads memory and does not write it, so the memory switch is not a second choice.
 const memoryHelpDefault = $("n-memory-help").textContent;

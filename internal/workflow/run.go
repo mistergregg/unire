@@ -520,15 +520,18 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 
 type worker struct {
 	spec        session.Spec
-	conv        string            // the agent's conversation this run worked in (to carry it on next time)
-	mu          sync.Mutex        // guards what the repo tool adds while the agent runs
-	liveName    string            // title requested live via unire name
-	added       []session.Repo    // repos brought in while the agent ran
-	addedTokens map[string]string // their tokens, by directory
-	addedHeads  map[string]string // where each started
-	ad          agent.Adapter     // the agent that worked this turn, asked to fix a push that fails
-	agentEnv    map[string]string // optional env vars for endpoint-configured agents (never given to git)
-	ref         string            // its conversation
+	conv        string              // the agent's conversation this run worked in (to carry it on next time)
+	mu          sync.Mutex          // guards what the repo tool adds while the agent runs
+	liveName    string              // title requested live via unire name
+	liveIgnore  map[string]int      // repo dirs currently being cloned or checked out
+	liveGen     map[string]uint64   // bumped at start and end of repo clone/checkout
+	liveSeeded  map[string]liveStat // files already present in a repo added mid-turn
+	added       []session.Repo      // repos brought in while the agent ran
+	addedTokens map[string]string   // their tokens, by directory
+	addedHeads  map[string]string   // where each started
+	ad          agent.Adapter       // the agent that worked this turn, asked to fix a push that fails
+	agentEnv    map[string]string   // optional env vars for endpoint-configured agents (never given to git)
+	ref         string              // its conversation
 	sb          runner.Sandbox
 	opt         Options
 }
@@ -1176,6 +1179,16 @@ func (w *worker) addRepo(ctx context.Context, query string) string {
 	w.mu.Unlock()
 
 	dir := workspace + "/" + r.Dir
+	watching := w.liveWatching()
+	seeded := false
+	if watching {
+		w.liveRepoStart(r.Dir)
+		defer func() {
+			if !seeded {
+				w.liveRepoCancel(r.Dir)
+			}
+		}()
+	}
 	if w.cloned(ctx, dir) { // an earlier turn of the conversation already has it here
 		if err := w.checkoutBranch(ctx, dir, &repo, spec.Branch(), spec.FreshBranch); err != nil {
 			return "Could not use " + r.Dir + ": " + err.Error()
@@ -1199,6 +1212,10 @@ func (w *worker) addRepo(ctx context.Context, query string) string {
 	head, err := w.headOf(ctx, dir, &repo)
 	if err != nil {
 		return "Could not read " + r.Dir + ": " + err.Error()
+	}
+	if watching {
+		w.liveRepoFinish(ctx, r.Dir)
+		seeded = true
 	}
 	w.mu.Lock()
 	w.added = append(w.added, repo)

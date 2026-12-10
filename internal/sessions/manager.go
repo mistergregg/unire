@@ -155,7 +155,6 @@ type Manager struct {
 	mu      sync.Mutex
 	cancels map[string]context.CancelFunc
 	agents  map[string]string           // queued or running session -> its agent
-	priv    int                         // private chats among them; they need the shared agent home to themselves
 	asks    map[string]chan string      // questions waiting for the owner, by session id + "/" + question id
 	saving  map[string]chan struct{}    // sessions whose memory is still being saved; closed when done
 	live    map[string]chan agent.Steer // running sessions whose agent takes messages
@@ -288,19 +287,6 @@ func (m *Manager) Start(req Request) (store.Session, error) {
 		removeSaved(saved)
 		return store.Session{}, errors.New("unire is shutting down")
 	}
-	// A private chat copies the shared agent home aside and puts it back when the
-	// turn ends. Beside another chat, that copy would put the other chat's own
-	// conversation back, or delete it. Each waits for the other.
-	if req.Private && len(m.agents) > 0 {
-		m.mu.Unlock()
-		removeSaved(saved)
-		return store.Session{}, errors.New("a private chat uses the agent home on its own, so it waits until other chats finish")
-	}
-	if !req.Private && m.priv > 0 {
-		m.mu.Unlock()
-		removeSaved(saved)
-		return store.Session{}, errors.New("a private chat is using the agent home; wait until it finishes")
-	}
 	if err := m.st.CreateSession(rec); err != nil {
 		m.mu.Unlock()
 		removeSaved(saved)
@@ -309,9 +295,6 @@ func (m *Manager) Start(req Request) (store.Session, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancels[spec.ID] = cancel
 	m.agents[spec.ID] = spec.Agent
-	if req.Private {
-		m.priv++
-	}
 	m.wg.Add(1)
 	m.mu.Unlock()
 
@@ -389,9 +372,6 @@ func (m *Manager) run(ctx context.Context, j job) {
 		m.mu.Lock()
 		delete(m.cancels, spec.ID)
 		delete(m.agents, spec.ID)
-		if j.private && m.priv > 0 {
-			m.priv--
-		}
 		m.mu.Unlock()
 	}()
 	// The owner can talk to a steerable agent while it works.

@@ -2,7 +2,6 @@ package server
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -162,7 +161,7 @@ func TestPrivateChatIsNotKept(t *testing.T) {
 	}
 }
 
-func TestPrivateChatWaitsAndARunningOneCanBeDiscarded(t *testing.T) {
+func TestPrivateChatRunsAlongsideOthersAndCanBeDiscarded(t *testing.T) {
 	e := newEnv(t)
 	base := withServer(t, e, "tok")
 	e.box.block = make(chan struct{})
@@ -173,22 +172,21 @@ func TestPrivateChatWaitsAndARunningOneCanBeDiscarded(t *testing.T) {
 	}
 	oid := ordinary["id"].(string)
 	e.waitStatus(oid, "running")
-	if code, res := e.launch(base, map[string]any{"private": true}); code != http.StatusBadRequest || !strings.Contains(fmt.Sprint(res["error"]), "other chats") {
-		t.Fatalf("private while another chat runs = %d %v", code, res)
-	}
-	close(e.box.block)
-	e.waitStatus(oid, "done")
 
-	e.box.block = make(chan struct{})
 	code, priv := e.launch(base, map[string]any{"private": true, "prompt": "still running"})
 	if code != http.StatusCreated {
-		t.Fatalf("private launch = %d %v", code, priv)
+		t.Fatalf("private while another chat runs = %d %v", code, priv)
 	}
 	pid := priv["id"].(string)
 	e.waitStatus(pid, "running")
-	if code, res := e.launch(base, map[string]any{"private": false, "prompt": "not yet"}); code != http.StatusBadRequest || !strings.Contains(fmt.Sprint(res["error"]), "private chat") {
-		t.Fatalf("ordinary while private runs = %d %v", code, res)
+
+	code, ordinary2 := e.launch(base, map[string]any{"private": false, "prompt": "also runs"})
+	if code != http.StatusCreated {
+		t.Fatalf("ordinary while private runs = %d %v", code, ordinary2)
 	}
+	oid2 := ordinary2["id"].(string)
+	e.waitStatus(oid2, "running")
+
 	// Deleting a running private chat stops it and removes the conversation.
 	if code, body := e.do("DELETE", "/api/sessions/"+pid, nil); code != 200 {
 		t.Fatalf("delete running private = %d %s", code, body)
@@ -196,10 +194,8 @@ func TestPrivateChatWaitsAndARunningOneCanBeDiscarded(t *testing.T) {
 	if code, body := e.do("GET", "/api/sessions/"+pid, nil); code != http.StatusNotFound {
 		t.Fatalf("after delete = %d %s", code, body)
 	}
-	// The agent was asked to stop. Let it finish so the test process can exit.
-	select {
-	case <-e.box.block:
-	default:
-		close(e.box.block)
-	}
+	// Let the ordinary chats finish so the test process can exit.
+	close(e.box.block)
+	e.waitStatus(oid, "done")
+	e.waitStatus(oid2, "done")
 }

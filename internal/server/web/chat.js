@@ -1690,6 +1690,7 @@ function renderSidePRs(data) {
     const commentsCount = (p.comments || []).length;
     const commentsLabel = commentsCount ? (commentsCount + (commentsCount === 1 ? " comment" : " comments")) : "";
     const metaLine = [p.repo, "#" + p.number, p.branch + (p.base ? " → " + p.base : "")].join(" · ");
+    const actionLine = typeof actionStatusSpan === "function" ? actionStatusSpan(p) : null;
 
     const extIcon = el("span", { class: "btn-icon", "aria-hidden": "true" });
     extIcon.innerHTML = iconSvg("external");
@@ -1702,10 +1703,14 @@ function renderSidePRs(data) {
       el("div", { class: "side-pr-meta muted" }, metaLine),
       el("div", { class: "side-pr-sub" },
         el("span", { class: "pr-checks " + (p.summary || "none") }, checksLabel),
+        actionLine || "",
         commentsLabel ? el("span", { class: "muted" }, " · " + commentsLabel) : ""
       ),
       el("div", { class: "side-pr-actions" },
-        el("a", { class: "button ghost tiny", href: p.url, target: "_blank", rel: "noopener noreferrer" }, "Open on git server", extIcon)
+        el("a", { class: "button ghost tiny", href: p.url, target: "_blank", rel: "noopener noreferrer" }, "Open on git server", extIcon),
+        (p.state === "merged" && p.branchSummary === "failure" && typeof branchFailureButton === "function")
+          ? branchFailureButton(p, (typeof thread !== "undefined" && thread[0] && thread[0].s && thread[0].s.repos) || [])
+          : ""
       )
     );
     items.push(card);

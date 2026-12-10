@@ -84,6 +84,10 @@ func TestAPushedBranchIsOfferedAndOpenedAfterTheOwnerSaysYes(t *testing.T) {
 	if !strings.Contains(opened, "Fix the bug") {
 		t.Errorf("the pull request was not opened with the title: %q", opened)
 	}
+	code, body = e.do("GET", "/api/pulls", nil)
+	if code != 200 || !strings.Contains(body, `"number":9`) || !strings.Contains(body, `"rootId":"c1"`) || !strings.Contains(body, `"task":"Fix the bug"`) {
+		t.Fatalf("all pulls = %d %s", code, body)
+	}
 
 	code, body = e.do("GET", "/api/sessions/c1/pulls", nil)
 	json.Unmarshal([]byte(body), &got)

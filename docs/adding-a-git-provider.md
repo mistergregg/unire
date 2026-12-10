@@ -64,7 +64,10 @@ That's all. The provider shows up in the server list and the repo search once bu
 
 A provider that can open pull requests also implements `PullRequests`
 (`internal/gitprovider/pullrequests.go`): `CreatePR`, `GetPR`, `Checks`,
-`Comments` and `AddComment`. Map the server's own states onto the shared ones
+`Actions`, `Comments` and `AddComment`. `Actions` lists the workflow runs for
+one commit (an empty list when the server has none). When a merged pull request
+has no single commit on its base branch, also implement `MergeCommitFinder`.
+Map the server's own states onto the shared ones
 (`PROpen`/`PRMerged`/`PRClosed`, and `CheckPending`/`CheckSuccess`/`CheckFailure`),
 leave system notes out of the comments, and add a case to
 `TestPullRequestsOnEveryProvider` in `pullrequests_test.go`. `doJSON` sends and

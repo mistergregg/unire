@@ -98,7 +98,7 @@ func (s *Server) autoFixConversation(ctx context.Context, rootID string) bool {
 		}
 		switch {
 		case v.State != "open", v.Summary != "failure", v.Pending, v.HeadSHA == "":
-			continue // not failing, or not finished (the logs would be incomplete)
+			continue // not an open pull request with finished failing checks. Actions on the branch it merged into are only shown; they do not start a fix here.
 		case rec.FixSHA == v.HeadSHA:
 			continue // this commit was already tried
 		case rec.FixAttempts >= maxAutoFix:

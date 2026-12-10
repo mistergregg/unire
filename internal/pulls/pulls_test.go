@@ -129,6 +129,99 @@ func TestAPushedBranchIsOfferedThenOpenedOnce(t *testing.T) {
 	}
 }
 
+func TestAMergedPullRequestShowsTheActionsOnTheBranchItLandedOn(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v3/repos/o/r/pulls/4":
+			w.Write([]byte(`{"number":4,"title":"Fix it","html_url":"http://git/pr/4","state":"closed","merged":true,"merge_commit_sha":"def","head":{"ref":"agent/x","sha":"abc"},"base":{"ref":"main"}}`))
+		case "/api/v3/repos/o/r/pulls/5":
+			// Rebase: no merge commit. The message on main names the pull request.
+			w.Write([]byte(`{"number":5,"title":"Also","html_url":"http://git/pr/5","state":"closed","merged":true,"head":{"ref":"agent/x","sha":"eee"},"base":{"ref":"main"}}`))
+		case "/api/v3/repos/o/r/pulls/6":
+			// Fast-forward: the pull request head is the commit that landed.
+			w.Write([]byte(`{"number":6,"title":"Forward","html_url":"http://git/pr/6","state":"closed","merged":true,"merge_commit_sha":"fff","head":{"ref":"agent/x","sha":"fff"},"base":{"ref":"main"}}`))
+		case "/api/v3/repos/o/r/actions/runs":
+			switch r.URL.Query().Get("head_sha") {
+			case "abc":
+				w.Write([]byte(`{"workflow_runs":[{"name":"CI","status":"completed","conclusion":"success","html_url":"http://git/ci","event":"pull_request"}]}`))
+			case "def":
+				w.Write([]byte(`{"workflow_runs":[{"name":"image","status":"completed","conclusion":"failure","html_url":"http://git/image","event":"push"}]}`))
+			case "landed":
+				w.Write([]byte(`{"workflow_runs":[{"name":"image","status":"in_progress","html_url":"http://git/image","event":"push"}]}`))
+			case "fff":
+				w.Write([]byte(`{"workflow_runs":[{"name":"CI","status":"completed","conclusion":"success","html_url":"http://git/ci","event":"pull_request"},{"name":"image","status":"completed","conclusion":"failure","html_url":"http://git/image","event":"push"}]}`))
+			default:
+				w.Write([]byte(`{"workflow_runs":[]}`))
+			}
+		case "/api/v3/repos/o/r/commits":
+			w.Write([]byte(`[{"sha":"landed","commit":{"message":"Also (#5)"}}]`))
+		default:
+			if strings.HasSuffix(r.URL.Path, "/check-runs") {
+				w.Write([]byte(`{"check_runs":[{"name":"build","status":"completed","conclusion":"success","html_url":"http://git/build"}]}`))
+				return
+			}
+			if strings.HasSuffix(r.URL.Path, "/status") {
+				w.Write([]byte(`{"statuses":[]}`))
+				return
+			}
+			http.Error(w, `{"message":"no route"}`, 404)
+		}
+	}))
+	t.Cleanup(api.Close)
+	g, err := st.AddGitServer(store.GitServer{Name: "hub", Type: "github", BaseURL: api.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := store.RepoRef{ServerID: g.ID, FullName: "o/r", CloneURL: api.URL + "/o/r.git"}
+	if err := st.CreateSession(store.Session{ID: "s1", Task: "Fix the login", Agent: "claude", Mode: "hands-off", Prompt: "p", Branch: "agent/x", Repos: []store.RepoRef{ref}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{4, 5, 6} {
+		if err := st.AddPullRequest(store.PullRequest{RootID: "s1", ServerID: g.ID, Repo: "o/r", Number: n, Branch: "agent/x", Base: "main", Title: "t", URL: "http://git/pr/" + fmt.Sprint(n)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := &Service{Store: st, Provider: func(g store.GitServer) (gitprovider.Provider, error) {
+		return gitprovider.New(gitprovider.Config{Type: g.Type, BaseURL: g.BaseURL, Token: "t"})
+	}}
+	list, err := svc.List(context.Background(), "s1")
+	if err != nil || len(list) != 3 {
+		t.Fatalf("list = %+v, %v", list, err)
+	}
+	by := map[int]View{}
+	for _, v := range list {
+		by[v.Number] = v
+	}
+	merged := by[4]
+	if merged.Summary != "success" || merged.BranchSummary != "failure" || len(merged.BranchActions) != 1 || merged.BranchActions[0].Name != "image" {
+		t.Fatalf("merge commit actions = %+v", merged)
+	}
+	if len(merged.Actions) != 1 || merged.Actions[0].Name != "CI" || merged.Actions[0].State != gitprovider.CheckSuccess {
+		t.Fatalf("pull request actions = %+v", merged.Actions)
+	}
+	rebase := by[5]
+	if rebase.BranchSummary != "pending" || len(rebase.BranchActions) != 1 || rebase.BranchActions[0].URL != "http://git/image" {
+		t.Fatalf("rebase actions = %+v", rebase)
+	}
+	forward := by[6]
+	if forward.BranchSummary != "failure" || len(forward.BranchActions) != 1 || forward.BranchActions[0].Event != "push" || len(forward.Actions) != 1 || forward.Actions[0].Event != "pull_request" {
+		t.Fatalf("fast-forward split = actions %+v branch %+v", forward.Actions, forward.BranchActions)
+	}
+	status := svc.Call(context.Background(), "s1", ToolStatus, "")
+	if !strings.Contains(status, "actions on main after merge (failure)") || !strings.Contains(status, "image: failure") {
+		t.Errorf("status should name the failed action on main:\n%s", status)
+	}
+	// The checks on the pull request still passed, so this is not a failing pull request.
+	if strings.Contains(status, "checks failure") {
+		t.Errorf("the pull request's own checks passed:\n%s", status)
+	}
+}
+
 func TestABranchTheConversationDidNotPushCannotBeOpened(t *testing.T) {
 	svc, thread, _ := setup(t)
 	props, _ := svc.Proposals(context.Background(), thread)

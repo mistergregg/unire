@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mistergregg/unire/internal/runner"
+	"github.com/mistergregg/unire/internal/session"
 )
 
 // dirSandbox runs commands on the host, with /workspace standing for a folder.
@@ -25,6 +27,13 @@ func (d dirSandbox) Exec(ctx context.Context, o runner.ExecOpts) error {
 		args[i] = a
 	}
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+	if o.Dir != "" {
+		dir := o.Dir
+		if dir == workspace || strings.HasPrefix(dir, workspace+"/") {
+			dir = d.root + strings.TrimPrefix(dir, workspace)
+		}
+		cmd.Dir = dir
+	}
 	cmd.Stdout, cmd.Stderr = o.Stdout, o.Stderr
 	return cmd.Run()
 }
@@ -178,5 +187,154 @@ func TestLiveFilesShowOnlyTheFileNamedByAPattern(t *testing.T) {
 	got := strings.Join(seen.paths(), "|")
 	if got != `unire-report.json={"unireReport":1}` {
 		t.Fatalf("shown = %q (only the report may be shown, not other .json files)", got)
+	}
+}
+
+func runGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(),
+		"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com",
+		"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com",
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+func TestLiveFilesIgnoreFilesInARepoAddedMidTurn(t *testing.T) {
+	if _, err := exec.LookPath("find"); err != nil {
+		t.Skip("no find")
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+
+	// Build a remote bare repo containing files that match LiveExts.
+	src := t.TempDir()
+	base := time.Now().Add(-time.Hour)
+	writeAt(t, filepath.Join(src, "logo.png"), "pngdata", base)
+	writeAt(t, filepath.Join(src, "docs", "guide.docx"), "orig", base)
+	writeAt(t, filepath.Join(src, "nested", "chart.png"), "chartdata", base)
+	runGit(t, src, "init", "-b", "main")
+	runGit(t, src, "add", ".")
+	runGit(t, src, "commit", "-m", "initial")
+
+	remote := filepath.Join(t.TempDir(), "backend.git")
+	runGit(t, src, "clone", "--bare", src, remote)
+
+	root := t.TempDir()
+	writeAt(t, filepath.Join(root, "frontend", "old.docx"), "old", base)
+
+	var seen liveSeen
+	w := &worker{
+		spec: session.Spec{ID: "s1", Task: "inspect"},
+		sb:   dirSandbox{root},
+		opt: Options{
+			LiveExts:   []string{".docx", ".png"},
+			OnLiveFile: seen.add,
+			LivePoll:   20 * time.Millisecond,
+			Err:        io.Discard,
+			AddRepo: func(context.Context, string) (*AddedRepo, string) {
+				return &AddedRepo{Dir: "backend", URL: remote, Base: "main"}, ""
+			},
+		},
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done, finish := context.WithCancel(ctx)
+	ended := make(chan struct{})
+	go func() { defer close(ended); w.watchLiveFiles(ctx, done) }()
+	time.Sleep(60 * time.Millisecond)
+
+	if msg := w.addRepo(ctx, "backend"); !strings.Contains(msg, "Cloned into /workspace/backend") {
+		t.Fatalf("addRepo = %q", msg)
+	}
+	time.Sleep(120 * time.Millisecond)
+	if got := seen.paths(); len(got) != 0 {
+		t.Fatalf("cloned repo files were shown as live files: %v", got)
+	}
+
+	// Files created or edited after the clone must still be shown.
+	writeAt(t, filepath.Join(root, "backend", "created.docx"), "new", base.Add(time.Minute))
+	writeAt(t, filepath.Join(root, "backend", "docs", "guide.docx"), "edited", base.Add(time.Minute))
+	time.Sleep(120 * time.Millisecond)
+	finish()
+	<-ended
+
+	got := map[string]bool{}
+	for _, p := range seen.paths() {
+		got[p] = true
+	}
+	want := map[string]bool{
+		"backend/created.docx=new":       true,
+		"backend/docs/guide.docx=edited": true,
+	}
+	if len(got) != len(want) {
+		t.Fatalf("shown = %v, want %v", seen.paths(), want)
+	}
+	for k := range want {
+		if !got[k] {
+			t.Fatalf("shown = %v, missing %q", seen.paths(), k)
+		}
+	}
+}
+
+func TestLiveFilesIgnoreTransientFilesDuringCloneAndRecoverOnCancel(t *testing.T) {
+	if _, err := exec.LookPath("find"); err != nil {
+		t.Skip("no find")
+	}
+	root := t.TempDir()
+	base := time.Now().Add(-time.Hour)
+
+	var seen liveSeen
+	w := &worker{
+		sb: dirSandbox{root},
+		opt: Options{
+			LiveExts:   []string{".docx"},
+			OnLiveFile: seen.add,
+			LivePoll:   15 * time.Millisecond,
+		},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done, finish := context.WithCancel(ctx)
+	ended := make(chan struct{})
+	go func() { defer close(ended); w.watchLiveFiles(ctx, done) }()
+	time.Sleep(50 * time.Millisecond)
+
+	// While backend is cloning, its files are ignored, while other folders still work.
+	w.liveRepoStart("backend")
+	writeAt(t, filepath.Join(root, "backend", "midclone.docx"), "clone", base.Add(time.Minute))
+	writeAt(t, filepath.Join(root, "frontend", "active.docx"), "active", base.Add(time.Minute))
+	time.Sleep(100 * time.Millisecond)
+	w.liveRepoFinish(ctx, "backend")
+	time.Sleep(80 * time.Millisecond)
+
+	// A cancelled clone leaves the directory watchable again.
+	w.liveRepoStart("other")
+	w.liveRepoCancel("other")
+	writeAt(t, filepath.Join(root, "other", "after.docx"), "after", base.Add(2*time.Minute))
+	time.Sleep(100 * time.Millisecond)
+	finish()
+	<-ended
+
+	got := map[string]bool{}
+	for _, p := range seen.paths() {
+		got[p] = true
+	}
+	want := map[string]bool{
+		"frontend/active.docx=active": true,
+		"other/after.docx=after":      true,
+	}
+	if len(got) != len(want) {
+		t.Fatalf("shown = %v, want %v", seen.paths(), want)
+	}
+	for k := range want {
+		if !got[k] {
+			t.Fatalf("shown = %v, missing %q", seen.paths(), k)
+		}
 	}
 }

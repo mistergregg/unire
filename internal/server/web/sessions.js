@@ -127,7 +127,7 @@ function renderSidebar(list) {
   // Draw again only when something changed, so the little lights keep pulsing
   // instead of starting over every few seconds.
   const sig = q + "|" + sideFilter + "|" + selectedRoot + "|" + visible.length + "|" + sorted.length + "|" + Math.floor(Date.now() / 60000) + "|" +
-    visible.map((s) => [s.id, s.task, s.status, s.latestStatus, s.waiting, s.unviewed ? 1 : 0, s.lastActive, (s.pulls || []).map((p) => p.number + ":" + p.state).join("-")].join(":")).join(",");
+    visible.map((s) => [s.id, s.task, s.status, s.latestStatus, s.waiting, s.unviewed ? 1 : 0, s.private ? 1 : 0, s.lastActive, (s.pulls || []).map((p) => p.number + ":" + p.state).join("-")].join(":")).join(",");
   if (sig === sideSignature) return;
   sideSignature = sig;
   const emptyText = q ? "No chats match."
@@ -213,7 +213,7 @@ function sessionRow(s) {
     href: "#c=" + encodeURIComponent(s.id) },
     el("span", { class: "dot" }),
     el("div", { class: "side-item-content" },
-      el("div", { class: "item-head" }, s.automation ? automationMark(s.automation) : "", el("span", { class: "name", title: s.task }, s.task), el("span", { class: "when" }, ago(lastTouched(s)))),
+      el("div", { class: "item-head" }, s.automation ? automationMark(s.automation) : "", s.private ? el("span", { class: "private-mark", title: "This chat is not kept" }, "Private") : "", el("span", { class: "name", title: s.task }, s.task), el("span", { class: "when" }, ago(lastTouched(s)))),
       el("div", { class: "muted small-line" }, s.agent + " · " + s.repos.map((r) => r.fullName.split("/").pop()).join(", ")),
       pullsRow,
       s.waiting ? el("span", { class: "badge st-attention" }, "needs you") : ""));
@@ -266,6 +266,11 @@ async function openNew(prefill) {
   setHash("");
   $("n-submit").disabled = false;
   $("new-form").reset();
+  // reset restores the checkboxes. It does not clear the disabled flag Private
+  // sets, or the memory choice it was holding, so put those back too.
+  memoryBeforePrivate = null;
+  $("n-memory").disabled = false;
+  $("n-memory-help").textContent = memoryHelpDefault;
   newAttach.clear();
   $("n-prompt").style.height = "";
   selected = [];
@@ -274,7 +279,7 @@ async function openNew(prefill) {
   forkFrom = (prefill && prefill.forkFrom) || "";
   newTaskId = (prefill && prefill.taskId) || "";
   $("n-results").replaceChildren(); $("n-results").hidden = true;
-  $("n-parent").replaceChildren(el("option", { value: "" }, "None"), ...sideList.map((c) => el("option", { value: c.id }, c.task)));
+  $("n-parent").replaceChildren(el("option", { value: "" }, "None"), ...sideList.filter((c) => !c.private).map((c) => el("option", { value: c.id }, c.task)));
   $("n-suggest").hidden = true;
   if (prefill) {
     $("n-task").value = prefill.task;
@@ -459,6 +464,24 @@ let newAgents = [];
 const newModel = modelPicker($("n-model"), $("n-model-name"));
 $("n-agent").addEventListener("change", () => newModel.fill(newAgents.find((a) => a.id === $("n-agent").value), ""));
 
+// Private reads memory and does not write it, so the memory switch is not a second choice.
+const memoryHelpDefault = $("n-memory-help").textContent;
+let memoryBeforePrivate = null;
+$("n-private").addEventListener("change", () => {
+  const on = $("n-private").checked;
+  if (on) {
+    memoryBeforePrivate = $("n-memory").checked;
+    $("n-memory").checked = true;
+  } else if (memoryBeforePrivate !== null) {
+    $("n-memory").checked = memoryBeforePrivate;
+    memoryBeforePrivate = null;
+  }
+  $("n-memory").disabled = on;
+  $("n-memory-help").textContent = on
+    ? "A private chat reads project memory and does not update it."
+    : memoryHelpDefault;
+});
+
 // Files attached to the first message.
 const newAttach = attachPicker($("n-files"), $("n-attach"), $("n-prompt"), $("n-previews"));
 
@@ -469,11 +492,13 @@ $("new-form").addEventListener("submit", (e) => {
   guarded($("n-submit"), async () => {
     const s = await api("POST", "/api/sessions", {
       task: $("n-task").value, agent: $("n-agent").value, model: newModel.value(), prompt: $("n-prompt").value,
-      network: $("n-network").value, memory: $("n-memory").checked, repos: refsOf(),
+      network: $("n-network").value, memory: $("n-memory").checked, private: $("n-private").checked, repos: refsOf(),
       forkFrom, parent: $("n-parent").value, images: newAttach.list(), taskId: newTaskId,
     });
     newTaskId = "";
     newAttach.clear();
+    $("n-private").checked = false;
+    $("n-private").dispatchEvent(new Event("change"));
     try { localStorage.removeItem("unire_draft_new"); } catch (_) {}
     await openSession(s.id);
   });

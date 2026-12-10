@@ -99,6 +99,9 @@ type Options struct {
 	// OnWorkDone is called once the agent has finished and its work is pushed,
 	// before the memory step. It is not called when the session fails earlier.
 	OnWorkDone func(res Result, err error)
+	// Private reads project memory and does not write it, and puts the agent's
+	// home back so the conversation it stored there is gone when the turn ends.
+	Private bool
 	// PickBranch, when set, turns a clean title into the final branch name
 	// before the first push. It returns the branch name to push (unchanged when
 	// the branch is already in use or does not need renaming).
@@ -250,6 +253,15 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 	}
 	fmt.Fprintf(opt.Err, "sandbox ready (%.1fs)\n", time.Since(began).Seconds())
 	defer func() {
+		if opt.Private {
+			// Put the agent home back before the container is removed, so the
+			// conversation it wrote into the shared login volume does not stay.
+			rctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			if err := sb.Exec(rctx, runner.ExecOpts{Argv: []string{"sh", "-c", privateHomeRestore}}); err != nil {
+				fmt.Fprintf(opt.Err, "private: could not put the agent home back: %v\n", err)
+			}
+			cancel()
+		}
 		stopCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		_ = sb.Stop(stopCtx)
@@ -341,6 +353,14 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 	}
 	w.installSkills(ctx, opt.Skills)
 	w.installSandboxFiles(ctx, opt.SandboxFiles)
+	if opt.Private {
+		fmt.Fprintln(opt.Err, "private: this chat is not saved, and project memory is not updated")
+		if err := w.sb.Exec(ctx, runner.ExecOpts{Argv: []string{"sh", "-c", privateHomeSnapshot}}); err != nil {
+			// Without the copy there is nothing to put back, so the conversation
+			// the agent would write would stay in the shared home. Do not run it.
+			return res, fmt.Errorf("private: could not freeze the agent home: %w", err)
+		}
+	}
 	// The prompt for a fresh conversation, if the saved one cannot be carried on, gets the
 	// same memory, tools and note on where the code is.
 	if fb := opt.Fallback; fb != "" {
@@ -504,7 +524,7 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 	if opt.OnWorkDone != nil {
 		opt.OnWorkDone(Result{Name: requestedName, PRTitle: prTitle, PRBody: prBody, Shared: shared, Conversation: w.conv}, workErr)
 	}
-	if opt.Mem != nil && ctx.Err() == nil {
+	if opt.Mem != nil && !opt.Private && ctx.Err() == nil {
 		res = w.rememberSession(ctx, adapter, spec, ref, startHeads, outcomes, agentErr, out.buf)
 	}
 	if requestedName == "" && res.Name != "" {

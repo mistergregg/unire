@@ -627,7 +627,7 @@ func TestOllamaEndpointAllowedInProtectedModesAndRequiresConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ollamaReq := Request{Task: "local", Agent: "ollama", Prompt: "go", Mode: "hands-off", Network: egress.ModeAgentOnly}
+	ollamaReq := Request{Task: "local", Agent: "ollama", Model: "llama3", Prompt: "go", Mode: "hands-off", Network: egress.ModeAgentOnly}
 	if _, err := m.Start(ollamaReq); err == nil {
 		t.Fatal("starting ollama without endpoint URL should fail")
 	}

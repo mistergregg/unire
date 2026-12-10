@@ -160,6 +160,13 @@ function setViewHash(hash) {
   if ((hash ? "#" + hash : "") === location.hash) return;
   try { history.replaceState(null, "", target); } catch (_) {}
 }
+function syncNewChatSelection() {
+  const isNew = currentView === "new";
+  const priv = isNew && Boolean($("n-private") && $("n-private").checked);
+  $("new-session").classList.toggle("selected", isNew && !priv); // lit while the new-chat screen is open
+  const privBtn = $("new-private-session");
+  if (privBtn) privBtn.classList.toggle("selected", isNew && priv);
+}
 function show(name) {
   if (name !== "session" && typeof leavePrivateChat === "function") leavePrivateChat();
   currentView = name;
@@ -170,12 +177,13 @@ function show(name) {
   $("workspace").classList.toggle("chat-open", name !== "sessions"); // on a phone: the active view in pane, not the sidebar
   $("workspace").classList.toggle("in-session", name === "session");
   document.querySelector("main").classList.toggle("wide", true);
-  $("new-session").classList.toggle("selected", name === "new"); // lit while the new-chat screen is open
+  syncNewChatSelection();
   $("nav").hidden = $("logout").hidden = name === "auth";
   // Coming back to the chat list closes Workspace, so the chats have the room.
   if (name === "sessions") setSideNavOpen(false);
   document.querySelectorAll(".tab").forEach((t) => t.setAttribute("aria-current", String(TAB_OF[name] === t.dataset.view)));
   if (name === "sessions") setViewHash("");
+  else if (name === "new") setViewHash($("n-private") && $("n-private").checked ? "new-private" : "new");
   else if (name !== "auth" && name !== "session" && name !== "repomem" && name !== "settings" && name !== "health" && name !== "task") setViewHash(name);
   if (name === "sessions" || name === "auth") window.scrollTo(0, 0);
   if (name === "session") measureChatHead();
@@ -249,7 +257,7 @@ async function navigateHash() {
   if (hm) return await openHealth(hm[1] || "checks");
   if (h === "#errors") return await openHealth("errors");
   const byHash = {
-    "#new": openNew, "#prs": openPullsOverview, "#tasks": openTasks, "#automations": openAutomations, "#agents": openAgents,
+    "#new": openNew, "#new-private": () => openNew({ private: true }), "#prs": openPullsOverview, "#tasks": openTasks, "#automations": openAutomations, "#agents": openAgents,
     "#memory": openMemory, "#servers": openServers,
   };
   if (byHash[h]) return await byHash[h]();

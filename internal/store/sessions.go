@@ -105,6 +105,7 @@ type Session struct {
 	Error        string
 	Network      string // network mode: internet, agent-only or full
 	Memory       bool   // use and update project memory
+	Private      bool   // read everything already stored; keep nothing this chat produces
 	ParentID     string // the session this one continues, or empty
 	ForkedFrom   string // the conversation (its first session) this one was started from, or empty
 	UpstreamID   string // the conversation (its first session) it keeps getting updates from, or empty
@@ -120,18 +121,19 @@ type Session struct {
 	FinishedAt   time.Time // zero until it ends
 }
 
-const sessionCols = `id, task, agent, mode, prompt, branch, status, error, repos, created_at, started_at, finished_at, network, memory, parent_id, forked_from, upstream_id, upstream_seen, auto_fix, agent_conv, model, task_id, run_model`
+const sessionCols = `id, task, agent, mode, prompt, branch, status, error, repos, created_at, started_at, finished_at, network, memory, parent_id, forked_from, upstream_id, upstream_seen, auto_fix, agent_conv, model, task_id, run_model, private`
 
 func scanSession(sc interface{ Scan(...any) error }) (Session, error) {
 	var x Session
 	var repos string
 	var created, started, finished int64
-	var mem, autoFix int
-	if err := sc.Scan(&x.ID, &x.Task, &x.Agent, &x.Mode, &x.Prompt, &x.Branch, &x.Status, &x.Error, &repos, &created, &started, &finished, &x.Network, &mem, &x.ParentID, &x.ForkedFrom, &x.UpstreamID, &x.UpstreamSeen, &autoFix, &x.AgentConv, &x.Model, &x.TaskID, &x.RunModel); err != nil {
+	var mem, autoFix, priv int
+	if err := sc.Scan(&x.ID, &x.Task, &x.Agent, &x.Mode, &x.Prompt, &x.Branch, &x.Status, &x.Error, &repos, &created, &started, &finished, &x.Network, &mem, &x.ParentID, &x.ForkedFrom, &x.UpstreamID, &x.UpstreamSeen, &autoFix, &x.AgentConv, &x.Model, &x.TaskID, &x.RunModel, &priv); err != nil {
 		return x, err
 	}
 	x.Memory = mem != 0
 	x.AutoFix = autoFix != 0
+	x.Private = priv != 0
 	if err := json.Unmarshal([]byte(repos), &x.Repos); err != nil {
 		return x, err
 	}
@@ -159,6 +161,10 @@ func (s *Store) CreateSession(x Session) error {
 	if x.Memory {
 		mem = 1
 	}
+	priv := 0
+	if x.Private {
+		priv = 1
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -168,8 +174,8 @@ func (s *Store) CreateSession(x Session) error {
 	if err := assignTask(tx, &x, now); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT INTO sessions (`+sessionCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '')`,
-		x.ID, x.Task, x.Agent, x.Mode, x.Prompt, x.Branch, StatusQueued, "", string(b), now, x.Network, mem, x.ParentID, x.ForkedFrom, x.UpstreamID, x.UpstreamSeen, autoFixInt(x), x.AgentConv, x.Model, x.TaskID); err != nil {
+	if _, err := tx.Exec(`INSERT INTO sessions (`+sessionCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)`,
+		x.ID, x.Task, x.Agent, x.Mode, x.Prompt, x.Branch, StatusQueued, "", string(b), now, x.Network, mem, x.ParentID, x.ForkedFrom, x.UpstreamID, x.UpstreamSeen, autoFixInt(x), x.AgentConv, x.Model, x.TaskID, priv); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -236,6 +242,112 @@ func (s *Store) DeleteSession(id string) (bool, error) {
 	}
 	n, err := res.RowsAffected()
 	return n > 0, err
+}
+
+// PrivateRoots lists the first turn of every private conversation.
+func (s *Store) PrivateRoots() ([]string, error) {
+	rows, err := s.db.Query(`SELECT id FROM sessions WHERE private = 1 AND parent_id = ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// DiscardAllPrivate removes every private conversation. A restart calls it so a
+// private chat cannot survive the process that was showing it.
+func (s *Store) DiscardAllPrivate() error {
+	roots, err := s.PrivateRoots()
+	if err != nil {
+		return err
+	}
+	for _, id := range roots {
+		if _, _, err := s.DiscardConversation(id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DiscardConversation removes a private conversation and the chat data stored
+// for it: every turn, its log, any summary, and its task when that task is not
+// shared and has no pull request. A task that still has a pull request is kept
+// and retitled "Private", so what was asked is not left on the tasks page.
+// Pull requests stay, because they are the work on the git server. ids are the
+// turns removed. ok is false when id is not a private conversation.
+func (s *Store) DiscardConversation(id string) (ids []string, ok bool, err error) {
+	thread, err := s.Thread(id)
+	if err != nil || len(thread) == 0 {
+		return nil, false, err
+	}
+	root := thread[0]
+	if !root.Private {
+		return nil, false, nil
+	}
+	tasks := map[string]bool{}
+	for _, t := range thread {
+		ids = append(ids, t.ID)
+		if t.TaskID != "" {
+			tasks[t.TaskID] = true
+		}
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, false, err
+	}
+	defer tx.Rollback()
+	for _, sid := range ids {
+		if _, err := tx.Exec(`DELETE FROM session_summaries WHERE session_id = ?`, sid); err != nil {
+			return nil, false, err
+		}
+	}
+	if _, err := tx.Exec(`DELETE FROM dismissed_proposals WHERE root_id = ?`, root.ID); err != nil {
+		return nil, false, err
+	}
+	if _, err := tx.Exec(`UPDATE sessions SET upstream_id = '', upstream_seen = 0 WHERE upstream_id = ?`, root.ID); err != nil {
+		return nil, false, err
+	}
+	if _, err := tx.Exec(`DELETE FROM task_chats WHERE root_id = ?`, root.ID); err != nil {
+		return nil, false, err
+	}
+	for taskID := range tasks {
+		var chats, prs int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM task_chats WHERE task_id = ?`, taskID).Scan(&chats); err != nil {
+			return nil, false, err
+		}
+		if chats > 0 {
+			continue // another conversation still uses this task
+		}
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM pull_requests WHERE task_id = ?`, taskID).Scan(&prs); err != nil {
+			return nil, false, err
+		}
+		if prs == 0 {
+			if _, err := tx.Exec(`DELETE FROM tasks WHERE id = ?`, taskID); err != nil {
+				return nil, false, err
+			}
+			continue
+		}
+		if _, err := tx.Exec(`UPDATE tasks SET title = 'Private' WHERE id = ?`, taskID); err != nil {
+			return nil, false, err
+		}
+	}
+	for _, sid := range ids {
+		if _, err := tx.Exec(`DELETE FROM sessions WHERE id = ?`, sid); err != nil {
+			return nil, false, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, false, err
+	}
+	return ids, true, nil
 }
 
 // Event is one line of a session's log.
@@ -376,6 +488,12 @@ func (s *Store) ChildOf(id string) (Session, bool, error) {
 func (s *Store) SetTask(id, task string) error {
 	if _, err := s.db.Exec(`UPDATE sessions SET task = ? WHERE id = ?`, task, id); err != nil {
 		return err
+	}
+	var priv int
+	_ = s.db.QueryRow(`SELECT private FROM sessions WHERE id = ?`, id).Scan(&priv)
+	if priv != 0 {
+		// The tasks page must not keep a private chat's title after the chat is gone.
+		return nil
 	}
 	// The task a conversation started with is named after it.
 	_, err := s.db.Exec(`UPDATE tasks SET title = ? WHERE id = ?`, task, AutoTaskID(id))

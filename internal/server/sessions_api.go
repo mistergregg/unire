@@ -436,6 +436,7 @@ type sessionView struct {
 	Error        string          `json:"error"`
 	Network      string          `json:"network"`
 	Memory       bool            `json:"memory"`
+	Private      bool            `json:"private,omitempty"`
 	Parent       string          `json:"parent,omitempty"`
 	TaskID       string          `json:"taskId,omitempty"`       // the task this turn worked on
 	CanSteer     bool            `json:"canSteer"`               // the agent takes messages while it works
@@ -455,7 +456,7 @@ type sessionView struct {
 
 func toView(x store.Session) sessionView {
 	v := sessionView{ID: x.ID, Task: x.Task, Agent: x.Agent, Model: x.Model, Mode: x.Mode, Prompt: x.Prompt, Branch: x.Branch, Status: x.Status, Error: x.Error,
-		Network: x.Network, Memory: x.Memory, Parent: x.ParentID, TaskID: x.TaskID, Repos: x.Repos, CreatedAt: x.CreatedAt.Unix(),
+		Network: x.Network, Memory: x.Memory, Private: x.Private, Parent: x.ParentID, TaskID: x.TaskID, Repos: x.Repos, CreatedAt: x.CreatedAt.Unix(),
 		CanSteer: x.Mode == agent.HandsOff && agent.CanSteer(x.Agent)}
 	if v.Repos == nil {
 		v.Repos = []store.RepoRef{} // a chat without repos; the page expects a list
@@ -594,6 +595,7 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {
 		Prompt   string          `json:"prompt"`
 		Network  string          `json:"network"` // empty means the saved default
 		Memory   *bool           `json:"memory"`  // omitted means on
+		Private  bool            `json:"private"` // read everything already stored; keep nothing this chat produces
 		Repos    []store.RepoRef `json:"repos"`
 		ForkFrom string          `json:"forkFrom"` // start from this conversation: it is told what happened there
 		Parent   string          `json:"parent"`   // follow this conversation: it is told what happens there
@@ -661,6 +663,10 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {
 			serverError(w)
 			return
 		}
+		if thread[0].Private {
+			writeErr(w, http.StatusBadRequest, "a private chat is not kept, so a new chat cannot start from it")
+			return
+		}
 		forkedFrom = thread[0].ID
 		repos0, where := s.forkState(r.Context(), thread)
 		if len(req.Repos) == 0 {
@@ -675,6 +681,10 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {
 		pt, err := s.threadOf(req.Parent)
 		if err != nil || len(pt) == 0 {
 			writeErr(w, http.StatusBadRequest, "the parent chat no longer exists")
+			return
+		}
+		if pt[0].Private {
+			writeErr(w, http.StatusBadRequest, "a private chat cannot be a parent")
 			return
 		}
 		upstreamID = pt[0].ID
@@ -720,13 +730,16 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {
 	}
 	// Only unattended sessions exist so far; interactive ones need a terminal.
 	useMemory := req.Memory == nil || *req.Memory
+	if req.Private {
+		useMemory = true // a private chat can read memory; it does not update it
+	}
 	var branchTitle, label string
 	if req.TaskID != "" {
 		if t, ok, _ := s.store.Task(req.TaskID); ok {
 			branchTitle, label = t.Title, t.Label
 		}
 	}
-	x, err := s.sessions.Start(sessions.Request{Task: req.Task, Agent: req.Agent, Model: chosenModel, Prompt: req.Prompt, Mode: agent.HandsOff, Network: mode, Memory: useMemory, Repos: repos, Notes: append(pickNotes(picked), notes...), Preamble: preamble, ForkedFrom: forkedFrom, UpstreamID: upstreamID, Attachments: images, TaskID: req.TaskID, BranchTitle: branchTitle, Label: label})
+	x, err := s.sessions.Start(sessions.Request{Task: req.Task, Agent: req.Agent, Model: chosenModel, Prompt: req.Prompt, Mode: agent.HandsOff, Network: mode, Memory: useMemory, Private: req.Private, Repos: repos, Notes: append(pickNotes(picked), notes...), Preamble: preamble, ForkedFrom: forkedFrom, UpstreamID: upstreamID, Attachments: images, TaskID: req.TaskID, BranchTitle: branchTitle, Label: label})
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -764,6 +777,8 @@ func (s *Server) lookupSession(w http.ResponseWriter, r *http.Request) (store.Se
 	}
 	if !ok {
 		writeErr(w, http.StatusNotFound, "no such session")
+	} else if x.Private {
+		s.notePrivateView(x.ID)
 	}
 	return x, ok
 }
@@ -848,6 +863,11 @@ func (s *Server) stopSession(w http.ResponseWriter, r *http.Request) {
 func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	x, found, _ := s.store.Session(id)
+	if found && x.Private {
+		// A private chat is removed whole, including a turn that is still running.
+		s.discardPrivateChat(w, r, id)
+		return
+	}
 	ok, err := s.store.DeleteSession(id)
 	switch {
 	case err != nil:

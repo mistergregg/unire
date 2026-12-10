@@ -179,9 +179,13 @@
           </label>
           <p id="n-network-desc" class="muted"></p>
           <label class="check">
+            <input id="n-private" type="checkbox"> Private
+          </label>
+          <p id="n-private-help" class="muted">The agent can read your repos and memory. Nothing from this chat is kept: no transcript after you leave, and no update to memory. Work it commits and pushes still stays in git. The chat is removed when you leave it, and a couple of minutes after you close the tab.</p>
+          <label class="check">
             <input id="n-memory" type="checkbox" checked> Use project memory
           </label>
-          <p class="muted">The agent starts with what earlier sessions learned about these repos and writes down what it learned when it finishes.</p>
+          <p id="n-memory-help" class="muted">The agent starts with what earlier sessions learned about these repos and writes down what it learned when it finishes.</p>
           <label class="spaced">Parent chat (optional)
             <select id="n-parent"></select>
           </label>
@@ -223,6 +227,7 @@
 
     <div class="session-body">
       <div class="chat-main-col">
+        <p id="s-private" class="note" hidden>Private. This chat can read your repos and memory. Nothing from it is kept, and it is not added to memory. It is removed when you leave this page. Work it has already pushed stays in git.</p>
         <div id="chat" class="chat" aria-live="polite"></div>
         <button id="jump-bottom" type="button" class="jump-bottom" hidden title="Jump to latest message" aria-label="Jump to bottom">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12l7 7 7-7"/></svg>

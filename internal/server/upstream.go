@@ -168,6 +168,10 @@ func (s *Server) setParent(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "a chat cannot be its own parent")
 			return
 		}
+		if pt[0].Private {
+			writeErr(w, http.StatusBadRequest, "a private chat cannot be a parent")
+			return
+		}
 		// No loops: the new parent must not already follow this chat, however far up.
 		up := pt[0]
 		for i := 0; i < 50 && up.UpstreamID != ""; i++ {

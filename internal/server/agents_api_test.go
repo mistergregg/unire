@@ -17,6 +17,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/mistergregg/unire/internal/agent"
+	"github.com/mistergregg/unire/internal/egress"
 	"github.com/mistergregg/unire/internal/runner"
 	"github.com/mistergregg/unire/internal/terminal"
 )
@@ -693,6 +694,20 @@ func TestOllamaEndpointConfigModelsAndLaunch(t *testing.T) {
 		t.Fatalf("POST /api/sessions = %d %s", code, sbody)
 	}
 	e.srv.sessions.Wait()
+
+	// With no network chosen, an Ollama chat starts in agent-only mode while the
+	// saved default (internet) still applies to other agents; /api/network says so.
+	code, sbody := e.do("POST", "/api/sessions", map[string]any{"agent": "ollama", "model": "deepseek-r1:14b", "prompt": "hi"})
+	if code != 201 || !strings.Contains(sbody, `"network":"agent-only"`) {
+		t.Fatalf("ollama default network = %d %s", code, sbody)
+	}
+	e.srv.sessions.Wait()
+	if got := e.srv.defaultNetworkFor("claude"); got != egress.ModeInternet {
+		t.Errorf("claude default network = %q; want internet", got)
+	}
+	if _, nbody := e.do("GET", "/api/network", nil); !strings.Contains(nbody, `"agentModes":{"ollama":"agent-only"}`) {
+		t.Errorf("/api/network agentModes missing: %s", nbody)
+	}
 
 	// Clear contextWindow explicitly, clear API key, then delete endpoint altogether.
 	code, body = e.do("PUT", "/api/agents/ollama/endpoint", map[string]any{"url": ollamaSrv.URL, "contextWindow": 0})

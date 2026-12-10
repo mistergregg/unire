@@ -266,7 +266,7 @@ func (s *Store) MemoryStats(since time.Time) ([]MemoryStat, error) {
 			COALESCE(AVG(CASE WHEN finished_at > started_at AND started_at > 0 THEN finished_at - started_at END), 0) / 60.0,
 			COALESCE(AVG(CASE WHEN memory_chars > 0 THEN memory_chars END), 0),
 			COALESCE(AVG(CASE WHEN memory_ms > 0 THEN memory_ms END), 0) / 1000.0
-		FROM sessions WHERE created_at >= ? AND status NOT IN ('queued', 'running') GROUP BY memory`, since.Unix())
+		FROM sessions WHERE created_at >= ? AND private = 0 AND status NOT IN ('queued', 'running') GROUP BY memory`, since.Unix())
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +282,7 @@ func (s *Store) MemoryStats(since time.Time) ([]MemoryStat, error) {
 	}
 	rows.Close()
 	prs, err := s.db.Query(`SELECT s.memory, COUNT(*), COALESCE(SUM(p.state = 'merged'), 0), COALESCE(SUM(p.state = 'closed'), 0), COALESCE(SUM(p.state = 'open'), 0)
-		FROM pull_requests p JOIN sessions s ON s.id = p.root_id WHERE p.created_at >= ? GROUP BY s.memory`, since.Unix())
+		FROM pull_requests p JOIN sessions s ON s.id = p.root_id WHERE p.created_at >= ? AND s.private = 0 GROUP BY s.memory`, since.Unix())
 	if err != nil {
 		return nil, err
 	}

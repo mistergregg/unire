@@ -161,6 +161,7 @@ function setViewHash(hash) {
   try { history.replaceState(null, "", target); } catch (_) {}
 }
 function show(name) {
+  if (name !== "session" && typeof leavePrivateChat === "function") leavePrivateChat();
   currentView = name;
   if (name !== "auth" && typeof startAttention === "function") startAttention();
   if (TAB_OF[name] !== "sessions" && typeof clearSelectedSession === "function") clearSelectedSession();

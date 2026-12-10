@@ -50,7 +50,13 @@ func assignTask(tx *sql.Tx, x *Session, now int64) error {
 	}
 	if x.TaskID == "" {
 		x.TaskID = AutoTaskID(root)
-		if _, err := tx.Exec(`INSERT INTO tasks (id, title, created_at) VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING`, x.TaskID, x.Task, now); err != nil {
+		// A private chat's task is not named after what was asked. The title
+		// would outlive the chat on the tasks page, and the chat is not kept.
+		title := x.Task
+		if x.Private {
+			title = "Private"
+		}
+		if _, err := tx.Exec(`INSERT INTO tasks (id, title, created_at) VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING`, x.TaskID, title, now); err != nil {
 			return err
 		}
 	} else {

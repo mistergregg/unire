@@ -54,6 +54,18 @@ func TestMemoryStatsCompareRunsWithAndWithoutMemory(t *testing.T) {
 	mk("m1", true, StatusDone, 4000, 20000)
 	mk("m2", true, StatusFailed, 6000, 0)
 	mk("n1", false, StatusDone, 0, 0)
+	// A private chat reads memory and is not kept, so it must not move these numbers.
+	if err := s.CreateSession(Session{ID: "secret", Task: "secret task", Agent: "claude", Mode: "hands-off", Prompt: "secret prompt", Memory: true, Private: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkRunning("secret"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkFinished("secret", StatusDone, ""); err != nil {
+		t.Fatal(err)
+	}
+	s.SetMemoryStats("secret", 99999, 5*time.Second)
+	s.AddPullRequest(PullRequest{RootID: "secret", ServerID: "g", Repo: "o/r", Number: 9, Branch: "secret-branch", Title: "Secret PR", URL: "u"})
 	s.AddPullRequest(PullRequest{RootID: "m1", ServerID: "g", Repo: "o/r", Number: 1, Branch: "b", Title: "T", URL: "u"})
 	s.AddPullRequest(PullRequest{RootID: "m1", ServerID: "g", Repo: "o/r", Number: 2, Branch: "c", Title: "T", URL: "u"})
 	s.AddPullRequest(PullRequest{RootID: "n1", ServerID: "g", Repo: "o/r", Number: 3, Branch: "d", Title: "T", URL: "u"})

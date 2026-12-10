@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -10,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mistergregg/unire/addons"
 	"github.com/mistergregg/unire/internal/preview"
 	"github.com/mistergregg/unire/internal/store"
 )
@@ -207,6 +210,14 @@ func (s *Server) startPreview(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "there is no such preview in this workspace")
 		return
 	}
+	image, err := s.previewImage(r.Context(), pv.Recipe.Name)
+	if err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	if image != "" {
+		pv.Image = image
+	}
 	key := previewKey(access.Root, repo, name)
 	sb := s.sandbox()
 	s.previews.mgr.Start(key, *pv, preview.StartOpts{
@@ -274,4 +285,29 @@ func (s *Server) previewLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = io.WriteString(w, logs)
+}
+
+// previewImage is the image to run a recipe's preview in instead of the recipe's own: the sandbox image
+// with the add-ons, when an add-on that is on says its image runs that recipe (addon.json "previews").
+// The preview then has the toolchain the agent worked with, at the same version, and nothing more is
+// downloaded. "" means the recipe's own image. It is an error while that image is still being built.
+func (s *Server) previewImage(ctx context.Context, recipe string) (string, error) {
+	on := s.enabledAddons()
+	claimed := false
+	for _, a := range on {
+		if a.SkillOnly {
+			continue
+		}
+		for _, p := range a.Previews {
+			claimed = claimed || p == recipe
+		}
+	}
+	if !claimed {
+		return "", nil
+	}
+	image, err := s.addonBuilds.image(ctx, s.bgCtx, &s.bgWG, s.sandbox().Image, addons.Installed(on), false, nil)
+	if errors.Is(err, errAddonBuilding) {
+		return "", fmt.Errorf("the sandbox image with the add-ons is still being built: try again when Settings, Add-ons says it is ready")
+	}
+	return image, err
 }

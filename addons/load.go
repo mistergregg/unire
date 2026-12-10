@@ -105,6 +105,7 @@ type meta struct {
 	Tools    []AgentTool  `json:"tools"`
 	Sandbox  SandboxSpec  `json:"sandbox"`
 	Gateway  *GatewaySpec `json:"gateway"`
+	Previews []string     `json:"previews"`
 	Viewers  []viewerMeta `json:"viewers"`
 }
 
@@ -156,6 +157,9 @@ func loadOne(fsys fs.FS, dir, id, source string) (Addon, error) {
 		return Addon{}, fmt.Errorf("addon.json: %v", err)
 	}
 	a.Gateway = m.Gateway
+	if a.Previews, err = cleanPreviews(m.Previews); err != nil {
+		return Addon{}, fmt.Errorf("addon.json: %v", err)
+	}
 	if a.Viewers, err = loadViewers(sub, m.Viewers); err != nil {
 		return Addon{}, err
 	}
@@ -271,4 +275,26 @@ func firstOf(s ...string) string {
 		}
 	}
 	return ""
+}
+
+var previewRecipeRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,29}$`)
+
+// cleanPreviews checks the names of the built-in preview recipes an add-on's image runs. Whether a
+// recipe of that name exists is for the preview package to say; an unknown one is simply never used.
+func cleanPreviews(list []string) ([]string, error) {
+	if len(list) > 4 {
+		return nil, fmt.Errorf("previews: at most 4 recipes")
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, n := range list {
+		if !previewRecipeRe.MatchString(n) {
+			return nil, fmt.Errorf("previews: %q is not a recipe name", n)
+		}
+		if !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	return out, nil
 }

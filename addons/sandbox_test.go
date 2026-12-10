@@ -102,3 +102,21 @@ func TestGatewayManifestRules(t *testing.T) {
 		t.Errorf("with a login: %v", env)
 	}
 }
+
+func TestAddonCanSayItsImageRunsAPreviewRecipe(t *testing.T) {
+	good := javaFS()
+	good["j/addon.json"] = &fstest.MapFile{Data: []byte(`{"previews":["flutter","flutter","static"]}`)}
+	delete(good, "j/sandbox/settings.xml")
+	list, _ := Load(good, "x")
+	if len(list) != 1 || strings.Join(list[0].Previews, ",") != "flutter,static" {
+		t.Fatalf("previews = %+v", list)
+	}
+	for _, bad := range []string{`["Flutter"]`, `["a b"]`, `["a","b","c","d","e"]`, `[""]`} {
+		fsys := javaFS()
+		fsys["j/addon.json"] = &fstest.MapFile{Data: []byte(`{"previews":` + bad + `}`)}
+		delete(fsys, "j/sandbox/settings.xml")
+		if l, _ := Load(fsys, "x"); len(l) != 0 {
+			t.Errorf("accepted previews %s", bad)
+		}
+	}
+}

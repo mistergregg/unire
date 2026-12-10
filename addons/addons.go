@@ -46,6 +46,10 @@ type Addon struct {
 	Sandbox SandboxSpec `json:"-"`
 	// Gateway lets the sandbox use a repository that needs a login (gateway.go).
 	Gateway *GatewaySpec `json:"-"`
+	// Previews names built-in preview recipes (such as "flutter") that the add-on's image runs: the
+	// Preview tab then starts those previews in the add-on image, so the app runs with the toolchain
+	// the agent used, not with the recipe's own image (docs/previews.md).
+	Previews []string `json:"-"`
 	// BuildValues are the values of its build settings (key -> value), set by the
 	// server before the image is built; they are part of the image's hash.
 	BuildValues map[string]string `json:"-"`

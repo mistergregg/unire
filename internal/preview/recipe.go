@@ -31,8 +31,8 @@ type Recipe struct {
 var Catalog = map[string]Recipe{
 	"flutter": {
 		Name: "flutter",
-		// Not yet pinned or tried against a real project: pin a Flutter version
-		// here once one has been checked, so the preview and the agent agree.
+		// The fallback: not pinned. With the flutter add-on on, the preview runs in the add-on's image
+		// instead (internal/server/previews_api.go previewImage), at the same version as the agent.
 		Image:   "ghcr.io/cirruslabs/flutter:stable",
 		Command: []string{"flutter", "run", "-d", "web-server", "--web-hostname", "0.0.0.0", "--web-port", "8080"},
 		Port:    8080,

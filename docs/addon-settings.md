@@ -87,6 +87,10 @@ A setting with `"build": true` is read when the image is built: `install.sh` get
 - The repository must use links relative to itself in what it serves (Maven repositories, and the usual PyPI-style indexes of Artifactory, Nexus and devpi, do): an absolute link to the real host would be fetched directly, without the login.
 - The Java and Python add-ons in `unire-addons` use it.
 
+## Previews
+
+`"previews": ["flutter"]` says the add-on's image runs those built-in preview recipes (see [previews.md](previews.md)). The Preview tab then starts them in the sandbox image with the add-ons, so the app runs with the toolchain and version the agent used. Names are lower case letters, digits and dashes, at most 4; a name that is not a recipe is ignored. It only applies while the add-on is on and has an `install.sh` (an image).
+
 ## Services
 
 A service runs while its add-on is on **and** its `when` holds (no `when`: always). Unire needs Docker for this; without it the service shows **unavailable** and the add-on's other rules (such as an external address) still work.

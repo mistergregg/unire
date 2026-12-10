@@ -37,7 +37,7 @@ The folder format:
 ```
 <id>/SKILL.md     front matter (name, description), then the instructions
 <id>/install.sh   optional: what to install; the folder is at /opt/unire-addons/<id>
-<id>/addon.json   optional: {"name", "summary", "size", "env", "settings", "services", "viewers"}
+<id>/addon.json   optional: {"name", "summary", "size", "env", "settings", "services", "viewers", "previews"}
 <id>/bin/...      commands (made executable)
 <id>/viewer/...   optional: pages that show files in the chat's side panel
 <id>/sandbox/...  optional: files written into every sandbox from the settings (addon-settings.md)

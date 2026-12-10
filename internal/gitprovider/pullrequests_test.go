@@ -275,6 +275,139 @@ func TestAFailedChecksLogIsReadAndShortened(t *testing.T) {
 	}
 }
 
+func TestAnOpenPullRequestDoesNotTreatTheTemporaryMergeAsLanded(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v3/repos/o/r/pulls/7" {
+			http.Error(w, "{}", 404)
+			return
+		}
+		w.Write([]byte(`{"number":7,"title":"T","html_url":"http://x/pr/7","state":"open","merged":false,"merge_commit_sha":"temporary","head":{"ref":"agent/b","sha":"abc"},"base":{"ref":"main"}}`))
+	}))
+	defer srv.Close()
+	p, _ := New(Config{Type: "github", BaseURL: srv.URL, Token: "t"})
+	prs, _ := AsPullRequests(p)
+	got, err := prs.GetPR(context.Background(), "o/r", 7)
+	if err != nil || got.State != PROpen || got.MergeSHA != "" || got.HeadSHA != "abc" {
+		t.Fatalf("GetPR = %+v, %v", got, err)
+	}
+}
+
+func TestActionsAreTheWorkflowRunsForACommit(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v3/repos/o/r/pulls/7":
+			w.Write([]byte(`{"number":7,"merged":true,"state":"closed","merge_commit_sha":"def","head":{"ref":"agent/b","sha":"abc"},"base":{"ref":"main"}}`))
+		case "/api/v3/repos/o/r/actions/runs":
+			sha := r.URL.Query().Get("head_sha")
+			switch sha {
+			case "abc":
+				w.Write([]byte(`{"workflow_runs":[{"name":"CI","status":"completed","conclusion":"success","html_url":"http://x/ci","event":"pull_request","id":1},{"name":"CI","status":"completed","conclusion":"failure","html_url":"http://x/old","event":"pull_request","id":0}]}`))
+			case "def":
+				w.Write([]byte(`{"workflow_runs":[{"name":"image","status":"completed","conclusion":"failure","html_url":"http://x/image","event":"push","id":2},{"name":"lint","status":"in_progress","html_url":"http://x/lint","event":"push","id":3}]}`))
+			default:
+				http.Error(w, "{}", 404)
+			}
+		default:
+			http.Error(w, "{}", 404)
+		}
+	}))
+	defer srv.Close()
+	p, _ := New(Config{Type: "github", BaseURL: srv.URL, Token: "t"})
+	prs, _ := AsPullRequests(p)
+	ctx := context.Background()
+	pr, err := prs.GetPR(ctx, "o/r", 7)
+	if err != nil || pr.MergeSHA != "def" || pr.State != PRMerged {
+		t.Fatalf("GetPR = %+v, %v", pr, err)
+	}
+	onPR, err := prs.Actions(ctx, "o/r", pr.HeadSHA)
+	if err != nil || len(onPR) != 1 || onPR[0].Name != "CI" || onPR[0].State != CheckSuccess {
+		t.Fatalf("actions on the pull request = %+v, %v", onPR, err)
+	}
+	onMain, err := prs.Actions(ctx, "o/r", pr.MergeSHA)
+	if err != nil || len(onMain) != 2 || onMain[0].Name != "image" || onMain[0].State != CheckFailure || onMain[1].State != CheckPending {
+		t.Fatalf("actions on the merge commit = %+v, %v", onMain, err)
+	}
+}
+
+func TestARebaseMergeIsFoundFromTheCommitMessage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v3/repos/o/r/commits" {
+			http.Error(w, "{}", 404)
+			return
+		}
+		if r.URL.Query().Get("sha") != "main" {
+			t.Errorf("commits asked for %q", r.URL.RawQuery)
+		}
+		w.Write([]byte(`[{"sha":"nope","commit":{"message":"Bump (#17)"}},{"sha":"landed","commit":{"message":"Do the thing (#7)\n\nbody"}},{"sha":"older","commit":{"message":"earlier (#7)"}}]`))
+	}))
+	defer srv.Close()
+	p, _ := New(Config{Type: "github", BaseURL: srv.URL, Token: "t"})
+	sha, err := p.(MergeCommitFinder).MergeCommit(context.Background(), "o/r", PullRequest{State: PRMerged, Number: 7, Base: "main"})
+	if err != nil || sha != "landed" {
+		t.Fatalf("MergeCommit = %q, %v", sha, err)
+	}
+	if got := mentionsPR("see #70 and #7", 7); !got {
+		t.Error("#7 at the end should count")
+	}
+	if mentionsPR("see #70", 7) || mentionsPR("pull request #17", 7) || mentionsPR("no number", 7) {
+		t.Error("a longer number, or none, is not this pull request")
+	}
+}
+
+func TestGitLabPipelinesAreActionsOnTheMergeCommit(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/o%2Fr/merge_requests/7":
+			w.Write([]byte(`{"iid":7,"state":"merged","sha":"abc","source_branch":"agent/b","target_branch":"main","squash_commit_sha":"squashed"}`))
+		case "/api/v4/projects/o%2Fr/pipelines":
+			if r.URL.Query().Get("sha") != "squashed" {
+				http.Error(w, "{}", 404)
+				return
+			}
+			w.Write([]byte(`[{"id":4,"status":"failed","web_url":"http://x/p","name":"image","source":"push"}]`))
+		default:
+			http.Error(w, "{}", 404)
+		}
+	}))
+	defer srv.Close()
+	p, _ := New(Config{Type: "gitlab", BaseURL: srv.URL, Token: "t"})
+	prs, _ := AsPullRequests(p)
+	pr, err := prs.GetPR(context.Background(), "o/r", 7)
+	if err != nil || pr.MergeSHA != "squashed" || pr.State != PRMerged {
+		t.Fatalf("GetPR = %+v, %v", pr, err)
+	}
+	acts, err := prs.Actions(context.Background(), "o/r", pr.MergeSHA)
+	if err != nil || len(acts) != 1 || acts[0].Name != "image" || acts[0].State != CheckFailure || acts[0].Event != "push" {
+		t.Fatalf("actions = %+v, %v", acts, err)
+	}
+}
+
+func TestGiteaActionsFollowTheCommitAndAMissingAPIIsAnError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/repos/o/r/actions/runs" {
+			http.Error(w, "{}", 404)
+			return
+		}
+		w.Write([]byte(`{"workflow_runs":[{"title":"image","status":"failure","html_url":"http://x/i","event":"push","head_sha":"def","id":2},{"title":"old","status":"success","head_sha":"abc","id":1}]}`))
+	}))
+	defer srv.Close()
+	p, _ := New(Config{Type: "gitea", BaseURL: srv.URL, Token: "t"})
+	prs, _ := AsPullRequests(p)
+	acts, err := prs.Actions(context.Background(), "o/r", "def")
+	if err != nil || len(acts) != 1 || acts[0].Name != "image" || acts[0].State != CheckFailure {
+		t.Fatalf("actions = %+v, %v", acts, err)
+	}
+	missing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "{}", 404)
+	}))
+	defer missing.Close()
+	p, _ = New(Config{Type: "gitea", BaseURL: missing.URL, Token: "t"})
+	prs, _ = AsPullRequests(p)
+	if _, err := prs.Actions(context.Background(), "o/r", "def"); err == nil {
+		t.Fatal("a server without Actions should say so, so the caller can leave the list empty")
+	}
+}
+
 func TestGiteaAdmitsItHasNoLogs(t *testing.T) {
 	p, _ := New(Config{Type: "gitea", BaseURL: "http://x", Token: "t"})
 	if _, err := p.(LogProvider).FailureLog(context.Background(), "o/r", Check{}); err != ErrNoLogs {

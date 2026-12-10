@@ -317,8 +317,8 @@ a.side-item { color: inherit; text-decoration: none; }
 }
 .side-pr-title:hover { color: var(--accent); }
 .side-pr-meta { font-size: 11.5px; line-height: 1.3; word-break: break-all; }
-.side-pr-sub { font-size: 11.5px; display: flex; align-items: center; gap: 4px; }
-.side-pr-actions { display: flex; justify-content: flex-end; margin-top: 4px; }
+.side-pr-sub { font-size: 11.5px; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.side-pr-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 
 /* Side Session Details */
 .side-info-section { display: flex; flex-direction: column; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }

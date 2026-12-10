@@ -1,76 +1,81 @@
 package workflow
 
-// A private chat shares the agent login volume with every other chat, because a
-// copy of a login breaks the next token refresh. The conversation the agent
-// writes into that home must not stay there. These scripts copy the home trees
-// that hold conversations (not the login files), then put them back when the
-// turn ends, so a refresh of the login is kept and the chat is not.
+// A private chat shares the container image's login volume at /home/node, because
+// a persistent copy of a login breaks the next token refresh. To keep a private
+// chat from writing conversation files into /home/node—and to let private and
+// regular chats run concurrently—each private turn gets its own isolated HOME at
+// privateHomeDir inside its container. Logins and config are seeded from
+// /home/node before the turn, and only credential files that were created or
+// modified during the turn are atomically synced back when it ends.
 //
-// Cache and crash directories are left alone: they are large, and the
-// conversation is not stored in them.
+// Ephemeral conversation, log, cache, and crash directories are skipped when
+// seeding privateHomeDir so concurrent chats never interfere and startup stays
+// fast.
 
-const privateHomeTrees = ".claude .codex .grok .gemini .antigravity .config/antigravity .local/share/antigravity"
+const privateHomeDir = "/tmp/unire-private-home"
 
-// privateHomeSnapshot copies those trees aside, leaving login files out of the copy.
-const privateHomeSnapshot = `home=${HOME:-/home/node}
-snap=/tmp/unire-private-home
-rm -rf "$snap"
-mkdir -p "$snap"
-for tree in ` + privateHomeTrees + `; do
-  src="$home/$tree"
-  [ -d "$src" ] || continue
-  find "$src" -type f ! -path '*/cache/*' ! -path '*/crashes/*' \
-    ! -name '.credentials.json' ! -name 'auth.json' ! -name 'gemini-credentials.json' > "$snap/list" || true
-  while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    rel=${f#"$home/"}
-    mkdir -p "$snap/$(dirname "$rel")"
-    cp -a "$f" "$snap/$rel" || exit 1
-  done < "$snap/list"
-  rm -f "$snap/list"
+const privateHomeTrees = ".claude .codex .grok .gemini .antigravity* .config .local/share/antigravity* .local/share/keyrings"
+
+const privateAuthFind = `\( -name '.credentials.json' -o -iname 'auth*.json' -o -iname '*credential*' -o -path './.local/share/keyrings/*' \)`
+
+// privateHomePrepare seeds an isolated HOME ($priv) from the shared login volume
+// ($shared) and records a baseline of credential files in $base so only logins
+// refreshed during the turn are synced back later.
+const privateHomePrepare = `shared=${UNIRE_SHARED_HOME:-/home/node}
+priv=${HOME:-` + privateHomeDir + `}
+if [ "$priv" = "$shared" ]; then priv=` + privateHomeDir + `; fi
+base=${UNIRE_PRIVATE_BASE:-/tmp/unire-private-auth-base}
+rm -rf "$priv" "$base"
+mkdir -p "$priv" "$base" || exit 1
+if [ -d "$shared" ]; then
+  (cd "$shared" && for tree in ` + privateHomeTrees + `; do
+    [ -d "$tree" ] || continue
+    (cd "$shared/$tree" && find . -type f \
+      ! -path '*/cache/*' ! -path '*/crashes/*' ! -path '*/log/*' ! -path '*/logs/*' \
+      ! -path '*/projects/*' ! -path '*/sessions/*' ! -path '*/brain/*' \
+      ! -path '*/staging/*' ! -path '*/tmp/*') > "$base/list" 2>/dev/null || true
+    while IFS= read -r rel; do
+      [ -n "$rel" ] || continue
+      rel="$tree/${rel#./}"
+      mkdir -p "$priv/$(dirname "$rel")" || exit 1
+      if [ -f "$shared/$rel" ]; then cp -a "$shared/$rel" "$priv/$rel" 2>/dev/null || true; fi
+    done < "$base/list"
+    rm -f "$base/list"
+  done) || exit 1
+fi
+for rf in .claude.json .gitconfig; do
+  if [ -f "$shared/$rf" ]; then cp -a "$shared/$rf" "$priv/$rf" 2>/dev/null || true; fi
 done
-if [ -f "$home/.claude.json" ]; then cp -a "$home/.claude.json" "$snap/.claude.json"; fi
-: > "$snap/READY"
+(cd "$priv" && find . -type f ` + privateAuthFind + `) > "$base/authlist" 2>/dev/null || true
+while IFS= read -r rel; do
+  [ -n "$rel" ] || continue
+  rel=${rel#./}
+  mkdir -p "$base/$(dirname "$rel")" || exit 1
+  cp -a "$priv/$rel" "$base/$rel" || exit 1
+done < "$base/authlist"
+rm -f "$base/authlist"
+: > "$base/READY" || exit 1
 `
 
-// privateHomeRestore puts the copy back. Login files are never replaced, so a
-// token refresh during the turn stays. Files the turn created are removed.
-// It does nothing when the snapshot did not finish.
-const privateHomeRestore = `home=${HOME:-/home/node}
-snap=/tmp/unire-private-home
-[ -f "$snap/READY" ] || exit 0
-for tree in ` + privateHomeTrees + `; do
-  src="$home/$tree"
-  [ -d "$src" ] || continue
-  find "$src" -type f ! -path '*/cache/*' ! -path '*/crashes/*' \
-    ! -name '.credentials.json' ! -name 'auth.json' ! -name 'gemini-credentials.json' > /tmp/unire-private-live || true
-  while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    rel=${f#"$home/"}
-    if [ -f "$snap/$rel" ]; then
-      cmp -s "$f" "$snap/$rel" || cp -a "$snap/$rel" "$f"
-    else
-      rm -f "$f"
+// privateHomeSyncLogins atomically copies any credential file created or modified
+// during the private turn back to $shared, then removes $priv and $base.
+// It does nothing when preparation did not finish.
+const privateHomeSyncLogins = `shared=${UNIRE_SHARED_HOME:-/home/node}
+priv=${HOME:-` + privateHomeDir + `}
+if [ "$priv" = "$shared" ]; then priv=` + privateHomeDir + `; fi
+base=${UNIRE_PRIVATE_BASE:-/tmp/unire-private-auth-base}
+[ -f "$base/READY" ] || exit 0
+if [ -d "$priv" ]; then
+  (cd "$priv" && find . -type f ` + privateAuthFind + `) > "$base/authlive" 2>/dev/null || true
+  while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    rel=${rel#./}
+    if [ ! -f "$base/$rel" ] || ! cmp -s "$priv/$rel" "$base/$rel"; then
+      mkdir -p "$shared/$(dirname "$rel")"
+      tmp="$shared/$rel.unire-tmp.$$"
+      cp -a "$priv/$rel" "$tmp" && mv -f "$tmp" "$shared/$rel"
     fi
-  done < /tmp/unire-private-live
-  rm -f /tmp/unire-private-live
-done
-for tree in ` + privateHomeTrees + `; do
-  [ -d "$snap/$tree" ] || continue
-  find "$snap/$tree" -type f > /tmp/unire-private-back || true
-  while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    rel=${f#"$snap/"}
-    if [ ! -f "$home/$rel" ]; then
-      mkdir -p "$home/$(dirname "$rel")"
-      cp -a "$f" "$home/$rel"
-    fi
-  done < /tmp/unire-private-back
-  rm -f /tmp/unire-private-back
-done
-if [ -f "$snap/.claude.json" ]; then
-  cp -a "$snap/.claude.json" "$home/.claude.json"
-else
-  rm -f "$home/.claude.json"
+  done < "$base/authlive"
 fi
+rm -rf "$priv" "$base"
 `

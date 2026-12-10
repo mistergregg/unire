@@ -213,6 +213,11 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 	for k, v := range opt.SandboxEnv {
 		agentEnv[k] = v
 	}
+	if opt.Private {
+		// Isolate the private turn's HOME inside its container so concurrent
+		// chats never share or overwrite conversation files in /home/node.
+		agentEnv["HOME"] = privateHomeDir
+	}
 	if ea, ok := adapter.(agent.EndpointAdapter); ok {
 		adapter = ea.WithEndpoint(opt.AgentEndpoint)
 		if spec.Agent == "ollama" && spec.Model == "" {
@@ -247,18 +252,22 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 
 	fmt.Fprintf(opt.Err, "starting session %s (agent %s, branch %s)\n", spec.ID, spec.Agent, spec.Branch())
 	began := time.Now()
-	sb, err := r.Start(ctx, runner.StartSpec{SessionID: spec.ID, Mounts: mounts, Memory: opt.Memory, CPUs: opt.CPUs, Workspace: opt.Workspace, Log: opt.Err})
+	var startEnv map[string]string
+	if opt.Private {
+		startEnv = map[string]string{"HOME": privateHomeDir}
+	}
+	sb, err := r.Start(ctx, runner.StartSpec{SessionID: spec.ID, Mounts: mounts, Memory: opt.Memory, CPUs: opt.CPUs, Workspace: opt.Workspace, Env: startEnv, Log: opt.Err})
 	if err != nil {
 		return res, err
 	}
 	fmt.Fprintf(opt.Err, "sandbox ready (%.1fs)\n", time.Since(began).Seconds())
 	defer func() {
 		if opt.Private {
-			// Put the agent home back before the container is removed, so the
-			// conversation it wrote into the shared login volume does not stay.
+			// Sync any refreshed login credentials back to /home/node before
+			// the container and its isolated private HOME are removed.
 			rctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			if err := sb.Exec(rctx, runner.ExecOpts{Argv: []string{"sh", "-c", privateHomeRestore}}); err != nil {
-				fmt.Fprintf(opt.Err, "private: could not put the agent home back: %v\n", err)
+			if err := sb.Exec(rctx, runner.ExecOpts{Argv: []string{"sh", "-c", privateHomeSyncLogins}}); err != nil {
+				fmt.Fprintf(opt.Err, "private: could not sync refreshed logins: %v\n", err)
 			}
 			cancel()
 		}
@@ -266,6 +275,14 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 		defer cancel()
 		_ = sb.Stop(stopCtx)
 	}()
+	if opt.Private {
+		fmt.Fprintln(opt.Err, "private: this chat is not saved, and project memory is not updated")
+		if err := sb.Exec(ctx, runner.ExecOpts{Argv: []string{"sh", "-c", privateHomePrepare}}); err != nil {
+			// Without an isolated HOME, git or the agent could write into the
+			// shared /home/node volume. Stop before running anything else.
+			return res, fmt.Errorf("private: could not isolate the agent home: %w", err)
+		}
+	}
 
 	w := &worker{sb: sb, opt: opt, spec: spec, agentEnv: agentEnv}
 
@@ -353,14 +370,6 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 	}
 	w.installSkills(ctx, opt.Skills)
 	w.installSandboxFiles(ctx, opt.SandboxFiles)
-	if opt.Private {
-		fmt.Fprintln(opt.Err, "private: this chat is not saved, and project memory is not updated")
-		if err := w.sb.Exec(ctx, runner.ExecOpts{Argv: []string{"sh", "-c", privateHomeSnapshot}}); err != nil {
-			// Without the copy there is nothing to put back, so the conversation
-			// the agent would write would stay in the shared home. Do not run it.
-			return res, fmt.Errorf("private: could not freeze the agent home: %w", err)
-		}
-	}
 	// The prompt for a fresh conversation, if the saved one cannot be carried on, gets the
 	// same memory, tools and note on where the code is.
 	if fb := opt.Fallback; fb != "" {

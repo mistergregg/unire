@@ -112,7 +112,7 @@ func (f *fakeSandbox) Exec(ctx context.Context, o runner.ExecOpts) error {
 		case "mkdir", "rm":
 			return nil
 		case "sh":
-			if f.snapshotErr != nil && strings.Contains(strings.Join(o.Argv, " "), "unire-private-home") && strings.Contains(strings.Join(o.Argv, " "), ": > \"$snap/READY\"") {
+			if f.snapshotErr != nil && strings.Contains(strings.Join(o.Argv, " "), "unire-private-home") && strings.Contains(strings.Join(o.Argv, " "), "READY") {
 				return f.snapshotErr
 			}
 			if o.Stdin != nil {
@@ -160,10 +160,18 @@ func (f *fakeSandbox) Exec(ctx context.Context, o runner.ExecOpts) error {
 func (f *fakeSandbox) Stop(context.Context) error { return nil }
 
 type fakeRunner struct {
-	sb *fakeSandbox
+	sb         *fakeSandbox
+	mu         sync.Mutex
+	startSpecs map[string]runner.StartSpec
 }
 
-func (r *fakeRunner) Start(context.Context, runner.StartSpec) (runner.Sandbox, error) {
+func (r *fakeRunner) Start(_ context.Context, spec runner.StartSpec) (runner.Sandbox, error) {
+	r.mu.Lock()
+	if r.startSpecs == nil {
+		r.startSpecs = map[string]runner.StartSpec{}
+	}
+	r.startSpecs[spec.SessionID] = spec
+	r.mu.Unlock()
 	return r.sb, nil
 }
 
@@ -594,7 +602,7 @@ func TestPrivateChatReadsMemoryAndSavesNothing(t *testing.T) {
 	}
 }
 
-func TestPrivateChatStopsWhenTheHomeCannotBeFrozen(t *testing.T) {
+func TestPrivateChatStopsWhenTheHomeCannotBeIsolated(t *testing.T) {
 	sb := &fakeSandbox{snapshotErr: errors.New("disk full")}
 	m, st := setup(t, sb)
 	r := memReq()
@@ -605,7 +613,7 @@ func TestPrivateChatStopsWhenTheHomeCannotBeFrozen(t *testing.T) {
 	}
 	m.Wait()
 	got, _, _ := st.Session(x.ID)
-	if got.Status != store.StatusFailed || !strings.Contains(got.Error, "freeze the agent home") {
+	if got.Status != store.StatusFailed || !strings.Contains(got.Error, "isolate the agent home") {
 		t.Fatalf("session = %+v", got)
 	}
 	if _, ok, _ := st.Summary(x.ID); ok {
@@ -613,29 +621,51 @@ func TestPrivateChatStopsWhenTheHomeCannotBeFrozen(t *testing.T) {
 	}
 }
 
-func TestPrivateChatHoldsTheAgentHome(t *testing.T) {
+func TestPrivateChatRunsAlongsideOtherChatsWithIsolatedHome(t *testing.T) {
 	sb := &fakeSandbox{block: make(chan struct{})}
-	m, _ := setup(t, sb)
-	if _, err := m.Start(req("")); err != nil {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	fr := &fakeRunner{sb: sb}
+	m, err := New(st, func() Config { return Config{Runner: fr} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Shutdown)
+
+	o1, err := m.Start(req(""))
+	if err != nil {
 		t.Fatal(err)
 	}
 	r := memReq()
 	r.Private = true
-	if _, err := m.Start(r); err == nil || !strings.Contains(err.Error(), "other chats") {
+	p1, err := m.Start(r)
+	if err != nil {
 		t.Fatalf("private while another chat runs: %v", err)
+	}
+	o2, err := m.Start(req(""))
+	if err != nil {
+		t.Fatalf("ordinary while a private chat runs: %v", err)
 	}
 	close(sb.block)
 	m.Wait()
 
-	sb.block = make(chan struct{})
-	if _, err := m.Start(r); err != nil {
-		t.Fatal(err)
+	fr.mu.Lock()
+	defer fr.mu.Unlock()
+	if len(fr.startSpecs) != 3 {
+		t.Fatalf("starts = %d, want 3", len(fr.startSpecs))
 	}
-	if _, err := m.Start(req("")); err == nil || !strings.Contains(err.Error(), "private chat") {
-		t.Fatalf("another chat while a private chat runs: %v", err)
+	if fr.startSpecs[o1.ID].Env["HOME"] != "" {
+		t.Errorf("ordinary chat got custom HOME = %q", fr.startSpecs[o1.ID].Env["HOME"])
 	}
-	close(sb.block)
-	m.Wait()
+	if fr.startSpecs[p1.ID].Env["HOME"] != "/tmp/unire-private-home" {
+		t.Errorf("private chat HOME = %q, want /tmp/unire-private-home", fr.startSpecs[p1.ID].Env["HOME"])
+	}
+	if fr.startSpecs[o2.ID].Env["HOME"] != "" {
+		t.Errorf("second ordinary chat got custom HOME = %q", fr.startSpecs[o2.ID].Env["HOME"])
+	}
 }
 
 func TestRestartDropsPrivateChats(t *testing.T) {

@@ -24,6 +24,10 @@ const LiveMaxFile = 20 << 20
 // liveMaxFiles is how many matching files one look lists at most.
 const liveMaxFiles = 200
 
+// liveSeedMax is how many pre-existing files a newly cloned repo seeds into the
+// baseline so none of them are shown as newly saved live files.
+const liveSeedMax = 5000
+
 // LiveFile is one saved version of a file in the workspace.
 type LiveFile struct {
 	Path string // relative to /workspace, like "repo/report.docx"
@@ -39,7 +43,11 @@ type liveStat struct {
 // folders (.git, the skills folders, Unire's own), node_modules and office
 // lock files are skipped.
 func liveFind(exts []string) []string {
-	argv := []string{"find", workspace, "-mindepth", "1",
+	return liveFindAt(workspace, exts)
+}
+
+func liveFindAt(root string, exts []string) []string {
+	argv := []string{"find", root, "-mindepth", "1",
 		"(", "-name", ".*", "-o", "-name", "node_modules", "-o", "-name", "~$*", ")", "-prune", "-o",
 		"-type", "f", "-size", "-" + strconv.Itoa(LiveMaxFile/1024+1) + "k", "("}
 	for i, e := range exts {
@@ -57,14 +65,18 @@ func liveFind(exts []string) []string {
 
 // liveLook lists the matching files in the workspace.
 func (w *worker) liveLook(ctx context.Context, exts []string) (map[string]liveStat, bool) {
+	return w.liveLookAt(ctx, workspace, exts, liveMaxFiles)
+}
+
+func (w *worker) liveLookAt(ctx context.Context, root string, exts []string, max int) (map[string]liveStat, bool) {
 	var out bytes.Buffer
-	if err := w.sb.Exec(ctx, runner.ExecOpts{Argv: liveFind(exts), Stdout: &out}); err != nil && out.Len() == 0 {
+	if err := w.sb.Exec(ctx, runner.ExecOpts{Argv: liveFindAt(root, exts), Stdout: &out}); err != nil && out.Len() == 0 {
 		return nil, false
 	}
 	files := map[string]liveStat{}
 	for _, line := range strings.Split(out.String(), "\n") {
 		parts := strings.SplitN(line, "\t", 3)
-		if len(parts) != 3 || parts[2] == "" || len(files) >= liveMaxFiles {
+		if len(parts) != 3 || parts[2] == "" || len(files) >= max {
 			continue
 		}
 		size, err := strconv.ParseInt(parts[1], 10, 64)
@@ -74,6 +86,124 @@ func (w *worker) liveLook(ctx context.Context, exts []string) (map[string]liveSt
 		files[parts[2]] = liveStat{mtime: parts[0], size: size}
 	}
 	return files, true
+}
+
+func (w *worker) liveWatching() bool {
+	return w.opt.OnLiveFile != nil && len(cleanExts(w.opt.LiveExts)) > 0
+}
+
+// liveRepoStart marks dir as being cloned or checked out so watchLiveFiles
+// ignores transient files written there until liveRepoFinish seeds its baseline.
+func (w *worker) liveRepoStart(dir string) {
+	dir = strings.Trim(dir, "/")
+	if dir == "" {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.liveIgnore == nil {
+		w.liveIgnore = map[string]int{}
+		w.liveGen = map[string]uint64{}
+	}
+	w.liveIgnore[dir]++
+	w.liveGen[dir]++
+}
+
+func (w *worker) liveRepoCancel(dir string) {
+	dir = strings.Trim(dir, "/")
+	if dir == "" {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.clearLiveIgnoreLocked(dir)
+}
+
+// liveRepoFinish records all matching files already present in dir into the
+// baseline before clearing the clone mark so they are not shown as live files.
+func (w *worker) liveRepoFinish(ctx context.Context, dir string) {
+	dir = strings.Trim(dir, "/")
+	if dir == "" {
+		return
+	}
+	exts := cleanExts(w.opt.LiveExts)
+	var files map[string]liveStat
+	var ok bool
+	if len(exts) > 0 {
+		files, ok = w.liveLookAt(ctx, workspace+"/"+dir, exts, liveSeedMax)
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if ok {
+		if w.liveSeeded == nil {
+			w.liveSeeded = map[string]liveStat{}
+		}
+		for p, st := range files {
+			w.liveSeeded[dir+"/"+p] = st
+		}
+	}
+	w.clearLiveIgnoreLocked(dir)
+}
+
+func (w *worker) clearLiveIgnoreLocked(dir string) {
+	if n := w.liveIgnore[dir]; n <= 1 {
+		delete(w.liveIgnore, dir)
+	} else {
+		w.liveIgnore[dir] = n - 1
+	}
+	if w.liveGen == nil {
+		w.liveGen = map[string]uint64{}
+	}
+	w.liveGen[dir]++
+}
+
+func (w *worker) liveBeforeLook() map[string]uint64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.liveGen) == 0 {
+		return nil
+	}
+	gen := make(map[string]uint64, len(w.liveGen))
+	for d, g := range w.liveGen {
+		gen[d] = g
+	}
+	return gen
+}
+
+func (w *worker) liveAfterLook(genBefore map[string]uint64, shown map[string]liveStat) map[string]bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for p, st := range w.liveSeeded {
+		shown[p] = st
+	}
+	w.liveSeeded = nil
+	var skip map[string]bool
+	addSkip := func(d string) {
+		if skip == nil {
+			skip = map[string]bool{}
+		}
+		skip[d] = true
+	}
+	for d, n := range w.liveIgnore {
+		if n > 0 {
+			addSkip(d)
+		}
+	}
+	for d, g := range w.liveGen {
+		if genBefore[d] != g {
+			addSkip(d)
+		}
+	}
+	return skip
+}
+
+func liveInDirs(p string, dirs map[string]bool) bool {
+	for d := range dirs {
+		if strings.HasPrefix(p, d+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // watchLiveFiles reports saved files until ctx ends. A last look is made then,
@@ -94,11 +224,17 @@ func (w *worker) watchLiveFiles(ctx context.Context, done context.Context) {
 	shown := start // what the owner has seen (or what was there before the turn)
 	var last map[string]liveStat
 	look := func(final bool) {
+		genBefore := w.liveBeforeLook()
 		now, ok := w.liveLook(ctx, exts)
 		if !ok {
 			return
 		}
+		skip := w.liveAfterLook(genBefore, shown)
 		for p, st := range now {
+			if liveInDirs(p, skip) {
+				delete(now, p)
+				continue
+			}
 			if shown[p] == st {
 				continue
 			}

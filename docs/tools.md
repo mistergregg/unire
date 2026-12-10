@@ -218,7 +218,7 @@ Separate from the `unire` tools above, the sandbox image carries programs an age
 |---|---|
 | `unire-diff [path]` | Self-review before `unire pr`: diff stat against the base branch, untracked and uncommitted files, then checks added lines for conflict markers and secret-like text (exit 1, values never printed), and changed files for scratch files (`.orig`, `.swp`, `~`) and `gofmt -l` (warnings only). Ends with PASS, WARN or FAIL. |
 | `unire-shot <url> [out.png] [WxH]` | Screenshot of a page served inside the sandbox (headless Chromium). Only `localhost`, `127.0.0.1` and `file:///` are accepted, and the browser cannot resolve any other name. |
-| `unire-lsp refs\|def\|symbols` | References, definition and symbol list from `gopls` (Go), `typescript-language-server` (TS/JS), `pyright` (Python, from the python add-on) or `jdtls` (Java, from the java add-on; the first call waits while it imports the project). |
+| `unire-lsp refs\|def\|symbols` | References, definition and symbol list from a language server: those the sandbox image installs, and any an add-on lists in `~/.config/unire/lsp.d/*.json` (see [addon-settings.md](addon-settings.md)); a server that needs time to load a project is waited for. |
 | `go`, `golangci-lint`, `gosec`, `semgrep` | Build, lint and scan. `semgrep` needs rules in a local file because the sandbox cannot reach its rule registry. |
 
 All versions are pinned in `docker/sandbox/Dockerfile`, and the `sandbox-smoke` CI job runs each one.

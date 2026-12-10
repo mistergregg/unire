@@ -30,7 +30,7 @@ type ConfigPreview struct {
 }
 
 // ParseConfig reads and checks a unire.preview.json and returns the previews it describes.
-func ParseConfig(data []byte) ([]Preview, error) {
+func ParseConfig(data []byte, cat Catalog) ([]Preview, error) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("%s: %w", ConfigFile, err)
@@ -50,7 +50,7 @@ func ParseConfig(data []byte) ([]Preview, error) {
 	seen := map[string]bool{}
 	out := make([]Preview, 0, len(c.Previews))
 	for i, cp := range c.Previews {
-		p, err := cp.build()
+		p, err := cp.build(cat)
 		if err != nil {
 			return nil, fmt.Errorf("%s: preview %d: %w", ConfigFile, i+1, err)
 		}
@@ -72,16 +72,19 @@ func rejectImage(raw map[string]json.RawMessage) error {
 	}
 	for _, item := range list {
 		if _, ok := item["image"]; ok {
-			return errors.New(ConfigFile + ": a repo cannot choose a container image; pick a built-in recipe, or ask the owner to add a custom one in Settings")
+			return errors.New(ConfigFile + ": a repo cannot choose a container image; pick a recipe an add-on provides")
 		}
 	}
 	return nil
 }
 
-func (cp ConfigPreview) build() (Preview, error) {
-	base, ok := fromCatalog(cp.Recipe)
+func (cp ConfigPreview) build(cat Catalog) (Preview, error) {
+	base, ok := cat.fromCatalog(cp.Recipe)
 	if !ok {
-		return Preview{}, fmt.Errorf("unknown recipe %q", cp.Recipe)
+		if len(cat) == 0 {
+			return Preview{}, fmt.Errorf("unknown recipe %q: no add-on that provides previews is on", cp.Recipe)
+		}
+		return Preview{}, fmt.Errorf("unknown recipe %q (the add-ons that are on provide: %s)", cp.Recipe, strings.Join(cat.Names(), ", "))
 	}
 	dir, err := cleanDir(cp.Dir)
 	if err != nil {

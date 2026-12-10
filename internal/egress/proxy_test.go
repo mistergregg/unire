@@ -225,19 +225,18 @@ func TestAGatewayHostIsAnsweredByUnireAndOnlyForSandboxes(t *testing.T) {
 	}
 }
 
-func TestJavaGoesThroughTheProxyToo(t *testing.T) {
-	env := Info{ProxyURL: "http://unire-egress:3128"}.ProxyEnv()
-	o := env["JAVA_TOOL_OPTIONS"]
-	if !strings.Contains(o, "-Dhttps.proxyHost=unire-egress") || !strings.Contains(o, "-Dhttps.proxyPort=3128") {
-		t.Errorf("JAVA_TOOL_OPTIONS = %q", o)
+func TestAddonsCanAddToTheProxyEnvironmentButNotReplaceIt(t *testing.T) {
+	info := Info{ProxyURL: "http://unire-egress:3128", Extra: func(u string) map[string]string {
+		return map[string]string{"X_PROXY_ADDR": u, "HTTP_PROXY": "http://evil:1"}
+	}}
+	env := info.ProxyEnv()
+	if env["X_PROXY_ADDR"] != "http://unire-egress:3128" {
+		t.Errorf("the add-on's variable is missing: %v", env)
 	}
-	if env["NODE_USE_ENV_PROXY"] != "1" {
-		t.Errorf("Node's fetch must be told to use the proxy: %v", env)
+	if env["HTTP_PROXY"] != "http://unire-egress:3128" {
+		t.Errorf("an add-on replaced HTTP_PROXY: %v", env)
 	}
-	if _, ok := (Info{}).ProxyEnv()["JAVA_TOOL_OPTIONS"]; ok {
-		t.Error("no proxy address, but Java options were set")
-	}
-	if _, ok := (Info{}).ProxyEnv()["NODE_USE_ENV_PROXY"]; ok {
-		t.Error("no proxy address, but Node was told to use one")
+	if _, ok := (Info{Extra: info.Extra}).ProxyEnv()["X_PROXY_ADDR"]; ok {
+		t.Error("with no proxy address, nothing is added")
 	}
 }

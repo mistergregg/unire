@@ -293,7 +293,9 @@ function renderPreviewPane() {
     parts.push(
       el("div", { class: "side-empty-msg" },
         el("p", {}, "No previewable apps detected"),
-        el("span", { class: "muted" }, "Unire looks for a Flutter app (pubspec.yaml), a static site (index.html), or unire.preview.json in the workspace."),
+        el("span", { class: "muted" }, (previewsData.looks || []).length
+          ? "Unire looks for: " + previewsData.looks.join(", ") + " (from the add-ons that are on), or a unire.preview.json in the workspace."
+          : "No add-on that provides previews is on. Turn one on in Settings, Add-ons, or put a unire.preview.json in the workspace."),
         el("div", { class: "item-actions" }, checkBtn)
       )
     );
@@ -444,9 +446,8 @@ function renderPreviewPane() {
         );
       }
       cardKids.push(stage);
-      if (p.recipe === "flutter") {
-        cardKids.push(el("div", { class: "preview-foot" },
-          "Flutter web build in a browser frame · Reload after agent changes."));
+      if (p.hint) {
+        cardKids.push(el("div", { class: "preview-foot" }, p.hint));
       }
     }
   }

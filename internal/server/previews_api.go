@@ -27,7 +27,7 @@ type previewService struct {
 	hub    *preview.Hub
 	hubErr string
 	// detect looks for something to preview in a conversation's workspace volume.
-	detect func(ctx context.Context, image, volume string) ([]preview.Found, error)
+	detect func(ctx context.Context, image, volume string, cat preview.Catalog) ([]preview.Found, error)
 }
 
 func newPreviewService() *previewService {
@@ -76,9 +76,12 @@ type previewStatusView struct {
 }
 
 type previewView struct {
-	Repo   string             `json:"repo"`
-	Name   string             `json:"name"`
-	Recipe string             `json:"recipe"`
+	Repo   string `json:"repo"`
+	Name   string `json:"name"`
+	Recipe string `json:"recipe"`
+	// Label and Hint are the recipe's own words for what it runs (from the add-on that provides it).
+	Label  string             `json:"label,omitempty"`
+	Hint   string             `json:"hint,omitempty"`
 	Dir    string             `json:"dir"`
 	Status *previewStatusView `json:"status,omitempty"` // empty until it has been started
 }
@@ -93,6 +96,8 @@ type previewListView struct {
 	Reason    string             `json:"reason,omitempty"`
 	Previews  []previewView      `json:"previews"`
 	Problems  []previewRepoError `json:"problems,omitempty"`
+	// Looks lists what the add-ons that are on can preview (each recipe's name), empty when none is.
+	Looks []string `json:"looks"`
 }
 
 func previewKey(root, repo, name string) string { return root + "." + repo + "." + name }
@@ -141,7 +146,8 @@ func (s *Server) listPreviews(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	out := previewListView{Previews: []previewView{}}
+	cat := s.previewCatalog()
+	out := previewListView{Previews: []previewView{}, Looks: cat.Labels()}
 	if why := s.previewsUnavailable(); why != "" {
 		out.Reason = why
 		writeJSON(w, http.StatusOK, out)
@@ -157,7 +163,7 @@ func (s *Server) listPreviews(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
-	found, err := s.previews.detect(r.Context(), s.sandbox().Image, access.Workspace)
+	found, err := s.previews.detect(r.Context(), s.sandbox().Image, access.Workspace, cat)
 	if err != nil {
 		out.Reason = err.Error()
 		writeJSON(w, http.StatusOK, out)
@@ -170,7 +176,7 @@ func (s *Server) listPreviews(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, p := range f.Previews {
 			out.Previews = append(out.Previews, previewView{
-				Repo: f.Repo, Name: p.Name, Recipe: p.Recipe.Name, Dir: p.Dir,
+				Repo: f.Repo, Name: p.Name, Recipe: p.Recipe.Name, Label: p.Label, Hint: p.Hint, Dir: p.Dir,
 				Status: s.previewStatusView(r, previewKey(root, f.Repo, p.Name)),
 			})
 		}
@@ -192,7 +198,7 @@ func (s *Server) startPreview(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, err.Error())
 		return
 	}
-	found, err := s.previews.detect(r.Context(), s.sandbox().Image, access.Workspace)
+	found, err := s.previews.detect(r.Context(), s.sandbox().Image, access.Workspace, s.previewCatalog())
 	if err != nil {
 		writeErr(w, http.StatusConflict, err.Error())
 		return
@@ -210,7 +216,7 @@ func (s *Server) startPreview(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "there is no such preview in this workspace")
 		return
 	}
-	image, err := s.previewImage(r.Context(), pv.Recipe.Name, pv.Image)
+	image, err := s.previewImage(r.Context(), pv.Image)
 	if err != nil {
 		writeErr(w, http.StatusConflict, err.Error())
 		return
@@ -287,34 +293,28 @@ func (s *Server) previewLogs(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, logs)
 }
 
-// previewImage is the image to run a recipe's preview in instead of the recipe's own ("" keeps it):
-//   - a recipe whose image is preview.SandboxImage runs in the image the agent's sandboxes run in (the
-//     sandbox image, with the add-ons that are on);
-//   - a recipe that an add-on that is on says its image runs (addon.json "previews") runs in the
-//     sandbox image with the add-ons.
-//
-// The preview then has the toolchain and version the agent used, and nothing more is downloaded. It is
-// an error while the add-ons' image is still being built.
-func (s *Server) previewImage(ctx context.Context, recipe, recipeImage string) (string, error) {
-	on := s.enabledAddons()
-	claimed := recipeImage == preview.SandboxImage
-	for _, a := range on {
-		if a.SkillOnly {
-			continue
-		}
-		for _, p := range a.Previews {
-			claimed = claimed || p == recipe
+// previewCatalog is the recipes the add-ons that are on provide: Unire has none of its own.
+func (s *Server) previewCatalog() preview.Catalog {
+	var lists [][]preview.Recipe
+	for _, a := range s.enabledAddons() {
+		if len(a.Previews) > 0 {
+			lists = append(lists, a.Previews)
 		}
 	}
-	if !claimed {
+	return preview.NewCatalog(lists...)
+}
+
+// previewImage is the image to run a preview in. A recipe's image is preview.SandboxImage: the image the
+// agent's sandboxes run in (the sandbox image, with the add-ons that are on), so the app has the
+// toolchain and version the agent used and nothing more is downloaded. "" keeps the recipe's image.
+// It is an error while the add-ons' image is still being built.
+func (s *Server) previewImage(ctx context.Context, recipeImage string) (string, error) {
+	if recipeImage != preview.SandboxImage {
 		return "", nil
 	}
-	installed := addons.Installed(on)
+	installed := addons.Installed(s.enabledAddons())
 	if len(installed) == 0 {
-		if recipeImage == preview.SandboxImage {
-			return s.sandbox().Image, nil // no add-ons: the sandbox image itself
-		}
-		return "", nil
+		return s.sandbox().Image, nil // no add-on has an image: the sandbox image itself
 	}
 	image, err := s.addonBuilds.image(ctx, s.bgCtx, &s.bgWG, s.sandbox().Image, installed, false, nil)
 	if errors.Is(err, errAddonBuilding) {

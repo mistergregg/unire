@@ -96,7 +96,7 @@ type Manager struct {
 	// HTTPGet returns the status code of a GET. Tests replace it.
 	HTTPGet      func(ctx context.Context, url string) (int, error)
 	PollEvery    time.Duration // default 1s
-	ReadyTimeout time.Duration // default 10 minutes: a first Flutter build is slow
+	ReadyTimeout time.Duration // default 10 minutes: a first build (installing packages, compiling) can be slow
 
 	mu    sync.Mutex
 	items map[string]*item

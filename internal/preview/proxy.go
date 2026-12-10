@@ -28,8 +28,8 @@ func sessionCookieName(port int) string { return cookiePrefix + "preview_" + str
 // Hub gives each running preview its own port from a range and proxies that
 // port to the preview container.
 //
-// Why a port per preview and not a path on the dashboard: an app such as a
-// Flutter web build expects to live at the root of its site. Browsers share
+// Why a port per preview and not a path on the dashboard: a web app often
+// expects to live at the root of its site. Browsers share
 // cookies between ports of the same host, so the proxy hides Unire's own
 // cookies from the app and refuses to let the app set cookies with Unire's
 // prefix (see filterCookieHeader and dropUnireSetCookies).

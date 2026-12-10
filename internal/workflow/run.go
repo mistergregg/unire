@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path"
@@ -211,6 +212,17 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 	}
 	if ea, ok := adapter.(agent.EndpointAdapter); ok {
 		adapter = ea.WithEndpoint(opt.AgentEndpoint)
+		if spec.Agent == "ollama" && spec.Model == "" {
+			// Without a model Codex uses its own default (an OpenAI model), which
+			// sends request items Ollama rejects ("additional_tools"). Use the
+			// server's first model instead.
+			m, err := defaultOllamaModel(ctx, opt.AgentEndpoint)
+			if err != nil {
+				return res, err
+			}
+			fmt.Fprintf(opt.Err, "ollama: no model chosen, using %s\n", m)
+			adapter = adapter.WithModel(m)
+		}
 		for k, v := range adapter.(agent.EndpointAdapter).ExecEnv() {
 			agentEnv[k] = v
 		}
@@ -1504,4 +1516,18 @@ func pushHint(err error) string {
 		return ". The token saved for this git server probably cannot write to this repo: on the Git servers page, replace it with one that can write (for GitHub: Contents set to read and write for this repo), and use Check pull requests to see what it may do"
 	}
 	return ""
+}
+
+// defaultOllamaModel returns the first model the Ollama server lists.
+func defaultOllamaModel(ctx context.Context, cfg agent.EndpointConfig) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	models, err := agent.FetchOllamaModels(ctx, &http.Client{Timeout: 15 * time.Second}, cfg)
+	if err != nil {
+		return "", fmt.Errorf("no model chosen and the Ollama server's models could not be listed (%v); pick a model in the chat", err)
+	}
+	if len(models) == 0 {
+		return "", errors.New("no model chosen and the Ollama server has none; pull one or pick a model in the chat")
+	}
+	return models[0], nil
 }

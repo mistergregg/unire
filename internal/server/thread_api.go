@@ -205,7 +205,7 @@ func (s *Server) startReplyWith(ctx context.Context, x store.Session, prompt, ag
 	}
 	mode, ok := egress.ParseMode(x.Network)
 	if !ok {
-		mode = s.networkMode()
+		mode = s.defaultNetworkFor(agentID)
 	}
 	// The same agent carries on its own saved conversation, so it remembers everything
 	// said and done in it; it hears only what happened since (another agent's turns).

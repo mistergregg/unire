@@ -119,6 +119,30 @@ func (s *Server) networkMode() egress.Mode {
 	return egress.ModeInternet
 }
 
+// defaultNetworkFor is the network mode a new chat with this agent gets when
+// none was chosen. An agent that runs on the owner's own server (its Info has
+// Endpoint set, such as Ollama) starts in agent-only mode, so the chat can reach
+// only that server, the git servers and the allowed addresses and stays off the
+// public internet. Every other agent gets the saved default.
+func (s *Server) defaultNetworkFor(agentID string) egress.Mode {
+	if ad, err := agent.Get(agentID); err == nil && ad.Info().Endpoint {
+		return egress.ModeAgentOnly
+	}
+	return s.networkMode()
+}
+
+// agentNetworkDefaults lists the agents whose new chats get a different
+// network mode than the saved default (agent id -> mode).
+func (s *Server) agentNetworkDefaults() map[string]egress.Mode {
+	out := map[string]egress.Mode{}
+	for _, id := range agent.Names() {
+		if m := s.defaultNetworkFor(id); m != s.networkMode() {
+			out[id] = m
+		}
+	}
+	return out
+}
+
 func (s *Server) allowList() []string {
 	v, _, _ := s.store.Setting("network_allow")
 	var out []string
@@ -165,6 +189,7 @@ func (s *Server) getNetwork(w http.ResponseWriter, _ *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"mode":       s.networkMode(),
+		"agentModes": s.agentNetworkDefaults(),
 		"allow":      allow,
 		"protection": s.egressInfo,
 		"modes": []map[string]string{
@@ -684,7 +709,7 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	mode := s.networkMode()
+	mode := s.defaultNetworkFor(req.Agent)
 	if req.Network != "" {
 		var ok bool
 		if mode, ok = egress.ParseMode(req.Network); !ok {

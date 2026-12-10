@@ -48,10 +48,15 @@
       </div>
     </div>
 
-    <button id="new-session" class="new-chat" type="button">
-      <span class="plus" aria-hidden="true">+</span>
-      <span>New chat</span>
-    </button>
+    <div class="new-chat-row">
+      <button id="new-session" class="new-chat" type="button">
+        <span class="plus" aria-hidden="true">+</span>
+        <span>New chat</span>
+      </button>
+      <button id="new-private-session" class="new-chat-private" type="button" title="New private chat (nothing is kept)" aria-label="New private chat">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" stroke-dasharray="3.5 3"/></svg>
+      </button>
+    </div>
     <input id="side-search" class="side-search" type="search" placeholder="Search chats (/ or ⌘K)" aria-label="Search chats" autocomplete="off">
     <div class="side-filter-bar" role="tablist" aria-label="Filter chats">
       <button type="button" id="side-filter-all" class="side-filter-btn active" role="tab" aria-selected="true">All</button>
@@ -133,7 +138,13 @@
       <div class="glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 0l2.6 9.4L24 12l-9.4 2.6L12 24l-2.6-9.4L0 12l9.4-2.6z"/></svg></div>
       <h2>Pick a chat, or start something new</h2>
       <p class="muted">Several agents can work at the same time, each on its own branch.</p>
-      <button id="empty-new" class="primary">+ New chat</button>
+      <div class="empty-hero-actions">
+        <button id="empty-new" class="primary">+ New chat</button>
+        <button id="empty-new-private" class="empty-new-private" type="button" title="New private chat (nothing is kept)" aria-label="New private chat">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" stroke-dasharray="3.5 3"/></svg>
+          <span>Private</span>
+        </button>
+      </div>
     </div>
   </section>
 
@@ -172,7 +183,7 @@
           <button class="primary" type="submit" id="n-submit">Start &rarr;</button>
         </div>
 
-        <details class="spaced">
+        <details id="n-options" class="spaced">
           <summary>Options</summary>
           <label class="spaced">Network access
             <select id="n-network"></select>

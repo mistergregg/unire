@@ -240,10 +240,12 @@ function setHash(id) {
 }
 
 $("new-session").addEventListener("click", () => guarded(null, openNew));
+$("new-private-session").addEventListener("click", () => guarded(null, () => openNew({ private: true })));
 $("side-mark-read").addEventListener("click", () => {
   if (typeof markChatsViewed === "function") markChatsViewed(sideList.filter((s) => s.unviewed).map((s) => s.id));
 });
 $("empty-new").addEventListener("click", () => guarded(null, openNew));
+$("empty-new-private").addEventListener("click", () => guarded(null, () => openNew({ private: true })));
 $("new-back").addEventListener("click", () => guarded(null, openSessions));
 $("s-back").addEventListener("click", () => guarded(null, openSessions));
 document.querySelectorAll(".page-back").forEach((b) => b.addEventListener("click", () => guarded(null, openSessions)));
@@ -257,8 +259,8 @@ let forkFrom = ""; // the conversation the New chat form starts from, if any
 
 let newLoadToken = null;
 
-// prefill (optional): { task, repos, note, prompt } for continuing an earlier session,
-// or for starting one with the message already written.
+// prefill (optional): { task, repos, note, prompt, private, forkFrom, taskId } for
+// continuing an earlier session, pre-checking Private, or starting with a message.
 async function openNew(prefill) {
   stopPolling();
   const token = (newLoadToken = {});
@@ -271,6 +273,8 @@ async function openNew(prefill) {
   memoryBeforePrivate = null;
   $("n-memory").disabled = false;
   $("n-memory-help").textContent = memoryHelpDefault;
+  const opts = $("n-options");
+  if (opts) opts.open = Boolean(prefill && prefill.private);
   newAttach.clear();
   $("n-prompt").style.height = "";
   selected = [];
@@ -282,11 +286,16 @@ async function openNew(prefill) {
   $("n-parent").replaceChildren(el("option", { value: "" }, "None"), ...sideList.filter((c) => !c.private).map((c) => el("option", { value: c.id }, c.task)));
   $("n-suggest").hidden = true;
   if (prefill) {
-    $("n-task").value = prefill.task;
-    selected = prefill.repos;
+    if (prefill.task) $("n-task").value = prefill.task;
+    if (prefill.repos) selected = prefill.repos;
     if (prefill.note) { $("n-note").textContent = prefill.note; $("n-note").hidden = false; }
     if (prefill.prompt) $("n-prompt").value = prefill.prompt;
-  } else {
+    if (prefill.private) {
+      $("n-private").checked = true;
+      $("n-private").dispatchEvent(new Event("change"));
+    }
+  }
+  if (!prefill || (!prefill.prompt && !prefill.private && !prefill.forkFrom && !prefill.taskId)) {
     try {
       const draft = localStorage.getItem("unire_draft_new");
       if (draft) $("n-prompt").value = draft;
@@ -494,6 +503,10 @@ $("n-private").addEventListener("change", () => {
   $("n-memory-help").textContent = on
     ? "A private chat reads project memory and does not update it."
     : memoryHelpDefault;
+  if (typeof syncNewChatSelection === "function") syncNewChatSelection();
+  if (currentView === "new" && typeof setViewHash === "function") {
+    setViewHash(on ? "new-private" : "new");
+  }
 });
 
 // Files attached to the first message.
@@ -531,6 +544,7 @@ function updateNewPromptCount() {
 }
 $("n-prompt").addEventListener("input", () => {
   updateNewPromptCount();
+  if ($("n-private").checked) return;
   try {
     const v = $("n-prompt").value;
     if (v) localStorage.setItem("unire_draft_new", v);

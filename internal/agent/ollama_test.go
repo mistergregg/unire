@@ -116,6 +116,7 @@ func TestOllamaCommandsAndLive(t *testing.T) {
 		"-c", `model_providers.unire_ollama.name="Ollama"`,
 		"-c", `model_providers.unire_ollama.base_url="http://192.168.1.50:11434/v1"`,
 		"-c", `model_providers.unire_ollama.wire_api="responses"`,
+		"-c", "analytics.enabled=false",
 	}
 	for _, f := range []string{"apps", "incremental_tools", "incremental_tools_legacy", "incremental_tools_legacy_gcp", "deferred_tool_world_state", "plugins", "remote_plugin", "tool_suggest"} {
 		wantCfg = append(wantCfg, "-c", "features."+f+"=false")

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mistergregg/unire/addons"
 	"github.com/mistergregg/unire/internal/agent"
 	"github.com/mistergregg/unire/internal/egress"
 	"github.com/mistergregg/unire/internal/repopick"
@@ -93,7 +94,7 @@ func (s *Server) sessionConfig() sessions.Config {
 		SandboxFiles:  sandboxFiles,
 		LiveExts:      s.liveExts(),
 		AgentEndpoint: s.agentEndpoint,
-		Egress:        sessions.Egress{Proxy: s.egressProxy, Info: s.egressInfo, Allow: allow},
+		Egress:        sessions.Egress{Proxy: s.egressProxy, Info: s.egressInfoWithAddons(), Allow: allow},
 		Pulls:         s.pulls,
 		Upstream:      s,
 		Repos:         s,
@@ -993,4 +994,13 @@ func lastActive(newest store.Session, ownerEvent time.Time) int64 {
 		}
 	}
 	return last.Unix()
+}
+
+// egressInfoWithAddons is the network protection's info with the environment the add-ons that are on add
+// to the proxy settings (addon.json "proxy"): a runtime that ignores HTTP_PROXY reads others.
+func (s *Server) egressInfoWithAddons() egress.Info {
+	info := s.egressInfo
+	on := s.enabledAddons()
+	info.Extra = func(proxyURL string) map[string]string { return addons.ProxyEnv(on, proxyURL) }
+	return info
 }

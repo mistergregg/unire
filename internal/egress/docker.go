@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"net/url"
 	"os"
 	"os/exec"
 	"strings"
@@ -24,6 +23,9 @@ type Info struct {
 	Reason    string `json:"reason"` // why it is not, when Available is false
 	Network   string `json:"network"`
 	ProxyURL  string `json:"proxyUrl"`
+	// Extra gives more environment for a sandbox's tools, given the proxy's address: what the add-ons
+	// that are on declare (addon.json "proxy"). It never replaces one of the variables above.
+	Extra func(proxyURL string) map[string]string `json:"-"`
 }
 
 // ProxyEnv returns the environment that points a sandbox's tools at the proxy.
@@ -36,24 +38,15 @@ func (i Info) ProxyEnv() map[string]string {
 		// refused, and even if allowed it would mean the proxy's localhost, not the sandbox's.
 		"NO_PROXY": "localhost,127.0.0.1,::1,[::1]", "no_proxy": "localhost,127.0.0.1,::1,[::1]",
 	}
-	// Java (Maven, Gradle, anything on a JVM) ignores the variables above and reads
-	// system properties instead.
-	if opts := javaProxyOptions(u); opts != "" {
-		env["JAVA_TOOL_OPTIONS"] = opts
+	// Add-ons add their own (a runtime that ignores the variables above and reads others).
+	if i.Extra != nil && u != "" {
+		for k, v := range i.Extra(u) {
+			if _, taken := env[k]; !taken {
+				env[k] = v
+			}
+		}
 	}
 	return env
-}
-
-// javaProxyOptions are the JVM system properties that send HTTP and HTTPS through
-// the proxy at proxyURL ("" if it is not a usable http:// address).
-func javaProxyOptions(proxyURL string) string {
-	u, err := url.Parse(proxyURL)
-	if err != nil || u.Scheme != "http" || u.Hostname() == "" || u.Port() == "" {
-		return ""
-	}
-	h, p := u.Hostname(), u.Port()
-	return "-Dhttp.proxyHost=" + h + " -Dhttp.proxyPort=" + p + " -Dhttps.proxyHost=" + h + " -Dhttps.proxyPort=" + p +
-		" -Dhttp.nonProxyHosts=localhost|127.0.0.1|[::1]"
 }
 
 func docker(ctx context.Context, args ...string) (string, error) {

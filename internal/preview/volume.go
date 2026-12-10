@@ -24,27 +24,59 @@ const (
 	endTag = "@@unire-end"
 )
 
-// listScript prints the files that matter (one path per line), then each
-// unire.preview.json between marker lines. It runs in the workspace volume,
-// mounted at /ws. The listing is shallow on purpose: Detect only looks at the
-// repo root and one folder down.
-const listScript = `cd /ws || exit 1
-find . -maxdepth 3 -type f \( -name pubspec.yaml -o -name index.html -o -name unire.preview.json \) -not -path '*/node_modules/*' -not -path '*/.git/*' -print
-find . -maxdepth 2 -type f -name unire.preview.json -not -path '*/.git/*' -exec sh -c 'echo "` + marker + `$1"; cat "$1"; echo; echo "` + endTag + `"' _ {} \;`
+// listScript prints the files that matter (one path per line), then the text of each
+// unire.preview.json and of each file a recipe's contains rule reads between marker lines.
+// It runs in the workspace volume, mounted at /ws. The listing is shallow on purpose: Detect
+// only looks at the repo root and one folder down. File names come from validated recipes
+// (plain names), never from a repo.
+func listScript(cat Catalog) string {
+	var names, content []string
+	seenN, seenC := map[string]bool{ConfigFile: true}, map[string]bool{}
+	names = append(names, ConfigFile)
+	for _, r := range cat.ordered() {
+		for _, f := range r.Detect.Files {
+			if !seenN[f] {
+				seenN[f] = true
+				names = append(names, f)
+			}
+		}
+		for _, c := range r.Detect.Contains {
+			if !seenC[c.File] {
+				seenC[c.File] = true
+				content = append(content, c.File)
+			}
+		}
+	}
+	or := func(list []string) string {
+		parts := make([]string, len(list))
+		for i, n := range list {
+			parts[i] = "-name '" + n + "'"
+		}
+		return `\( ` + strings.Join(parts, " -o ") + ` \)`
+	}
+	show := `-exec sh -c 'echo "` + marker + `$1"; head -c 262144 "$1"; echo; echo "` + endTag + `"' _ {} \;`
+	script := "cd /ws || exit 1\n" +
+		"find . -maxdepth 3 -type f " + or(names) + " -not -path '*/.git/*' -print\n" +
+		"find . -maxdepth 2 -type f -name " + ConfigFile + " -not -path '*/.git/*' " + show
+	if len(content) > 0 {
+		script += "\nfind . -maxdepth 3 -type f " + or(content) + " -not -path '*/.git/*' " + show
+	}
+	return script
+}
 
 // listArgs builds the docker command that runs listScript: no network, nothing
 // writable, no extra privileges.
-func listArgs(image, volume string) []string {
+func listArgs(image, volume string, cat Catalog) []string {
 	return []string{
 		"run", "--rm", "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-		"-v", volume + ":/ws:ro", image, "sh", "-c", listScript,
+		"-v", volume + ":/ws:ro", image, "sh", "-c", listScript(cat),
 	}
 }
 
 // DetectInVolume finds previews in the repos of a workspace volume by running
 // a short throwaway container from image (the sandbox image has the tools).
 // It does not create the volume: a conversation that has not run yet has none.
-func DetectInVolume(ctx context.Context, image, volume string) ([]Found, error) {
+func DetectInVolume(ctx context.Context, image, volume string, cat Catalog) ([]Found, error) {
 	if !safeName.MatchString(volume) || image == "" || strings.HasPrefix(image, "-") {
 		return nil, fmt.Errorf("unsafe workspace or image name")
 	}
@@ -54,17 +86,17 @@ func DetectInVolume(ctx context.Context, image, volume string) ([]Found, error) 
 		return nil, fmt.Errorf("this conversation has no workspace yet; let the agent run once first")
 	}
 	var out, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, "docker", listArgs(image, volume)...)
+	cmd := exec.CommandContext(ctx, "docker", listArgs(image, volume, cat)...)
 	cmd.Stdout, cmd.Stderr = &out, &stderr
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("could not look at the workspace: %v: %s", err, strings.TrimSpace(stderr.String()))
 	}
-	return foundFromListing(out.String()), nil
+	return foundFromListing(out.String(), cat), nil
 }
 
 // foundFromListing turns the output of listScript into previews, one Found per
 // repo that has any (or a broken config), sorted by repo.
-func foundFromListing(out string) []Found {
+func foundFromListing(out string, cat Catalog) []Found {
 	repos := map[string]fstest.MapFS{}
 	add := func(rel string, data []byte) {
 		rel = strings.TrimPrefix(rel, "./")
@@ -102,7 +134,7 @@ func foundFromListing(out string) []Found {
 	sort.Strings(names)
 	var found []Found
 	for _, n := range names {
-		ps, err := Load(repos[n])
+		ps, err := Load(repos[n], cat)
 		switch {
 		case err != nil:
 			found = append(found, Found{Repo: n, Err: err.Error()})

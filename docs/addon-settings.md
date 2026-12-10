@@ -50,9 +50,9 @@ Shown under the add-on in Settings, Add-ons, with their own **Save settings** bu
 
 ## Build settings
 
-A setting with `"build": true` is read when the image is built: `install.sh` gets it as the environment variable `UNIRE_<KEY>` (upper case, dashes become underscores), for example `UNIRE_JDKS='jdk17,!jdk21'`. The value is part of the image's hash, so changing it builds the image again (and an unchanged value does not). Only a `select`, `order`, `bool` or `number` can be a build setting, so nothing typed freely reaches the build. A build setting with no value and no default is not passed. Saving settings starts the build when one changed.
+A setting with `"build": true` is read when the image is built: `install.sh` gets it as the environment variable `UNIRE_<KEY>` (upper case, dashes become underscores), for example `UNIRE_VERSIONS='v2,!v3'`. The value is part of the image's hash, so changing it builds the image again (and an unchanged value does not). Only a `select`, `order`, `bool` or `number` can be a build setting, so nothing typed freely reaches the build. A build setting with no value and no default is not passed. Saving settings starts the build when one changed.
 
-`within` ties a select to an order: the Java add-on lets the owner pick which JDKs to install (an `order`, each on or off) and a default JDK (a `select` with `"within": "jdks"`). Settings only offers the switched-on options, and a save that picks an off one is refused.
+`within` ties a select to an order: a toolchain add-on can let the owner pick which versions to install (an `order`, each on or off) and a default version (a `select` with `"within": "versions"`). Settings only offers the switched-on options, and a save that picks an off one is refused.
 
 ## Sandbox
 
@@ -84,8 +84,47 @@ A setting with `"build": true` is read when the image is built: `install.sh` get
 - Only `GET` and `HEAD` are served, a path with `..` is refused, redirects are followed (Go drops the login when one goes to another host), and a `401` or `403` from the repository is reported as "refused the login" instead of passing its answer on.
 - A login is never sent over plain `http://` except to the owner's own network (a private or loopback address, or a name with no dot or ending `.local`, `.lan`, `.internal`).
 - It needs network protection (Internet only or Agent only). In Full access a sandbox has no proxy and cannot reach the gateway.
-- The repository must use links relative to itself in what it serves (Maven repositories, and the usual PyPI-style indexes of Artifactory, Nexus and devpi, do): an absolute link to the real host would be fetched directly, without the login.
-- The Java and Python add-ons in `unire-addons` use it.
+- The repository must use links relative to itself in what it serves (package repositories that are served by Artifactory, Nexus or similar usually do): an absolute link to the real host would be fetched directly, without the login.
+- Add-ons for package ecosystems in `unire-addons` use it.
+
+## Previews
+
+`"previews"` lists preview recipes the add-on provides: how to recognise a kind of project and how to run it (see [previews.md](previews.md); Unire has no recipes of its own). Each has:
+
+| Field | |
+|---|---|
+| `id` | lower case letters, digits and dashes; what a repo's `unire.preview.json` names |
+| `name`, `hint` | for people: the recipe's name (max 60) and a line shown under the running app (max 200) |
+| `detect` | `files` (1 to 10 plain file names that must all exist in the folder), optional `contains` (`{"file", "matches"}`: a Go regular expression the file's text must match) and `skip_dirs` (folder names not searched one level below the repo root) |
+| `command` | the argv to run, with no shell (`["sh", "-c", "..."]` for a script); 1 to 20 parts |
+| `port`, `ready` | the port it listens on and `{"http_path": "/"}` or `{"log_contains": "..."}` |
+| `host_header` | optional: the Host the proxy sends the app instead of the browser's |
+| `priority` | optional, 0 to 100: the highest wins when several recipes fit one folder |
+
+A recipe runs in the sandbox image with the add-ons that are on, never in an image a manifest names. At most 8 recipes per add-on; a mistake skips the add-on with the reason.
+
+## Proxy
+
+`"proxy"` adds environment to the sandbox's (and a preview's) proxy settings while network protection is on, for a runtime that ignores `HTTP_PROXY` and reads something else:
+
+```json
+"proxy": {"env": {"SOME_RUNTIME_PROXY": "${proxy_url}", "SOME_OPTIONS": "-Dhost=${proxy_host} -Dport=${proxy_port}"}}
+```
+
+`${proxy_url}` is the proxy's address (`http://host:port`), `${proxy_host}` and `${proxy_port}` its parts; nothing else may be referenced. Nothing is added when protection is off, and an add-on can never replace `HTTP_PROXY` and its kin. The first add-on to name a variable wins.
+
+## Language servers
+
+An add-on can give the sandbox's `unire-lsp` a language server by writing a config file into the sandbox with `sandbox.files` (to `~/.config/unire/lsp.d/<name>.json`; it must contain the text `unire-managed`, for example as a `"unire-managed"` key):
+
+```json
+{"unire-managed": "written by Unire", "servers": [{
+  "extensions": [".ext"], "language_id": "name", "command": ["the-server", "--stdio"],
+  "root_markers": ["project.file"], "outermost_root": true,
+  "ready": {"method": "language/status", "type": "ServiceReady"}, "timeout_seconds": 600}]}
+```
+
+`root_markers` mark a project's root (the nearest folder with one); `outermost_root` takes the topmost such folder instead (a project made of modules); `language_ids` maps an extension to another language id; `ready` names a notification to wait for before asking, for a server that needs time to load the project. A server whose command is not installed is ignored, so a file left behind by an add-on that was turned off does no harm.
 
 ## Services
 

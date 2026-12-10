@@ -107,13 +107,13 @@ func waitState(t *testing.T, m *Manager, key string, want State) Status {
 	return st
 }
 
-var flutter = Preview{Name: "app", Dir: "app", Recipe: Catalog["flutter"]}
+var sample = Preview{Name: "app", Dir: "app", Recipe: testCat["alpha"]}
 var opts = StartOpts{Network: "unire-net", Workspace: "ws-1", RepoDir: "myrepo"}
 
 func TestReadyWhenAppAnswers(t *testing.T) {
 	e := &fakeEngine{have: true}
 	m := newMgr(e, 200, nil)
-	m.Start("s1.app", flutter, opts)
+	m.Start("s1.app", sample, opts)
 	st := waitState(t, m, "s1.app", StateReady)
 	if st.Target != "unire-preview-s1.app:8080" {
 		t.Fatalf("target %q", st.Target)
@@ -131,9 +131,9 @@ func TestDownloadsMissingImageFirst(t *testing.T) {
 	block := make(chan struct{})
 	e := &fakeEngine{pullBlock: block}
 	m := newMgr(e, 200, nil)
-	m.Start("s1.app", flutter, opts)
+	m.Start("s1.app", sample, opts)
 	st := waitState(t, m, "s1.app", StateDownloading)
-	if !strings.Contains(st.Message, Catalog["flutter"].Image) {
+	if !strings.Contains(st.Message, testCat["alpha"].Image) {
 		t.Fatalf("message %q should name the image", st.Message)
 	}
 	close(block)
@@ -146,7 +146,7 @@ func TestDownloadsMissingImageFirst(t *testing.T) {
 func TestPullFailureIsReported(t *testing.T) {
 	e := &fakeEngine{pullErr: errors.New("no route to host")}
 	m := newMgr(e, 200, nil)
-	m.Start("s1.app", flutter, opts)
+	m.Start("s1.app", sample, opts)
 	st := waitState(t, m, "s1.app", StateFailed)
 	if !strings.Contains(st.Message, "no route to host") || len(e.ran) != 0 {
 		t.Fatalf("status %+v, ran %d", st, len(e.ran))
@@ -156,7 +156,7 @@ func TestPullFailureIsReported(t *testing.T) {
 func TestRunFailureIsReported(t *testing.T) {
 	e := &fakeEngine{have: true, runErr: errors.New("port is already allocated")}
 	m := newMgr(e, 200, nil)
-	m.Start("s1.app", flutter, opts)
+	m.Start("s1.app", sample, opts)
 	st := waitState(t, m, "s1.app", StateFailed)
 	if !strings.Contains(st.Message, "port is already allocated") {
 		t.Fatalf("status %+v", st)
@@ -164,13 +164,13 @@ func TestRunFailureIsReported(t *testing.T) {
 }
 
 func TestContainerThatDiesFailsWithLogs(t *testing.T) {
-	e := &fakeEngine{have: true, logs: "Error: pubspec.yaml not found"}
+	e := &fakeEngine{have: true, logs: "Error: alpha.manifest not found"}
 	m := newMgr(e, 0, errors.New("connection refused"))
-	m.Start("s1.app", flutter, opts)
+	m.Start("s1.app", sample, opts)
 	waitState(t, m, "s1.app", StateStarting)
 	e.set(func(f *fakeEngine) { f.running = false })
 	st := waitState(t, m, "s1.app", StateFailed)
-	if !strings.Contains(st.Logs, "pubspec.yaml not found") || !slices.Contains(e.removed, "unire-preview-s1.app") {
+	if !strings.Contains(st.Logs, "alpha.manifest not found") || !slices.Contains(e.removed, "unire-preview-s1.app") {
 		t.Fatalf("status %+v removed %v", st, e.removed)
 	}
 }
@@ -179,7 +179,7 @@ func TestNeverAnsweringTimesOut(t *testing.T) {
 	e := &fakeEngine{have: true}
 	m := newMgr(e, 0, errors.New("connection refused"))
 	m.ReadyTimeout = 30 * time.Millisecond
-	m.Start("s1.app", flutter, opts)
+	m.Start("s1.app", sample, opts)
 	st := waitState(t, m, "s1.app", StateFailed)
 	if !strings.Contains(st.Message, "did not start answering") {
 		t.Fatalf("status %+v", st)
@@ -190,19 +190,19 @@ func TestServerErrorIsNotReady(t *testing.T) {
 	e := &fakeEngine{have: true}
 	m := newMgr(e, 502, nil)
 	m.ReadyTimeout = 30 * time.Millisecond
-	m.Start("s1.app", flutter, opts)
+	m.Start("s1.app", sample, opts)
 	waitState(t, m, "s1.app", StateFailed)
 }
 
 func TestRedirectCountsAsReady(t *testing.T) {
 	e := &fakeEngine{have: true}
 	m := newMgr(e, 302, nil)
-	m.Start("s1.app", flutter, opts)
+	m.Start("s1.app", sample, opts)
 	waitState(t, m, "s1.app", StateReady)
 }
 
 func TestLogReadiness(t *testing.T) {
-	p := flutter
+	p := sample
 	p.Ready = Ready{LogContains: "is being served"}
 	e := &fakeEngine{have: true}
 	m := newMgr(e, 0, errors.New("never used"))
@@ -215,9 +215,9 @@ func TestLogReadiness(t *testing.T) {
 func TestStartTwiceDoesNotRunTwice(t *testing.T) {
 	e := &fakeEngine{have: true}
 	m := newMgr(e, 200, nil)
-	m.Start("s1.app", flutter, opts)
+	m.Start("s1.app", sample, opts)
 	waitState(t, m, "s1.app", StateReady)
-	m.Start("s1.app", flutter, opts)
+	m.Start("s1.app", sample, opts)
 	time.Sleep(20 * time.Millisecond)
 	if len(e.ran) != 1 {
 		t.Fatalf("ran %d times", len(e.ran))
@@ -227,7 +227,7 @@ func TestStartTwiceDoesNotRunTwice(t *testing.T) {
 func TestStopWhileDownloadingStaysStopped(t *testing.T) {
 	e := &fakeEngine{pullBlock: make(chan struct{})}
 	m := newMgr(e, 200, nil)
-	m.Start("s1.app", flutter, opts)
+	m.Start("s1.app", sample, opts)
 	waitState(t, m, "s1.app", StateDownloading)
 	if err := m.Stop(context.Background(), "s1.app"); err != nil {
 		t.Fatal(err)
@@ -244,7 +244,7 @@ func TestStopWhileDownloadingStaysStopped(t *testing.T) {
 func TestStopRemovesContainerAndAllowsRestart(t *testing.T) {
 	e := &fakeEngine{have: true}
 	m := newMgr(e, 200, nil)
-	m.Start("s1.app", flutter, opts)
+	m.Start("s1.app", sample, opts)
 	waitState(t, m, "s1.app", StateReady)
 	if err := m.Stop(context.Background(), "s1.app"); err != nil {
 		t.Fatal(err)
@@ -252,7 +252,7 @@ func TestStopRemovesContainerAndAllowsRestart(t *testing.T) {
 	if !slices.Contains(e.removed, "unire-preview-s1.app") {
 		t.Fatalf("removed %v", e.removed)
 	}
-	m.Start("s1.app", flutter, opts)
+	m.Start("s1.app", sample, opts)
 	waitState(t, m, "s1.app", StateReady)
 	if len(e.ran) != 2 {
 		t.Fatalf("ran %d times", len(e.ran))
@@ -275,11 +275,11 @@ func TestContainerNameIsSafe(t *testing.T) {
 func TestRunArgsKeepTheSandboxRules(t *testing.T) {
 	args := runArgs(RunSpec{
 		Name: "n", Image: "img", Network: "net", Workspace: "ws", WorkDir: "/workspace/r",
-		User: "1000:1000", Command: []string{"flutter", "run"}, Memory: "2g", CPUs: "2",
+		User: "1000:1000", Command: []string{"alpha", "run"}, Memory: "2g", CPUs: "2",
 		Env: map[string]string{"B": "2", "A": "1"},
 	})
 	joined := strings.Join(args, " ")
-	for _, want := range []string{"--cap-drop NET_RAW", "--security-opt no-new-privileges", "--network net", "-v ws:/workspace", "-w /workspace/r", "--user 1000:1000", "-e A=1 -e B=2", "--memory 2g", "--cpus 2", "img flutter run"} {
+	for _, want := range []string{"--cap-drop NET_RAW", "--security-opt no-new-privileges", "--network net", "-v ws:/workspace", "-w /workspace/r", "--user 1000:1000", "-e A=1 -e B=2", "--memory 2g", "--cpus 2", "img alpha run"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %q in %s", want, joined)
 		}
@@ -306,13 +306,13 @@ func TestGatedPreviewIsRegisteredBeforeTheAppIsLetGo(t *testing.T) {
 		note("register " + ip)
 		return func() { note("unregister") }
 	}
-	m.Start("s1.app", flutter, o)
+	m.Start("s1.app", sample, o)
 	waitState(t, m, "s1.app", StateReady)
 	spec := e.ran[0]
-	if spec.Command[0] != "sh" || !strings.Contains(spec.Command[2], gateFile) || !slices.Contains(spec.Command, "flutter") {
+	if spec.Command[0] != "sh" || !strings.Contains(spec.Command[2], gateFile) || !slices.Contains(spec.Command, "alpha-serve") {
 		t.Fatalf("command must be wrapped in the start gate and keep the original: %v", spec.Command)
 	}
-	if got := spec.Command[len(spec.Command)-len(flutter.Command):]; !slices.Equal(got, flutter.Command) {
+	if got := spec.Command[len(spec.Command)-len(sample.Command):]; !slices.Equal(got, sample.Command) {
 		t.Fatalf("original command must be passed as arguments, unchanged: %v", got)
 	}
 	if spec.Env["HTTP_PROXY"] == "" || spec.Env["HOME"] != "/tmp" {
@@ -339,9 +339,9 @@ func TestGatedPreviewIsRegisteredBeforeTheAppIsLetGo(t *testing.T) {
 func TestUngatedPreviewKeepsItsCommand(t *testing.T) {
 	e := &fakeEngine{have: true}
 	m := newMgr(e, 200, nil)
-	m.Start("s1.app", flutter, opts)
+	m.Start("s1.app", sample, opts)
 	waitState(t, m, "s1.app", StateReady)
-	if e.ran[0].Command[0] != "flutter" || len(e.execs) != 0 {
+	if e.ran[0].Command[0] != "alpha-serve" || len(e.execs) != 0 {
 		t.Fatalf("command %v execs %v", e.ran[0].Command, e.execs)
 	}
 }
@@ -352,7 +352,7 @@ func TestGatedFailureUnregisters(t *testing.T) {
 	var unregistered bool
 	o := opts
 	o.Register = func(string) func() { return func() { unregistered = true } }
-	m.Start("s1.app", flutter, o)
+	m.Start("s1.app", sample, o)
 	st := waitState(t, m, "s1.app", StateFailed)
 	if !strings.Contains(st.Message, "no such container") {
 		t.Fatalf("status %+v", st)
@@ -368,7 +368,7 @@ func TestGatedAddressFailureFails(t *testing.T) {
 	m := newMgr(e, 200, nil)
 	o := opts
 	o.Register = func(string) func() { t.Fatal("must not register without an address"); return func() {} }
-	m.Start("s1.app", flutter, o)
+	m.Start("s1.app", sample, o)
 	waitState(t, m, "s1.app", StateFailed)
 }
 
@@ -388,8 +388,8 @@ func TestSafeNetworkNames(t *testing.T) {
 func TestStopAllStopsEverything(t *testing.T) {
 	e := &fakeEngine{have: true}
 	m := newMgr(e, 200, nil)
-	m.Start("s1.a", flutter, opts)
-	m.Start("s1.b", flutter, opts)
+	m.Start("s1.a", sample, opts)
+	m.Start("s1.b", sample, opts)
 	waitState(t, m, "s1.a", StateReady)
 	waitState(t, m, "s1.b", StateReady)
 	if err := m.StopAll(context.Background()); err != nil {

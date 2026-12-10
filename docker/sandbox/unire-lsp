@@ -4,9 +4,9 @@
 //   unire-lsp def     <file>:<line>[:<col>] [name]   where the symbol is defined
 //   unire-lsp symbols <file>                          the symbols a file declares
 // Lines and columns start at 1. Give a name instead of a column to find it on that
-// line. Go files use gopls; .ts/.tsx/.js/.jsx use typescript-language-server; .py uses
-// pyright-langserver and .java uses jdtls (both come with the python and java add-ons;
-// the first call on a Java project waits for jdtls to import it, which can take minutes).
+// line. The language servers are listed in config files: the ones in the sandbox image
+// below, and any add-on's in ~/.config/unire/lsp.d/*.json (see docs/tools.md); only a
+// server whose command is installed is used.
 'use strict';
 const { spawn } = require('child_process');
 const fs = require('fs');
@@ -20,18 +20,33 @@ const m = /^(.*?)(?::(\d+))?(?::(\d+))?$/.exec(target);
 const file = path.resolve(m[1]);
 if (!fs.existsSync(file)) { console.error('unire-lsp: no such file: ' + m[1]); process.exit(1); }
 const ext = path.extname(file);
-const servers = {
-  '.go': { argv: ['gopls'], id: 'go' },
-  '.ts': { argv: ['typescript-language-server', '--stdio'], id: 'typescript' },
-  '.tsx': { argv: ['typescript-language-server', '--stdio'], id: 'typescriptreact' },
-  '.js': { argv: ['typescript-language-server', '--stdio'], id: 'javascript' },
-  '.jsx': { argv: ['typescript-language-server', '--stdio'], id: 'javascriptreact' },
-  '.py': { argv: ['pyright-langserver', '--stdio'], id: 'python' },
-  '.pyi': { argv: ['pyright-langserver', '--stdio'], id: 'python' },
-  '.java': { argv: ['jdtls'], id: 'java', slow: true },
-};
-const srv = servers[ext];
-if (!srv) { console.error('unire-lsp: no language server for ' + ext); process.exit(1); }
+
+// The language servers, as the config files say. Each entry: extensions, language_id, command (argv),
+// language_ids (a language id per extension, when it differs), root_markers (files that mark a project's
+// root), outermost_root (the root is the topmost folder with a marker, for a project made of modules), ready ({method, type}: a notification to wait for before
+// asking, for a server that needs time to load the project) and timeout_seconds.
+// The built-in entries are the servers the sandbox image itself installs; add-ons bring the others.
+const builtin = [
+  { extensions: ['.go'], language_id: 'go', command: ['gopls'], root_markers: ['go.mod'] },
+  { extensions: ['.ts', '.tsx', '.js', '.jsx'], language_id: 'typescript', command: ['typescript-language-server', '--stdio'], root_markers: ['package.json'],
+    language_ids: { '.tsx': 'typescriptreact', '.js': 'javascript', '.jsx': 'javascriptreact' } },
+];
+const configDir = process.env.UNIRE_LSP_DIR || path.join(process.env.HOME || '/home/node', '.config', 'unire', 'lsp.d');
+const loaded = [];
+try {
+  for (const f of fs.readdirSync(configDir).filter(f => f.endsWith('.json')).sort()) {
+    try {
+      const c = JSON.parse(fs.readFileSync(path.join(configDir, f), 'utf8'));
+      for (const e of Array.isArray(c.servers) ? c.servers : []) {
+        if (Array.isArray(e.extensions) && Array.isArray(e.command) && e.command.length && e.command.every(x => typeof x === 'string')) loaded.push(e);
+      }
+    } catch (err) { console.error('unire-lsp: ignoring ' + f + ': ' + err.message); }
+  }
+} catch (_) { /* no config folder: only the built-in servers */ }
+const onPath = cmd => cmd.includes('/') ? fs.existsSync(cmd) : (process.env.PATH || '').split(':').some(d => d && fs.existsSync(path.join(d, cmd)));
+const entry = [...loaded, ...builtin].find(e => e.extensions.includes(ext) && onPath(e.command[0]));
+if (!entry) { console.error('unire-lsp: no language server for ' + ext + (loaded.length || fs.existsSync(configDir) ? '' : ' (no add-on provides one)')); process.exit(1); }
+const srv = { argv: entry.command, id: (entry.language_ids || {})[ext] || entry.language_id || 'plaintext', ready: entry.ready, limit: Number(entry.timeout_seconds) || 120 };
 
 const text = fs.readFileSync(file, 'utf8');
 const lines = text.split('\n');
@@ -51,20 +66,18 @@ if (cmd !== 'symbols') {
   }
 }
 
-// Find the project root: the nearest folder above the file with a project file.
-const markers = ['go.mod', 'package.json', 'pyproject.toml', 'setup.py', 'setup.cfg', 'pyrightconfig.json', 'requirements.txt',
-  'pom.xml', 'build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts'];
-const javaMarkers = markers.slice(-5);
+// Find the project root: the nearest folder above the file with one of the server's root markers.
+const markers = entry.root_markers || [];
 const has = (d, list) => list.some(m => fs.existsSync(path.join(d, m)));
 let root = path.dirname(file);
 for (let d = root; ; d = path.dirname(d)) {
   if (has(d, markers)) { root = d; break; }
   if (d === path.dirname(d)) break;
 }
-// A Java module belongs to the project above it (the parent pom or settings.gradle): jdtls
-// has to be started there to see all the modules.
-if (ext === '.java') {
-  for (let d = path.dirname(root); has(root, javaMarkers) && d !== path.dirname(d) && has(d, javaMarkers); d = path.dirname(d)) root = d;
+// A project made of modules belongs to the folder above it that has a marker too (the parent): the
+// server has to be started there to see all the modules.
+if (entry.outermost_root) {
+  for (let d = path.dirname(root); has(root, markers) && d !== path.dirname(d) && has(d, markers); d = path.dirname(d)) root = d;
 }
 const uri = p => 'file://' + p;
 
@@ -72,8 +85,8 @@ let child;
 try { child = spawn(srv.argv[0], srv.argv.slice(1), { cwd: root, stdio: ['pipe', 'pipe', 'inherit'] }); }
 catch (e) { console.error('unire-lsp: cannot start ' + srv.argv[0]); process.exit(1); }
 child.on('error', () => { console.error('unire-lsp: cannot start ' + srv.argv[0]); process.exit(1); });
-// A language server that stops before it has answered (jdtls on a Java it does not support,
-// say) will never answer: say so now instead of waiting for the time limit.
+// A language server that stops before it has answered (one started on a runtime it does not
+// support, say) will never answer: say so now instead of waiting for the time limit.
 let finished = false;
 child.stdin.on('error', () => {}); // a server that is already gone: the exit handler below says so
 child.on('exit', (code, sig) => {
@@ -106,7 +119,7 @@ child.stdout.on('data', chunk => {
     if (msg.id !== undefined && waiting.has(msg.id)) {
       const w = waiting.get(msg.id); waiting.delete(msg.id);
       msg.error ? w.reject(new Error(msg.error.message)) : w.resolve(msg.result);
-    } else if (msg.method === 'language/status' && msg.params && msg.params.type === 'ServiceReady') {
+    } else if (srv.ready && msg.method === srv.ready.method && msg.params && msg.params.type === srv.ready.type) {
       ready();
     } else if (msg.id !== undefined && msg.method) {
       send({ id: msg.id, result: null }); // the server asked us something; "nothing" is fine
@@ -125,17 +138,17 @@ const walk = (syms, depth) => syms.forEach(s => {
   if (s.children) walk(s.children, depth + 1);
 });
 
-// jdtls answers before it has imported the project and then finds nothing, so it is
-// waited for ("ServiceReady", or give up waiting after a while and ask anyway).
+// A server that answers before it has loaded the project finds nothing, so the one that announces when it
+// is ready (entry.ready) is waited for, or until a while has passed, and then asked anyway.
 let ready = () => {};
-const limit = srv.slow ? 600 : 120;
+const limit = srv.limit;
 const timer = setTimeout(() => { console.error('unire-lsp: the language server did not answer in ' + limit + ' seconds'); finished = true; child.kill(); process.exit(1); }, limit * 1000);
 
 (async () => {
   await request('initialize', { processId: process.pid, rootUri: uri(root), capabilities: {}, workspaceFolders: [{ uri: uri(root), name: 'root' }] });
   send({ method: 'initialized', params: {} });
   send({ method: 'textDocument/didOpen', params: { textDocument: { uri: uri(file), languageId: srv.id, version: 1, text } } });
-  if (srv.slow) {
+  if (srv.ready) {
     await new Promise(resolve => { const t = setTimeout(resolve, 300000); ready = () => { clearTimeout(t); resolve(); }; });
   }
   const doc = { uri: uri(file) };

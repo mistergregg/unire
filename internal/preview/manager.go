@@ -29,6 +29,8 @@ type Status struct {
 	// Target is host:port of the app on the container network, for the proxy.
 	// Empty until the container has been created.
 	Target string
+	// HostHeader is the Host header the proxy sends the app (see Recipe.HostHeader); empty keeps the browser's.
+	HostHeader string
 }
 
 // RunSpec describes the preview container.
@@ -94,7 +96,7 @@ type Manager struct {
 	// HTTPGet returns the status code of a GET. Tests replace it.
 	HTTPGet      func(ctx context.Context, url string) (int, error)
 	PollEvery    time.Duration // default 1s
-	ReadyTimeout time.Duration // default 10 minutes: a first Flutter build is slow
+	ReadyTimeout time.Duration // default 10 minutes: a first build (installing packages, compiling) can be slow
 
 	mu    sync.Mutex
 	items map[string]*item
@@ -260,7 +262,7 @@ func (m *Manager) run(ctx context.Context, it *item, p Preview, o StartOpts) {
 		return
 	}
 	target := fmt.Sprintf("%s:%d", it.name, p.Port)
-	m.set(it, Status{State: StateStarting, Message: "Starting " + p.Name, Target: target})
+	m.set(it, Status{State: StateStarting, Message: "Starting " + p.Name, Target: target, HostHeader: p.HostHeader})
 	_ = e.Remove(ctx, it.name) // a leftover from an earlier run of the same preview
 	user := o.User
 	if user == "" {
@@ -328,7 +330,7 @@ func (m *Manager) waitReady(ctx context.Context, it *item, p Preview, target str
 			return
 		}
 		if m.ready(ctx, it.name, p, target) {
-			m.set(it, Status{State: StateReady, Message: "Running", Target: target})
+			m.set(it, Status{State: StateReady, Message: "Running", Target: target, HostHeader: p.HostHeader})
 			return
 		}
 		if time.Now().After(deadline) {

@@ -64,11 +64,12 @@ func previewEnv(t *testing.T) (*env, string, *fakePreviewEngine) {
 			ReadyTimeout: 3 * time.Second,
 		},
 		hub: &preview.Hub{Signer: preview.NewSigner(), Host: "127.0.0.1"},
-		detect: func(ctx context.Context, image, volume string) ([]preview.Found, error) {
+		detect: func(ctx context.Context, image, volume string, cat preview.Catalog) ([]preview.Found, error) {
 			if volume != "unire-ws-"+id {
 				t.Errorf("detection looked at volume %q, want the conversation's workspace", volume)
 			}
-			ps, _ := preview.ParseConfig([]byte(`{"previews":[{"name":"app","recipe":"flutter"}]}`))
+			// the recipe is made up and independent of which add-ons are on: Unire has none of its own
+			ps, _ := preview.ParseConfig([]byte(`{"previews":[{"name":"app","recipe":"alpha"}]}`), testRecipes())
 			return []preview.Found{{Repo: "echotalk-mobile", Previews: ps}, {Repo: "broken", Err: "unire.preview.json: nope"}}, nil
 		},
 	}
@@ -128,7 +129,7 @@ func TestPreviewListShowsWhatWasFoundAndWhatIsBroken(t *testing.T) {
 		t.Fatalf("list = %v", list)
 	}
 	p := ps[0].(map[string]any)
-	if p["repo"] != "echotalk-mobile" || p["name"] != "app" || p["recipe"] != "flutter" || p["status"] != nil {
+	if p["repo"] != "echotalk-mobile" || p["name"] != "app" || p["recipe"] != "alpha" || p["label"] != "Alpha" || p["hint"] != "a hint" || p["status"] != nil {
 		t.Fatalf("preview = %v", p)
 	}
 	probs := list["problems"].([]any)
@@ -272,4 +273,10 @@ func TestPreviewFrameCSP(t *testing.T) {
 	if got := previewFrameSource(bad); got != "" {
 		t.Fatalf("invalid host must be rejected, got %q", got)
 	}
+}
+
+// testRecipes is a catalog with one made-up recipe.
+func testRecipes() preview.Catalog {
+	return preview.NewCatalog([]preview.Recipe{{Name: "alpha", Label: "Alpha", Hint: "a hint", Command: []string{"alpha-serve"}, Port: 8080,
+		Ready: preview.Ready{HTTPPath: "/"}, HostHeader: "localhost", Detect: preview.DetectRules{Files: []string{"alpha.manifest"}}}})
 }

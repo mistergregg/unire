@@ -94,6 +94,11 @@ type Server struct {
 	// addonDefault is the add-on source every install has (addon_sources.go);
 	// empty in tests unless a test sets it.
 	addonDefault addonDefault
+
+	// privSeen is when a private chat was last opened, so one nobody is looking
+	// at can be removed. The page also removes it the moment the owner leaves.
+	privMu   sync.Mutex
+	privSeen map[string]time.Time
 }
 
 type failure struct {
@@ -172,11 +177,23 @@ func NewWithEgress(dataDir string, rf RunnerFactory, proxy *egress.Proxy, info e
 	safe.Go("automatic fix", func() { s.runAutoFix(s.stopCleanup) })
 	safe.Go("automations", func() { s.runAutomations(s.stopCleanup) })
 	safe.Go("cleanup", func() { s.runCleanup(s.stopCleanup) })
-	s.sessions, err = sessions.New(st, s.sessionConfig)
+	// A private chat is not kept. Collect what it left on disk, then drop the
+	// rows (sessions.New does that) and the files.
+	privRoots, privIDs, err := privateLeftovers(st)
 	if err != nil {
 		st.Close()
 		return nil, err
 	}
+	s.sessions, err = sessions.New(st, s.sessionConfig)
+	if err != nil {
+		for _, id := range privIDs {
+			sessions.RemoveAttachments(filepath.Join(dataDir, "attachments"), id)
+		}
+		st.Close()
+		return nil, err
+	}
+	s.dropPrivateFiles(privRoots, privIDs)
+	safe.Go("private chats", func() { s.runPrivateSweep(s.stopCleanup) })
 	s.startAddonServices()
 	return s, nil
 }
@@ -280,6 +297,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/sessions/{id}/fork", s.auth(s.getFork))
 	mux.HandleFunc("GET /api/sessions/{id}/links", s.auth(s.getLinks))
 	mux.HandleFunc("POST /api/sessions/{id}/parent", s.auth(s.setParent))
+	mux.HandleFunc("GET /api/pulls", s.auth(s.listAllPulls))
 	mux.HandleFunc("GET /api/sessions/{id}/pulls", s.auth(s.getPulls))
 	mux.HandleFunc("POST /api/sessions/{id}/pulls", s.auth(s.openPull))
 	mux.HandleFunc("POST /api/sessions/{id}/pulls/dismiss", s.auth(s.dismissPullProposal))
@@ -299,6 +317,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/sessions/{id}/previews/{repo}/{name}/logs", s.auth(s.previewLogs))
 	mux.HandleFunc("POST /api/sessions/{id}/stop", s.auth(s.stopSession))
 	mux.HandleFunc("DELETE /api/sessions/{id}", s.auth(s.deleteSession))
+	mux.HandleFunc("POST /api/sessions/{id}/discard", s.auth(s.discardSession))
 
 	mux.HandleFunc("GET /api/viewers", s.auth(s.listViewers))
 	mux.HandleFunc("GET /addon-viewers/{key}/{addon}/{file...}", s.viewerFile)

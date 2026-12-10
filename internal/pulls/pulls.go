@@ -1,8 +1,8 @@
 // Package pulls is how a conversation opens and follows pull requests: it finds
 // the branches a conversation pushed, opens a pull request for one when the owner
-// agrees, and reports each pull request's state, checks and comments from its git
-// server. The same service answers the owner (the web UI) and the agent (the
-// `unire pr-*` tools).
+// agrees, and reports each pull request's state, checks, actions and comments
+// from its git server. The same service answers the owner (the web UI) and the
+// agent (the `unire pr-*` tools).
 package pulls
 
 import (
@@ -66,11 +66,25 @@ type View struct {
 	Draft    bool                  `json:"draft,omitempty"`
 	Checks   []gitprovider.Check   `json:"checks"`
 	Comments []gitprovider.Comment `json:"comments"`
-	Summary  string                `json:"summary"` // "success", "failure", "pending" or "none"
-	Error    string                `json:"error,omitempty"`
-	HeadSHA  string                `json:"headSha,omitempty"`
-	Pending  bool                  `json:"pending,omitempty"`  // some check has not finished
-	FixTries int                   `json:"fixTries,omitempty"` // fixes Unire started by itself for this pull request
+	// Actions are the workflow runs on the pull request's own commit.
+	Actions []gitprovider.Action `json:"actions"`
+	// BranchActions are the workflow runs on the branch it merged into, for the
+	// commit the merge became. Empty until it is merged, and empty when that
+	// commit cannot be named.
+	BranchActions []gitprovider.Action `json:"branchActions"`
+	BranchSummary string               `json:"branchSummary,omitempty"` // same words as Summary, for BranchActions
+	Summary       string               `json:"summary"`                 // "success", "failure", "pending" or "none"
+	Error         string               `json:"error,omitempty"`
+	HeadSHA       string               `json:"headSha,omitempty"`
+	Pending       bool                 `json:"pending,omitempty"`  // some check has not finished
+	FixTries      int                  `json:"fixTries,omitempty"` // fixes Unire started by itself for this pull request
+}
+
+// Listed is a pull request across every conversation, with the chat it belongs to.
+type Listed struct {
+	View
+	RootID string `json:"rootId"`
+	Task   string `json:"task,omitempty"`
 }
 
 const maxComments = 40
@@ -528,6 +542,30 @@ func (s *Service) List(ctx context.Context, rootID string) ([]View, error) {
 	return out, nil
 }
 
+// All returns every conversation's pull requests with what their servers say now.
+func (s *Service) All(ctx context.Context) ([]Listed, error) {
+	recs, err := s.Store.AllPullRequests()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Listed, len(recs))
+	var wg sync.WaitGroup
+	for i, rec := range recs {
+		wg.Add(1)
+		go func(i int, rec store.PullRequest) {
+			defer wg.Done()
+			defer safe.Recover("pull request status", nil)
+			item := Listed{View: s.view(ctx, rec), RootID: rec.RootID}
+			if ses, ok, err := s.Store.Session(rec.RootID); err == nil && ok {
+				item.Task = ses.Task
+			}
+			out[i] = item
+		}(i, rec)
+	}
+	wg.Wait()
+	return out, nil
+}
+
 // view asks the server about one pull request. A server that cannot be reached
 // still gives the record, with the reason.
 func (s *Service) view(ctx context.Context, rec store.PullRequest) View {
@@ -539,7 +577,7 @@ func (s *Service) view(ctx context.Context, rec store.PullRequest) View {
 	}
 	s.mu.Unlock()
 
-	v := View{ServerID: rec.ServerID, Repo: rec.Repo, Number: rec.Number, Title: rec.Title, URL: rec.URL, Branch: rec.Branch, State: rec.State, Checks: []gitprovider.Check{}, Comments: []gitprovider.Comment{}, Summary: "none"}
+	v := View{ServerID: rec.ServerID, Repo: rec.Repo, Number: rec.Number, Title: rec.Title, URL: rec.URL, Branch: rec.Branch, State: rec.State, Checks: []gitprovider.Check{}, Comments: []gitprovider.Comment{}, Actions: []gitprovider.Action{}, BranchActions: []gitprovider.Action{}, Summary: "none"}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	prs, _, err := s.prsFor(rec.ServerID)
@@ -566,6 +604,37 @@ func (s *Service) view(ctx context.Context, rec store.PullRequest) View {
 	v.Summary = summarize(v.Checks)
 	for _, c := range v.Checks {
 		v.Pending = v.Pending || c.State == gitprovider.CheckPending
+	}
+	// Workflow runs sit beside the checks. A token that cannot read them, or a
+	// server that has none, leaves the list empty and the checks as they were.
+	if pr.HeadSHA != "" {
+		if actions, err := prs.Actions(ctx, rec.Repo, pr.HeadSHA); err == nil && actions != nil {
+			v.Actions = actions
+		}
+	}
+	if pr.State == gitprovider.PRMerged {
+		sha := pr.MergeSHA
+		if sha == "" {
+			if finder, ok := prs.(gitprovider.MergeCommitFinder); ok {
+				if found, err := finder.MergeCommit(ctx, rec.Repo, pr); err == nil {
+					sha = found
+				}
+			}
+		}
+		switch {
+		case sha != "" && sha == pr.HeadSHA:
+			// The pull request head is the commit on the base branch (a
+			// fast-forward). Push runs on that commit are the ones that started
+			// because it landed; the others ran for the pull request.
+			v.Actions, v.BranchActions = splitPushActions(v.Actions)
+		case sha != "":
+			if actions, err := prs.Actions(ctx, rec.Repo, sha); err == nil && actions != nil {
+				v.BranchActions = actions
+			}
+		}
+		if len(v.BranchActions) > 0 {
+			v.BranchSummary = summarizeActions(v.BranchActions)
+		}
 	}
 	// Finished checks are noted in the task, once per commit, for how often work
 	// passes the first time.
@@ -603,6 +672,33 @@ func summarize(checks []gitprovider.Check) string {
 		}
 	}
 	return state
+}
+
+func summarizeActions(actions []gitprovider.Action) string {
+	checks := make([]gitprovider.Check, len(actions))
+	for i, a := range actions {
+		checks[i] = gitprovider.Check{State: a.State}
+	}
+	return summarize(checks)
+}
+
+// splitPushActions separates workflow runs that started because the commit was
+// pushed from the ones that ran for the pull request. With no push run, the
+// list is unchanged and the branch side is empty.
+func splitPushActions(all []gitprovider.Action) (onPR, onBranch []gitprovider.Action) {
+	onPR = []gitprovider.Action{}
+	onBranch = []gitprovider.Action{}
+	for _, a := range all {
+		if a.Event == "push" {
+			onBranch = append(onBranch, a)
+			continue
+		}
+		onPR = append(onPR, a)
+	}
+	if len(onBranch) == 0 {
+		return all, onBranch
+	}
+	return onPR, onBranch
 }
 
 // forget drops what was remembered about a pull request, so the next look asks
@@ -660,6 +756,19 @@ func (s *Service) Call(ctx context.Context, rootID, tool, args string) string {
 			}
 			for _, c := range v.Checks {
 				fmt.Fprintf(&b, "  - %s: %s %s\n", c.Name, c.State, c.URL)
+			}
+			for _, a := range v.Actions {
+				fmt.Fprintf(&b, "  - action %s: %s %s\n", a.Name, a.State, a.URL)
+			}
+			if len(v.BranchActions) > 0 {
+				base := v.Base
+				if base == "" {
+					base = "the base branch"
+				}
+				fmt.Fprintf(&b, "  actions on %s after merge (%s):\n", base, v.BranchSummary)
+				for _, a := range v.BranchActions {
+					fmt.Fprintf(&b, "  - %s: %s %s\n", a.Name, a.State, a.URL)
+				}
 			}
 		}
 		return strings.TrimSpace(b.String())

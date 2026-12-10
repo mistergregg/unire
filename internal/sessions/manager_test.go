@@ -33,9 +33,10 @@ type fakeSandbox struct {
 	heads       int           // rev-parse calls: the first of each pair is the start HEAD, the second differs (the agent committed)
 	unchanged   bool          // HEAD never moves: the agent changed nothing
 
-	mu       sync.Mutex
-	files    map[string]string // files the workflow wrote into the sandbox, by path
-	outFiles map[string]string // files the agent "writes" for the memory step
+	mu          sync.Mutex
+	files       map[string]string // files the workflow wrote into the sandbox, by path
+	outFiles    map[string]string // files the agent "writes" for the memory step
+	snapshotErr error             // a private chat cannot copy the agent home aside
 }
 
 func (f *fakeSandbox) Exec(ctx context.Context, o runner.ExecOpts) error {
@@ -111,6 +112,9 @@ func (f *fakeSandbox) Exec(ctx context.Context, o runner.ExecOpts) error {
 		case "mkdir", "rm":
 			return nil
 		case "sh":
+			if f.snapshotErr != nil && strings.Contains(strings.Join(o.Argv, " "), "unire-private-home") && strings.Contains(strings.Join(o.Argv, " "), "READY") {
+				return f.snapshotErr
+			}
 			if o.Stdin != nil {
 				b, _ := io.ReadAll(o.Stdin)
 				f.mu.Lock()
@@ -156,10 +160,18 @@ func (f *fakeSandbox) Exec(ctx context.Context, o runner.ExecOpts) error {
 func (f *fakeSandbox) Stop(context.Context) error { return nil }
 
 type fakeRunner struct {
-	sb *fakeSandbox
+	sb         *fakeSandbox
+	mu         sync.Mutex
+	startSpecs map[string]runner.StartSpec
 }
 
-func (r *fakeRunner) Start(context.Context, runner.StartSpec) (runner.Sandbox, error) {
+func (r *fakeRunner) Start(_ context.Context, spec runner.StartSpec) (runner.Sandbox, error) {
+	r.mu.Lock()
+	if r.startSpecs == nil {
+		r.startSpecs = map[string]runner.StartSpec{}
+	}
+	r.startSpecs[spec.SessionID] = spec
+	r.mu.Unlock()
 	return r.sb, nil
 }
 
@@ -534,6 +546,167 @@ func TestMemoryOffSavesAndInjectsNothing(t *testing.T) {
 	}
 }
 
+func TestPrivateChatReadsMemoryAndSavesNothing(t *testing.T) {
+	sb := &fakeSandbox{outFiles: map[string]string{
+		"/workspace/.unire-out/summary.md":   "## Asked\nSecret\n## Done\nThis must not be saved",
+		"/workspace/.unire-out/api.brief.md": "A brief that must not replace the one already stored.",
+	}}
+	m, st := setup(t, sb)
+	if err := st.SetRepoMemory("g/me/api", "A public brief about the API.", "earlier"); err != nil {
+		t.Fatal(err)
+	}
+	r := memReq()
+	r.Private = true
+	r.Memory = false // a private chat reads memory even when the switch was off
+	x, err := m.Start(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Wait()
+	if !strings.Contains(sb.contextFile(), "A public brief about the API.") {
+		t.Fatalf("the agent was not given the brief already stored:\n%s", sb.contextFile())
+	}
+	if _, ok, _ := st.Summary(x.ID); ok {
+		t.Error("a private chat must not save a summary")
+	}
+	brief, ok, _ := st.RepoMemory("g/me/api")
+	if !ok || brief.Brief != "A public brief about the API." || brief.SessionID != "earlier" {
+		t.Fatalf("the stored brief changed: %+v", brief)
+	}
+	got, ok, _ := st.Session(x.ID)
+	if !ok || !got.Private || !got.Memory || got.AgentConv != "" || got.AutoFix {
+		t.Fatalf("session = %+v", got)
+	}
+	task, ok, _ := st.Task(got.TaskID)
+	if !ok || task.Title != "Private" || got.Task == "Private" {
+		t.Fatalf("task title = %q, chat title = %q", task.Title, got.Task)
+	}
+	log := logText(st, x.ID)
+	for _, want := range []string{"private: nothing from this chat is kept", "private: this chat is not saved"} {
+		if !strings.Contains(log, want) {
+			t.Errorf("log missing %q:\n%s", want, log)
+		}
+	}
+	if strings.Contains(log, "memory: session summary saved") || strings.Contains(log, "memory: updated the brief") {
+		t.Errorf("memory was written:\n%s", log)
+	}
+	ids, discarded, err := st.DiscardConversation(x.ID)
+	if err != nil || !discarded || len(ids) != 1 {
+		t.Fatalf("discard = %v %v %v", ids, discarded, err)
+	}
+	if _, ok, _ := st.Session(x.ID); ok {
+		t.Error("the chat is still stored")
+	}
+	if _, ok, _ := st.Task(got.TaskID); ok {
+		t.Error("the task should go when the chat had no pull request")
+	}
+}
+
+func TestPrivateChatStopsWhenTheHomeCannotBeIsolated(t *testing.T) {
+	sb := &fakeSandbox{snapshotErr: errors.New("disk full")}
+	m, st := setup(t, sb)
+	r := memReq()
+	r.Private = true
+	x, err := m.Start(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Wait()
+	got, _, _ := st.Session(x.ID)
+	if got.Status != store.StatusFailed || !strings.Contains(got.Error, "isolate the agent home") {
+		t.Fatalf("session = %+v", got)
+	}
+	if _, ok, _ := st.Summary(x.ID); ok {
+		t.Error("a private chat that did not run must not save a summary")
+	}
+}
+
+func TestPrivateChatRunsAlongsideOtherChatsWithIsolatedHome(t *testing.T) {
+	sb := &fakeSandbox{block: make(chan struct{})}
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	fr := &fakeRunner{sb: sb}
+	m, err := New(st, func() Config { return Config{Runner: fr} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Shutdown)
+
+	o1, err := m.Start(req(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := memReq()
+	r.Private = true
+	p1, err := m.Start(r)
+	if err != nil {
+		t.Fatalf("private while another chat runs: %v", err)
+	}
+	o2, err := m.Start(req(""))
+	if err != nil {
+		t.Fatalf("ordinary while a private chat runs: %v", err)
+	}
+	close(sb.block)
+	m.Wait()
+
+	fr.mu.Lock()
+	defer fr.mu.Unlock()
+	if len(fr.startSpecs) != 3 {
+		t.Fatalf("starts = %d, want 3", len(fr.startSpecs))
+	}
+	if fr.startSpecs[o1.ID].Env["HOME"] != "" {
+		t.Errorf("ordinary chat got custom HOME = %q", fr.startSpecs[o1.ID].Env["HOME"])
+	}
+	if fr.startSpecs[p1.ID].Env["HOME"] != "/tmp/unire-private-home" {
+		t.Errorf("private chat HOME = %q, want /tmp/unire-private-home", fr.startSpecs[p1.ID].Env["HOME"])
+	}
+	if fr.startSpecs[o2.ID].Env["HOME"] != "" {
+		t.Errorf("second ordinary chat got custom HOME = %q", fr.startSpecs[o2.ID].Env["HOME"])
+	}
+}
+
+func TestRestartDropsPrivateChats(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateSession(store.Session{ID: "secret", Task: "secret plan", Agent: "claude", Mode: "hands-off", Prompt: "do not keep this", Private: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddEvent("secret", "out", "the secret answer"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateSession(store.Session{ID: "kept", Task: "ordinary", Agent: "claude", Mode: "hands-off", Prompt: "keep this"}); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	st, err = store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	m, err := New(st, func() Config { return Config{} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := st.Session("secret"); ok {
+		t.Error("a private chat survived the restart")
+	}
+	if ev, _ := st.Events("secret", 0, 10); len(ev) != 0 {
+		t.Errorf("private log survived: %+v", ev)
+	}
+	got, ok, _ := st.Session("kept")
+	if !ok || got.Status != store.StatusInterrupted {
+		t.Fatalf("ordinary chat = %+v ok=%v", got, ok)
+	}
+	m.Shutdown()
+}
+
 func TestFallbackSummaryIsSavedWhenTheAgentWritesNone(t *testing.T) {
 	sb := &fakeSandbox{agentOutput: "finished"}
 	m, st := setup(t, sb)
@@ -627,7 +800,7 @@ func TestOllamaEndpointAllowedInProtectedModesAndRequiresConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ollamaReq := Request{Task: "local", Agent: "ollama", Prompt: "go", Mode: "hands-off", Network: egress.ModeAgentOnly}
+	ollamaReq := Request{Task: "local", Agent: "ollama", Model: "llama3", Prompt: "go", Mode: "hands-off", Network: egress.ModeAgentOnly}
 	if _, err := m.Start(ollamaReq); err == nil {
 		t.Fatal("starting ollama without endpoint URL should fail")
 	}

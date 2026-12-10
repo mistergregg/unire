@@ -47,6 +47,20 @@ func (s *Server) getPulls(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"proposals": props, "pulls": list, "updates": ups, "autoFix": thread[0].AutoFix, "maxFix": maxAutoFix})
 }
 
+// listAllPulls returns every conversation's pull requests with their current
+// state, checks and actions, for the pull requests page.
+func (s *Server) listAllPulls(w http.ResponseWriter, r *http.Request) {
+	list, err := s.pulls.All(r.Context())
+	if err != nil {
+		serverError(w)
+		return
+	}
+	if list == nil {
+		list = []pulls.Listed{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"pulls": list})
+}
+
 // openPull opens a pull request for a branch the conversation pushed, after the
 // owner said yes.
 func (s *Server) openPull(w http.ResponseWriter, r *http.Request) {

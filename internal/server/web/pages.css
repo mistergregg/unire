@@ -323,6 +323,7 @@ button.pr-tab:focus-visible { outline: 2px solid var(--tab, var(--accent)); outl
 .pr-details { margin-top: 6px; }
 .pr-details > summary { cursor: pointer; font-size: 12.5px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
 .pr-checks { white-space: nowrap; }
+.pr-action-label { margin: 8px 0 0; font-size: 12px; font-weight: 600; color: var(--muted); }
 .pr-checks.success { color: var(--ok); }
 .pr-checks.failure { color: var(--danger); font-weight: 600; }
 .pr-checks.pending { color: var(--accent); }

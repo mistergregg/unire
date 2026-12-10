@@ -27,7 +27,7 @@ RUN curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --dir /usr
 #   - Go toolchain, copied from the official image (also what gopls and the linters need)
 #   - golangci-lint, gosec, semgrep: static analysis, plain commands with no daemon
 #   - gopls and typescript-language-server, wrapped by unire-lsp (find references, definitions);
-#     unire-lsp also uses jdtls and pyright for .java and .py when the java and python add-ons are on
+#     add-ons list further language servers for unire-lsp in config files (docs/addon-settings.md)
 #   - Chromium, used by unire-shot to screenshot a page served on localhost
 COPY --from=golang:1.26-bookworm /usr/local/go /usr/local/go
 ENV PATH=/usr/local/go/bin:$PATH

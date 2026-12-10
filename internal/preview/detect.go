@@ -3,28 +3,29 @@ package preview
 import (
 	"io/fs"
 	"path"
+	"regexp"
 	"sort"
 	"strings"
 )
 
-// skipDirs are never searched for projects.
-var skipDirs = map[string]bool{"node_modules": true, "build": true, "dist": true, "vendor": true}
+// maxContainsRead is how much of a file a contains rule looks at.
+const maxContainsRead = 256 << 10
 
 // Load returns the previews for a repo: those in unire.preview.json if the
 // repo has one, otherwise whatever Detect finds. A repo with nothing to preview
 // returns no previews and no error.
-func Load(repo fs.FS) ([]Preview, error) {
+func Load(repo fs.FS, cat Catalog) ([]Preview, error) {
 	if data, err := fs.ReadFile(repo, ConfigFile); err == nil {
-		return ParseConfig(data)
+		return ParseConfig(data, cat)
 	}
-	return Detect(repo), nil
+	return Detect(repo, cat), nil
 }
 
 // Detect looks for something to preview without a config. It checks the repo
 // root first; only if that has nothing does it look one level down, so a
 // monorepo with app/ and api/ folders is found but a deep tree is not crawled.
-func Detect(repo fs.FS) []Preview {
-	if p, ok := detectDir(repo, "."); ok {
+func Detect(repo fs.FS, cat Catalog) []Preview {
+	if p, ok := detectDir(repo, ".", cat, false); ok {
 		return []Preview{p}
 	}
 	entries, err := fs.ReadDir(repo, ".")
@@ -34,10 +35,10 @@ func Detect(repo fs.FS) []Preview {
 	var out []Preview
 	for _, e := range entries {
 		name := e.Name()
-		if !e.IsDir() || strings.HasPrefix(name, ".") || skipDirs[name] {
+		if !e.IsDir() || strings.HasPrefix(name, ".") {
 			continue
 		}
-		if p, ok := detectDir(repo, name); ok {
+		if p, ok := detectDir(repo, name, cat, true); ok {
 			p.Name = name
 			out = append(out, p)
 		}
@@ -46,22 +47,51 @@ func Detect(repo fs.FS) []Preview {
 	return out
 }
 
-// detectDir picks a recipe for one directory. A pubspec.yaml means Flutter; a
-// bare index.html means a static site.
-func detectDir(repo fs.FS, dir string) (Preview, bool) {
-	has := func(name string) bool {
-		info, err := fs.Stat(repo, path.Join(dir, name))
-		return err == nil && !info.IsDir()
+// detectDir picks the recipe that fits one directory: the highest priority of those whose rules hold.
+func detectDir(repo fs.FS, dir string, cat Catalog, below bool) (Preview, bool) {
+	for _, r := range cat.ordered() {
+		if below && contains(r.Detect.SkipDirs, dir) {
+			continue
+		}
+		if fits(repo, dir, r.Detect) {
+			rc, _ := cat.fromCatalog(r.Name)
+			return Preview{Name: r.Name, Dir: dir, Recipe: rc}, true
+		}
 	}
-	name := ""
-	switch {
-	case has("pubspec.yaml"):
-		name = "flutter"
-	case has("index.html"):
-		name = "static"
-	default:
-		return Preview{}, false
+	return Preview{}, false
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
 	}
-	r, _ := fromCatalog(name)
-	return Preview{Name: name, Dir: dir, Recipe: r}, true
+	return false
+}
+
+// fits reports whether dir has every file of d and every pattern matches.
+func fits(repo fs.FS, dir string, d DetectRules) bool {
+	if len(d.Files) == 0 {
+		return false
+	}
+	for _, f := range d.Files {
+		info, err := fs.Stat(repo, path.Join(dir, f))
+		if err != nil || info.IsDir() {
+			return false
+		}
+	}
+	for _, c := range d.Contains {
+		data, err := fs.ReadFile(repo, path.Join(dir, c.File))
+		if err != nil {
+			return false
+		}
+		if len(data) > maxContainsRead {
+			data = data[:maxContainsRead]
+		}
+		if ok, _ := regexp.Match(c.Matches, data); !ok {
+			return false
+		}
+	}
+	return true
 }

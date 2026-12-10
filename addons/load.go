@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mistergregg/unire/internal/preview"
 	"io/fs"
 	"path"
 	"regexp"
@@ -100,12 +101,14 @@ type meta struct {
 	Size    string            `json:"size"`
 	Env     map[string]string `json:"env"`
 
-	Settings []Setting    `json:"settings"`
-	Services []Service    `json:"services"`
-	Tools    []AgentTool  `json:"tools"`
-	Sandbox  SandboxSpec  `json:"sandbox"`
-	Gateway  *GatewaySpec `json:"gateway"`
-	Viewers  []viewerMeta `json:"viewers"`
+	Settings []Setting        `json:"settings"`
+	Services []Service        `json:"services"`
+	Tools    []AgentTool      `json:"tools"`
+	Sandbox  SandboxSpec      `json:"sandbox"`
+	Gateway  *GatewaySpec     `json:"gateway"`
+	Previews []preview.Recipe `json:"previews"`
+	Proxy    ProxySpec        `json:"proxy"`
+	Viewers  []viewerMeta     `json:"viewers"`
 }
 
 func loadOne(fsys fs.FS, dir, id, source string) (Addon, error) {
@@ -156,6 +159,13 @@ func loadOne(fsys fs.FS, dir, id, source string) (Addon, error) {
 		return Addon{}, fmt.Errorf("addon.json: %v", err)
 	}
 	a.Gateway = m.Gateway
+	if err := validateProxy(m.Proxy); err != nil {
+		return Addon{}, fmt.Errorf("addon.json: %v", err)
+	}
+	a.Proxy = m.Proxy
+	if a.Previews, err = preview.CleanRecipes(m.Previews); err != nil {
+		return Addon{}, fmt.Errorf("addon.json: previews: %v", err)
+	}
 	if a.Viewers, err = loadViewers(sub, m.Viewers); err != nil {
 		return Addon{}, err
 	}

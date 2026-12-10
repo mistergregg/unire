@@ -127,7 +127,7 @@ function renderSidebar(list) {
   // Draw again only when something changed, so the little lights keep pulsing
   // instead of starting over every few seconds.
   const sig = q + "|" + sideFilter + "|" + selectedRoot + "|" + visible.length + "|" + sorted.length + "|" + Math.floor(Date.now() / 60000) + "|" +
-    visible.map((s) => [s.id, s.task, s.status, s.latestStatus, s.waiting, s.unviewed ? 1 : 0, s.lastActive, (s.pulls || []).map((p) => p.number + ":" + p.state).join("-")].join(":")).join(",");
+    visible.map((s) => [s.id, s.task, s.status, s.latestStatus, s.waiting, s.unviewed ? 1 : 0, s.private ? 1 : 0, s.lastActive, (s.pulls || []).map((p) => p.number + ":" + p.state).join("-")].join(":")).join(",");
   if (sig === sideSignature) return;
   sideSignature = sig;
   const emptyText = q ? "No chats match."
@@ -213,7 +213,7 @@ function sessionRow(s) {
     href: "#c=" + encodeURIComponent(s.id) },
     el("span", { class: "dot" }),
     el("div", { class: "side-item-content" },
-      el("div", { class: "item-head" }, s.automation ? automationMark(s.automation) : "", el("span", { class: "name", title: s.task }, s.task), el("span", { class: "when" }, ago(lastTouched(s)))),
+      el("div", { class: "item-head" }, s.automation ? automationMark(s.automation) : "", s.private ? el("span", { class: "private-mark", title: "This chat is not kept" }, "Private") : "", el("span", { class: "name", title: s.task }, s.task), el("span", { class: "when" }, ago(lastTouched(s)))),
       el("div", { class: "muted small-line" }, s.agent + " · " + s.repos.map((r) => r.fullName.split("/").pop()).join(", ")),
       pullsRow,
       s.waiting ? el("span", { class: "badge st-attention" }, "needs you") : ""));
@@ -240,10 +240,12 @@ function setHash(id) {
 }
 
 $("new-session").addEventListener("click", () => guarded(null, openNew));
+$("new-private-session").addEventListener("click", () => guarded(null, () => openNew({ private: true })));
 $("side-mark-read").addEventListener("click", () => {
   if (typeof markChatsViewed === "function") markChatsViewed(sideList.filter((s) => s.unviewed).map((s) => s.id));
 });
 $("empty-new").addEventListener("click", () => guarded(null, openNew));
+$("empty-new-private").addEventListener("click", () => guarded(null, () => openNew({ private: true })));
 $("new-back").addEventListener("click", () => guarded(null, openSessions));
 $("s-back").addEventListener("click", () => guarded(null, openSessions));
 document.querySelectorAll(".page-back").forEach((b) => b.addEventListener("click", () => guarded(null, openSessions)));
@@ -257,8 +259,8 @@ let forkFrom = ""; // the conversation the New chat form starts from, if any
 
 let newLoadToken = null;
 
-// prefill (optional): { task, repos, note, prompt } for continuing an earlier session,
-// or for starting one with the message already written.
+// prefill (optional): { task, repos, note, prompt, private, forkFrom, taskId } for
+// continuing an earlier session, pre-checking Private, or starting with a message.
 async function openNew(prefill) {
   stopPolling();
   const token = (newLoadToken = {});
@@ -266,6 +268,13 @@ async function openNew(prefill) {
   setHash("");
   $("n-submit").disabled = false;
   $("new-form").reset();
+  // reset restores the checkboxes. It does not clear the disabled flag Private
+  // sets, or the memory choice it was holding, so put those back too.
+  memoryBeforePrivate = null;
+  $("n-memory").disabled = false;
+  $("n-memory-help").textContent = memoryHelpDefault;
+  const opts = $("n-options");
+  if (opts) opts.open = Boolean(prefill && prefill.private);
   newAttach.clear();
   $("n-prompt").style.height = "";
   selected = [];
@@ -274,14 +283,19 @@ async function openNew(prefill) {
   forkFrom = (prefill && prefill.forkFrom) || "";
   newTaskId = (prefill && prefill.taskId) || "";
   $("n-results").replaceChildren(); $("n-results").hidden = true;
-  $("n-parent").replaceChildren(el("option", { value: "" }, "None"), ...sideList.map((c) => el("option", { value: c.id }, c.task)));
+  $("n-parent").replaceChildren(el("option", { value: "" }, "None"), ...sideList.filter((c) => !c.private).map((c) => el("option", { value: c.id }, c.task)));
   $("n-suggest").hidden = true;
   if (prefill) {
-    $("n-task").value = prefill.task;
-    selected = prefill.repos;
+    if (prefill.task) $("n-task").value = prefill.task;
+    if (prefill.repos) selected = prefill.repos;
     if (prefill.note) { $("n-note").textContent = prefill.note; $("n-note").hidden = false; }
     if (prefill.prompt) $("n-prompt").value = prefill.prompt;
-  } else {
+    if (prefill.private) {
+      $("n-private").checked = true;
+      $("n-private").dispatchEvent(new Event("change"));
+    }
+  }
+  if (!prefill || (!prefill.prompt && !prefill.private && !prefill.forkFrom && !prefill.taskId)) {
     try {
       const draft = localStorage.getItem("unire_draft_new");
       if (draft) $("n-prompt").value = draft;
@@ -305,13 +319,7 @@ async function openNew(prefill) {
     $("n-query").disabled = false;
     $("n-query").placeholder = "Add a repo: search your git servers";
   }
-  if (networkInfo) {
-    const def = networkInfo.modes.find((m) => m.id === networkInfo.mode);
-    $("n-network").replaceChildren(
-      el("option", { value: "" }, "Default: " + (def ? def.label : networkInfo.mode)),
-      ...networkInfo.modes.map((m) => el("option", { value: m.id }, m.label)));
-    updateNetworkDesc();
-  }
+  if (networkInfo) fillNetworkSelect();
 
   show("new");
   if (sideList.length) renderSidebar(sideList);
@@ -338,14 +346,8 @@ async function openNew(prefill) {
     }),
     api("GET", "/api/network").then((net) => {
       if (!active()) return;
-      const prevNet = $("n-network").value;
       networkInfo = net;
-      const def = net.modes.find((m) => m.id === net.mode);
-      $("n-network").replaceChildren(
-        el("option", { value: "" }, "Default: " + (def ? def.label : net.mode)),
-        ...net.modes.map((m) => el("option", { value: m.id }, m.label)));
-      if (prevNet && net.modes.some((m) => m.id === prevNet)) $("n-network").value = prevNet;
-      updateNetworkDesc();
+      fillNetworkSelect();
     }),
     api("GET", "/api/agents").then((agents) => {
       if (!active()) return;
@@ -355,13 +357,36 @@ async function openNew(prefill) {
       $("n-agent").replaceChildren(...agents.map((a) => el("option", { value: a.id }, agentOptionLabel(a))));
       if (prevAgent && agents.some((a) => a.id === prevAgent)) $("n-agent").value = prevAgent;
       newModel.fill(agents.find((a) => a.id === $("n-agent").value), prevModel);
+      fillNetworkSelect();
     }),
   ]);
 }
 
+// The mode a new chat with the chosen agent gets when "Default" is picked: the
+// saved default, or the agent's own (an agent on the owner's server starts in
+// agent-only mode).
+function defaultNetworkMode() {
+  const own = networkInfo.agentModes && networkInfo.agentModes[$("n-agent").value];
+  return own || networkInfo.mode;
+}
+
+// fillNetworkSelect lists the modes, naming the default the chosen agent gets,
+// and keeps the owner's pick.
+function fillNetworkSelect() {
+  if (!networkInfo) return;
+  const prev = $("n-network").value;
+  const id = defaultNetworkMode();
+  const def = networkInfo.modes.find((m) => m.id === id);
+  $("n-network").replaceChildren(
+    el("option", { value: "" }, "Default: " + (def ? def.label : id)),
+    ...networkInfo.modes.map((m) => el("option", { value: m.id }, m.label)));
+  if (prev && networkInfo.modes.some((m) => m.id === prev)) $("n-network").value = prev;
+  updateNetworkDesc();
+}
+
 function updateNetworkDesc() {
   if (!networkInfo) return;
-  const id = $("n-network").value || networkInfo.mode;
+  const id = $("n-network").value || defaultNetworkMode();
   const warn = id === "full" ? " Use this only for repos you trust." : "";
   const off = !networkInfo.protection.available && id !== "full" ? " Not available right now: " + networkInfo.protection.reason + "." : "";
   $("n-network-desc").textContent = modeText(id) + warn + off;
@@ -457,7 +482,32 @@ $("n-ws-save").addEventListener("click", () => guarded($("n-ws-save"), async () 
 // The model for the first message follows the agent picked for it.
 let newAgents = [];
 const newModel = modelPicker($("n-model"), $("n-model-name"));
-$("n-agent").addEventListener("change", () => newModel.fill(newAgents.find((a) => a.id === $("n-agent").value), ""));
+$("n-agent").addEventListener("change", () => {
+  newModel.fill(newAgents.find((a) => a.id === $("n-agent").value), "");
+  fillNetworkSelect();
+});
+
+// Private reads memory and does not write it, so the memory switch is not a second choice.
+const memoryHelpDefault = $("n-memory-help").textContent;
+let memoryBeforePrivate = null;
+$("n-private").addEventListener("change", () => {
+  const on = $("n-private").checked;
+  if (on) {
+    memoryBeforePrivate = $("n-memory").checked;
+    $("n-memory").checked = true;
+  } else if (memoryBeforePrivate !== null) {
+    $("n-memory").checked = memoryBeforePrivate;
+    memoryBeforePrivate = null;
+  }
+  $("n-memory").disabled = on;
+  $("n-memory-help").textContent = on
+    ? "A private chat reads project memory and does not update it."
+    : memoryHelpDefault;
+  if (typeof syncNewChatSelection === "function") syncNewChatSelection();
+  if (currentView === "new" && typeof setViewHash === "function") {
+    setViewHash(on ? "new-private" : "new");
+  }
+});
 
 // Files attached to the first message.
 const newAttach = attachPicker($("n-files"), $("n-attach"), $("n-prompt"), $("n-previews"));
@@ -469,11 +519,13 @@ $("new-form").addEventListener("submit", (e) => {
   guarded($("n-submit"), async () => {
     const s = await api("POST", "/api/sessions", {
       task: $("n-task").value, agent: $("n-agent").value, model: newModel.value(), prompt: $("n-prompt").value,
-      network: $("n-network").value, memory: $("n-memory").checked, repos: refsOf(),
+      network: $("n-network").value, memory: $("n-memory").checked, private: $("n-private").checked, repos: refsOf(),
       forkFrom, parent: $("n-parent").value, images: newAttach.list(), taskId: newTaskId,
     });
     newTaskId = "";
     newAttach.clear();
+    $("n-private").checked = false;
+    $("n-private").dispatchEvent(new Event("change"));
     try { localStorage.removeItem("unire_draft_new"); } catch (_) {}
     await openSession(s.id);
   });
@@ -492,6 +544,7 @@ function updateNewPromptCount() {
 }
 $("n-prompt").addEventListener("input", () => {
   updateNewPromptCount();
+  if ($("n-private").checked) return;
   try {
     const v = $("n-prompt").value;
     if (v) localStorage.setItem("unire_draft_new", v);

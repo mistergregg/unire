@@ -48,10 +48,15 @@
       </div>
     </div>
 
-    <button id="new-session" class="new-chat" type="button">
-      <span class="plus" aria-hidden="true">+</span>
-      <span>New chat</span>
-    </button>
+    <div class="new-chat-row">
+      <button id="new-session" class="new-chat" type="button">
+        <span class="plus" aria-hidden="true">+</span>
+        <span>New chat</span>
+      </button>
+      <button id="new-private-session" class="new-chat-private" type="button" title="New private chat (nothing is kept)" aria-label="New private chat">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" stroke-dasharray="3.5 3"/></svg>
+      </button>
+    </div>
     <input id="side-search" class="side-search" type="search" placeholder="Search chats (/ or ⌘K)" aria-label="Search chats" autocomplete="off">
     <div class="side-filter-bar" role="tablist" aria-label="Filter chats">
       <button type="button" id="side-filter-all" class="side-filter-btn active" role="tab" aria-selected="true">All</button>
@@ -133,7 +138,13 @@
       <div class="glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 0l2.6 9.4L24 12l-9.4 2.6L12 24l-2.6-9.4L0 12l9.4-2.6z"/></svg></div>
       <h2>Pick a chat, or start something new</h2>
       <p class="muted">Several agents can work at the same time, each on its own branch.</p>
-      <button id="empty-new" class="primary">+ New chat</button>
+      <div class="empty-hero-actions">
+        <button id="empty-new" class="primary">+ New chat</button>
+        <button id="empty-new-private" class="empty-new-private" type="button" title="New private chat (nothing is kept)" aria-label="New private chat">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" stroke-dasharray="3.5 3"/></svg>
+          <span>Private</span>
+        </button>
+      </div>
     </div>
   </section>
 
@@ -172,16 +183,20 @@
           <button class="primary" type="submit" id="n-submit">Start &rarr;</button>
         </div>
 
-        <details class="spaced">
+        <details id="n-options" class="spaced">
           <summary>Options</summary>
           <label class="spaced">Network access
             <select id="n-network"></select>
           </label>
           <p id="n-network-desc" class="muted"></p>
           <label class="check">
+            <input id="n-private" type="checkbox"> Private
+          </label>
+          <p id="n-private-help" class="muted">The agent can read your repos and memory. Nothing from this chat is kept: no transcript after you leave, and no update to memory. Work it commits and pushes still stays in git. The chat is removed when you leave it, and a couple of minutes after you close the tab.</p>
+          <label class="check">
             <input id="n-memory" type="checkbox" checked> Use project memory
           </label>
-          <p class="muted">The agent starts with what earlier sessions learned about these repos and writes down what it learned when it finishes.</p>
+          <p id="n-memory-help" class="muted">The agent starts with what earlier sessions learned about these repos and writes down what it learned when it finishes.</p>
           <label class="spaced">Parent chat (optional)
             <select id="n-parent"></select>
           </label>
@@ -223,6 +238,7 @@
 
     <div class="session-body">
       <div class="chat-main-col">
+        <p id="s-private" class="note" hidden>Private. This chat can read your repos and memory. Nothing from it is kept, and it is not added to memory. It is removed when you leave this page. Work it has already pushed stays in git.</p>
         <div id="chat" class="chat" aria-live="polite"></div>
         <button id="jump-bottom" type="button" class="jump-bottom" hidden title="Jump to latest message" aria-label="Jump to bottom">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12l7 7 7-7"/></svg>

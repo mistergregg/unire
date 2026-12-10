@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path"
@@ -98,6 +99,9 @@ type Options struct {
 	// OnWorkDone is called once the agent has finished and its work is pushed,
 	// before the memory step. It is not called when the session fails earlier.
 	OnWorkDone func(res Result, err error)
+	// Private reads project memory and does not write it, and puts the agent's
+	// home back so the conversation it stored there is gone when the turn ends.
+	Private bool
 	// PickBranch, when set, turns a clean title into the final branch name
 	// before the first push. It returns the branch name to push (unchanged when
 	// the branch is already in use or does not need renaming).
@@ -209,8 +213,24 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 	for k, v := range opt.SandboxEnv {
 		agentEnv[k] = v
 	}
+	if opt.Private {
+		// Isolate the private turn's HOME inside its container so concurrent
+		// chats never share or overwrite conversation files in /home/node.
+		agentEnv["HOME"] = privateHomeDir
+	}
 	if ea, ok := adapter.(agent.EndpointAdapter); ok {
 		adapter = ea.WithEndpoint(opt.AgentEndpoint)
+		if spec.Agent == "ollama" && spec.Model == "" {
+			// Without a model Codex uses its own default (an OpenAI model), which
+			// sends request items Ollama rejects ("additional_tools"). Use the
+			// server's first model instead.
+			m, err := defaultOllamaModel(ctx, opt.AgentEndpoint)
+			if err != nil {
+				return res, err
+			}
+			fmt.Fprintf(opt.Err, "ollama: no model chosen, using %s\n", m)
+			adapter = adapter.WithModel(m)
+		}
 		for k, v := range adapter.(agent.EndpointAdapter).ExecEnv() {
 			agentEnv[k] = v
 		}
@@ -232,16 +252,37 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 
 	fmt.Fprintf(opt.Err, "starting session %s (agent %s, branch %s)\n", spec.ID, spec.Agent, spec.Branch())
 	began := time.Now()
-	sb, err := r.Start(ctx, runner.StartSpec{SessionID: spec.ID, Mounts: mounts, Memory: opt.Memory, CPUs: opt.CPUs, Workspace: opt.Workspace, Log: opt.Err})
+	var startEnv map[string]string
+	if opt.Private {
+		startEnv = map[string]string{"HOME": privateHomeDir}
+	}
+	sb, err := r.Start(ctx, runner.StartSpec{SessionID: spec.ID, Mounts: mounts, Memory: opt.Memory, CPUs: opt.CPUs, Workspace: opt.Workspace, Env: startEnv, Log: opt.Err})
 	if err != nil {
 		return res, err
 	}
 	fmt.Fprintf(opt.Err, "sandbox ready (%.1fs)\n", time.Since(began).Seconds())
 	defer func() {
+		if opt.Private {
+			// Sync any refreshed login credentials back to /home/node before
+			// the container and its isolated private HOME are removed.
+			rctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			if err := sb.Exec(rctx, runner.ExecOpts{Argv: []string{"sh", "-c", privateHomeSyncLogins}}); err != nil {
+				fmt.Fprintf(opt.Err, "private: could not sync refreshed logins: %v\n", err)
+			}
+			cancel()
+		}
 		stopCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		_ = sb.Stop(stopCtx)
 	}()
+	if opt.Private {
+		fmt.Fprintln(opt.Err, "private: this chat is not saved, and project memory is not updated")
+		if err := sb.Exec(ctx, runner.ExecOpts{Argv: []string{"sh", "-c", privateHomePrepare}}); err != nil {
+			// Without an isolated HOME, git or the agent could write into the
+			// shared /home/node volume. Stop before running anything else.
+			return res, fmt.Errorf("private: could not isolate the agent home: %w", err)
+		}
+	}
 
 	w := &worker{sb: sb, opt: opt, spec: spec, agentEnv: agentEnv}
 
@@ -492,7 +533,7 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 	if opt.OnWorkDone != nil {
 		opt.OnWorkDone(Result{Name: requestedName, PRTitle: prTitle, PRBody: prBody, Shared: shared, Conversation: w.conv}, workErr)
 	}
-	if opt.Mem != nil && ctx.Err() == nil {
+	if opt.Mem != nil && !opt.Private && ctx.Err() == nil {
 		res = w.rememberSession(ctx, adapter, spec, ref, startHeads, outcomes, agentErr, out.buf)
 	}
 	if requestedName == "" && res.Name != "" {
@@ -508,15 +549,18 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 
 type worker struct {
 	spec        session.Spec
-	conv        string            // the agent's conversation this run worked in (to carry it on next time)
-	mu          sync.Mutex        // guards what the repo tool adds while the agent runs
-	liveName    string            // title requested live via unire name
-	added       []session.Repo    // repos brought in while the agent ran
-	addedTokens map[string]string // their tokens, by directory
-	addedHeads  map[string]string // where each started
-	ad          agent.Adapter     // the agent that worked this turn, asked to fix a push that fails
-	agentEnv    map[string]string // optional env vars for endpoint-configured agents (never given to git)
-	ref         string            // its conversation
+	conv        string              // the agent's conversation this run worked in (to carry it on next time)
+	mu          sync.Mutex          // guards what the repo tool adds while the agent runs
+	liveName    string              // title requested live via unire name
+	liveIgnore  map[string]int      // repo dirs currently being cloned or checked out
+	liveGen     map[string]uint64   // bumped at start and end of repo clone/checkout
+	liveSeeded  map[string]liveStat // files already present in a repo added mid-turn
+	added       []session.Repo      // repos brought in while the agent ran
+	addedTokens map[string]string   // their tokens, by directory
+	addedHeads  map[string]string   // where each started
+	ad          agent.Adapter       // the agent that worked this turn, asked to fix a push that fails
+	agentEnv    map[string]string   // optional env vars for endpoint-configured agents (never given to git)
+	ref         string              // its conversation
 	sb          runner.Sandbox
 	opt         Options
 }
@@ -1164,6 +1208,16 @@ func (w *worker) addRepo(ctx context.Context, query string) string {
 	w.mu.Unlock()
 
 	dir := workspace + "/" + r.Dir
+	watching := w.liveWatching()
+	seeded := false
+	if watching {
+		w.liveRepoStart(r.Dir)
+		defer func() {
+			if !seeded {
+				w.liveRepoCancel(r.Dir)
+			}
+		}()
+	}
 	if w.cloned(ctx, dir) { // an earlier turn of the conversation already has it here
 		if err := w.checkoutBranch(ctx, dir, &repo, spec.Branch(), spec.FreshBranch); err != nil {
 			return "Could not use " + r.Dir + ": " + err.Error()
@@ -1187,6 +1241,10 @@ func (w *worker) addRepo(ctx context.Context, query string) string {
 	head, err := w.headOf(ctx, dir, &repo)
 	if err != nil {
 		return "Could not read " + r.Dir + ": " + err.Error()
+	}
+	if watching {
+		w.liveRepoFinish(ctx, r.Dir)
+		seeded = true
 	}
 	w.mu.Lock()
 	w.added = append(w.added, repo)
@@ -1504,4 +1562,18 @@ func pushHint(err error) string {
 		return ". The token saved for this git server probably cannot write to this repo: on the Git servers page, replace it with one that can write (for GitHub: Contents set to read and write for this repo), and use Check pull requests to see what it may do"
 	}
 	return ""
+}
+
+// defaultOllamaModel returns the first model the Ollama server lists.
+func defaultOllamaModel(ctx context.Context, cfg agent.EndpointConfig) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	models, err := agent.FetchOllamaModels(ctx, &http.Client{Timeout: 15 * time.Second}, cfg)
+	if err != nil {
+		return "", fmt.Errorf("no model chosen and the Ollama server's models could not be listed (%v); pick a model in the chat", err)
+	}
+	if len(models) == 0 {
+		return "", errors.New("no model chosen and the Ollama server has none; pull one or pick a model in the chat")
+	}
+	return models[0], nil
 }

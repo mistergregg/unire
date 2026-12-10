@@ -281,6 +281,10 @@ var migrations = []string{
 		viewed_at INTEGER NOT NULL
 	);
 	INSERT INTO chat_views (root_id, viewed_at) SELECT id, CAST(strftime('%s', 'now') AS INTEGER) FROM sessions;`,
+	// 24: a private chat can read everything already stored and is not kept.
+	// The row exists only while the chat is open; leaving it, or the next start
+	// of Unire, removes it. Nothing from it is written to project memory.
+	`ALTER TABLE sessions ADD COLUMN private INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // DBFileName is the database file inside the data directory.

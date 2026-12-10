@@ -624,6 +624,11 @@ async function finishTurn(t, fromInitial) {
 // Saving to memory goes on after the turn is done. Show that, then the summary.
 async function showMemory(t, saving) {
   if (t.memoryShown) return;
+  if (t.s.private) {
+    t.memoryShown = true;
+    t.memoryNote.textContent = "";
+    return;
+  }
   if (saving) { t.memoryNote.textContent = "Saving to memory…"; return; }
   t.memoryShown = true;
   t.memoryNote.textContent = "";
@@ -655,7 +660,12 @@ function setComposer() {
     : "Enter to send · Shift+Enter for a new line") + histHint;
   $("s-stop").hidden = !running;
   $("s-stop").disabled = !tail.s.id || tail.s.id.startsWith("pending-");
-  $("s-delete").hidden = running;
+  const priv = thread[0] && thread[0].s.private;
+  $("s-private").hidden = !priv;
+  $("s-delete").hidden = priv ? false : running;
+  $("s-delete").textContent = priv ? "Discard" : "Delete";
+  $("s-delete").title = priv ? "Discard this private chat" : "Delete this conversation";
+  $("s-fork").hidden = !!priv;
   $("reply-agent").disabled = running;
   replyModel.disabled = running;
   $("s-title").textContent = thread[0].s.task;
@@ -668,6 +678,7 @@ function setComposer() {
     pill("network: " + tail.s.network),
     ...repos.slice(0, 4).map((r) => pill(r)),
     ...(repos.length > 4 ? [pill("+" + (repos.length - 4) + " more", repos.slice(4).join(", "))] : []),
+    ...(thread[0].s.private ? [pill("private")] : []),
     pill("started " + ago(thread[0].s.startedAt || thread[0].s.createdAt)));
   $("s-error").hidden = true;
   if (typeof updateChatTask === "function") updateChatTask();
@@ -738,6 +749,11 @@ function fillAgentDropdown(agents, selectedId) {
 }
 
 async function openSession(id) {
+  if (privateRoot && privateRoot !== id) {
+    const old = privateRoot;
+    privateRoot = "";
+    await discardPrivateChat(old);
+  }
   stopPolling();
   const token = (pollToken = {});
   selectedRoot = id;
@@ -805,6 +821,7 @@ async function openSession(id) {
     if (typeof renderSidebar === "function" && sideList.length) renderSidebar(sideList);
   }
   setHash(selectedRoot);
+  privateRoot = thread[0].s.private ? rootId : "";
   if (typeof markChatViewed === "function") markChatViewed(rootId);
   loadReplyHistory();
   try {
@@ -845,7 +862,10 @@ async function syncThread(token) {
   const waiting = () => thread.some((t) => t.s.id.startsWith("pending-"));
   while (pollToken === token && currentView === "session") {
     await new Promise((res) => setTimeout(res, 4000));
-    if (pollToken !== token || currentView !== "session" || document.hidden || waiting()) continue;
+    // A private chat is removed a couple of minutes after the page stops asking
+    // for it. Keep asking while its tab is in the background; a closed tab cannot.
+    const skipHidden = document.hidden && !privateRoot;
+    if (pollToken !== token || currentView !== "session" || skipHidden || waiting()) continue;
     try {
       const turns = await api("GET", "/api/sessions/" + encodeURIComponent(selectedRoot) + "/thread");
       if (pollToken !== token || currentView !== "session" || waiting() || !turns.length) continue;
@@ -1146,10 +1166,32 @@ $("s-stop").addEventListener("click", () => guarded($("s-stop"), async () => {
   banner("Stopping…");
 }));
 
+// The private chat open now, if any. Leaving the page removes it.
+let privateRoot = "";
+
+function leavePrivateChat() {
+  if (!privateRoot) return;
+  const id = privateRoot;
+  privateRoot = "";
+  void discardPrivateChat(id);
+}
+
+async function discardPrivateChat(id) {
+  try { localStorage.removeItem("unire_draft_reply_" + id); } catch (_) {}
+  await api("POST", "/api/sessions/" + encodeURIComponent(id) + "/discard");
+}
+
 $("s-delete").addEventListener("click", () => {
-  if (!confirm("Delete this conversation and its logs?")) return;
+  const priv = thread[0] && thread[0].s.private;
+  if (!confirm(priv ? "Discard this private chat? The transcript is removed. Commits already pushed stay in git." : "Delete this conversation and its logs?")) return;
   guarded($("s-delete"), async () => {
-    for (const t of [...thread].reverse()) await api("DELETE", "/api/sessions/" + encodeURIComponent(t.s.id));
+    if (priv) {
+      const id = privateRoot || (thread[0] && thread[0].s.id);
+      privateRoot = "";
+      await discardPrivateChat(id);
+    } else {
+      for (const t of [...thread].reverse()) await api("DELETE", "/api/sessions/" + encodeURIComponent(t.s.id));
+    }
     await openSessions();
   });
 });
@@ -1167,10 +1209,17 @@ function automationProposalCard(t, e) {
   const limits = [p.maxPerDay ? "at most " + p.maxPerDay + (p.maxPerDay === 1 ? " run" : " runs") + " a day" : "no daily limit",
     p.maxUsage ? "skips at " + p.maxUsage + "% usage" : "no usage limit", "does not merge pull requests"];
   const status = el("span", { class: "muted small" });
-  const save = el("button", { type: "button", class: "primary tiny" }, "Save automation");
+  const priv = thread[0] && thread[0].s.private;
+  const save = el("button", { type: "button", class: "primary tiny" }, priv ? "Not saved" : "Save automation");
   const editBtn = el("button", { type: "button", class: "tiny" }, "Edit first");
+  if (priv) {
+    save.disabled = true;
+    editBtn.disabled = true;
+    status.textContent = "A private chat does not keep an automation.";
+  }
   const saved = () => { save.disabled = true; save.textContent = "Saved"; status.textContent = "It runs on its schedule; see Automations."; };
   save.addEventListener("click", () => guarded(save, async () => {
+    if (thread[0] && thread[0].s.private) return;
     await api("POST", "/api/automations", { ...p, mayMerge: false, enabled: true, timeZone: typeof BROWSER_TZ === "string" ? BROWSER_TZ : "" });
     saved();
     if (typeof refreshSidebar === "function") refreshSidebar();
@@ -1641,6 +1690,7 @@ function renderSidePRs(data) {
     const commentsCount = (p.comments || []).length;
     const commentsLabel = commentsCount ? (commentsCount + (commentsCount === 1 ? " comment" : " comments")) : "";
     const metaLine = [p.repo, "#" + p.number, p.branch + (p.base ? " → " + p.base : "")].join(" · ");
+    const actionLine = typeof actionStatusSpan === "function" ? actionStatusSpan(p) : null;
 
     const extIcon = el("span", { class: "btn-icon", "aria-hidden": "true" });
     extIcon.innerHTML = iconSvg("external");
@@ -1653,10 +1703,14 @@ function renderSidePRs(data) {
       el("div", { class: "side-pr-meta muted" }, metaLine),
       el("div", { class: "side-pr-sub" },
         el("span", { class: "pr-checks " + (p.summary || "none") }, checksLabel),
+        actionLine || "",
         commentsLabel ? el("span", { class: "muted" }, " · " + commentsLabel) : ""
       ),
       el("div", { class: "side-pr-actions" },
-        el("a", { class: "button ghost tiny", href: p.url, target: "_blank", rel: "noopener noreferrer" }, "Open on git server", extIcon)
+        el("a", { class: "button ghost tiny", href: p.url, target: "_blank", rel: "noopener noreferrer" }, "Open on git server", extIcon),
+        (p.state === "merged" && p.branchSummary === "failure" && typeof branchFailureButton === "function")
+          ? branchFailureButton(p, (typeof thread !== "undefined" && thread[0] && thread[0].s && thread[0].s.repos) || [])
+          : ""
       )
     );
     items.push(card);

@@ -126,6 +126,7 @@ type Request struct {
 	Task, Agent, Model, Prompt, Mode string
 	Network                          egress.Mode // empty means internet only
 	Memory                           bool        // give the agent project memory and save what it learns
+	Private                          bool        // read what is already stored; do not keep this chat
 	Repos                            []Repo
 	Parent                           string       // the session this one continues (a reply), or empty
 	Branch                           string       // the branch to continue on (a reply); empty means a new, unused one
@@ -162,8 +163,12 @@ type Manager struct {
 }
 
 // New returns a Manager. Sessions left running by a previous process are
-// marked interrupted.
+// marked interrupted. A private chat is removed instead: it is not kept past
+// the process that was showing it.
 func New(st *store.Store, config func() Config) (*Manager, error) {
+	if err := st.DiscardAllPrivate(); err != nil {
+		return nil, err
+	}
 	if _, err := st.InterruptUnfinished(); err != nil {
 		return nil, err
 	}
@@ -213,6 +218,17 @@ func (m *Manager) Start(req Request) (store.Session, error) {
 	if req.Network != egress.ModeFull && !cfg.Egress.Info.Available {
 		return store.Session{}, fmt.Errorf("network protection is not available (%s). Choose \"full\" network access to run without it", cfg.Egress.Info.Reason)
 	}
+	if req.Private {
+		// A private chat always starts from what is already remembered. It does
+		// not write any of it back (see run). Its agent thread is wiped at the
+		// end of the turn, so a reply is told the whole story instead of resuming.
+		req.Memory = true
+		if req.Resume != "" && req.FallbackPreamble != "" {
+			req.Preamble = req.FallbackPreamble
+		}
+		req.Resume = ""
+		req.FallbackPreamble = ""
+	}
 	if req.Model != "" {
 		if err := agent.ValidateModel(req.Model); err != nil {
 			return store.Session{}, err
@@ -257,7 +273,13 @@ func (m *Manager) Start(req Request) (store.Session, error) {
 		}
 	}
 	rec := store.Session{ID: spec.ID, Task: req.Task, Agent: req.Agent, Model: req.Model, Mode: req.Mode, Prompt: req.Prompt, // what the owner wrote, without the preamble
-		Branch: spec.Branch(), Network: string(req.Network), Memory: req.Memory, Repos: refs, ParentID: req.Parent, ForkedFrom: req.ForkedFrom, UpstreamID: req.UpstreamID, TaskID: req.TaskID}
+		Branch: spec.Branch(), Network: string(req.Network), Memory: req.Memory, Private: req.Private, Repos: refs, ParentID: req.Parent, ForkedFrom: req.ForkedFrom, UpstreamID: req.UpstreamID, TaskID: req.TaskID}
+	if req.Private {
+		// A later turn must not start itself to fix a pull request: that turn
+		// would be a saved chat about this one.
+		rec.AutoFix = false
+		rec.AutoFixSet = true
+	}
 
 	m.mu.Lock()
 	if m.closing {
@@ -280,6 +302,9 @@ func (m *Manager) Start(req Request) (store.Session, error) {
 		_ = m.st.AddEvent(spec.ID, "attach", attachEvent("", saved))
 	}
 	_ = m.st.AddEvent(spec.ID, "log", "queued")
+	if req.Private {
+		_ = m.st.AddEvent(spec.ID, "log", "private: nothing from this chat is kept")
+	}
 	for _, n := range req.Notes {
 		_ = m.st.AddEvent(spec.ID, "log", n)
 	}
@@ -287,7 +312,7 @@ func (m *Manager) Start(req Request) (store.Session, error) {
 	if req.Resume != "" && req.FallbackPreamble != "" {
 		fallback = req.FallbackPreamble + req.Prompt + note
 	}
-	go m.run(ctx, job{spec: spec, network: req.Network, memory: req.Memory, refs: refs, tokens: tokens, secrets: secrets, parent: req.Parent, root: m.rootOf(spec.ID, req.Parent), resume: req.Resume, fallback: fallback, files: attachFiles(saved), automation: req.Automation})
+	go m.run(ctx, job{spec: spec, network: req.Network, memory: req.Memory, private: req.Private, refs: refs, tokens: tokens, secrets: secrets, parent: req.Parent, root: m.rootOf(spec.ID, req.Parent), resume: req.Resume, fallback: fallback, files: attachFiles(saved), automation: req.Automation})
 	got, _, _ := m.st.Session(spec.ID)
 	return got, nil
 }
@@ -322,6 +347,7 @@ type job struct {
 	spec     session.Spec
 	network  egress.Mode
 	memory   bool
+	private  bool
 	refs     []store.RepoRef // same order as spec.Repos
 	tokens   map[string]string
 	secrets  []string
@@ -356,8 +382,9 @@ func (m *Manager) run(ctx context.Context, j job) {
 		// Only a live agent carries on a saved conversation: this one gets the whole story.
 		spec.Prompt, j.resume, j.fallback = j.fallback, "", ""
 	}
-	if j.memory {
+	if j.memory && !j.private {
 		// The memory step runs after the turn is marked finished; Saving reports it.
+		// A private chat reads memory and does not write it, so there is nothing to wait for.
 		saved := make(chan struct{})
 		m.mu.Lock()
 		m.saving[spec.ID] = saved
@@ -403,7 +430,7 @@ func (m *Manager) run(ctx context.Context, j job) {
 		rn = &netRunner{inner: cfg.Runner, proxy: cfg.Egress.Proxy, info: cfg.Egress.Info, pol: pol, st: m.st, id: spec.ID}
 	}
 	_ = m.st.AddEvent(spec.ID, "log", "network: "+networkLabel(network))
-	wo := workflow.Options{Out: out, Err: info, GitTokens: tokens, Memory: cfg.Memory, CPUs: cfg.CPUs, Workspace: workspaceName(j.root)}
+	wo := workflow.Options{Out: out, Err: info, GitTokens: tokens, Memory: cfg.Memory, CPUs: cfg.CPUs, Workspace: workspaceName(j.root), Private: j.private}
 	if cfg.AgentEndpoint != nil {
 		ep := cfg.AgentEndpoint(spec.Agent)
 		wo.AgentEndpoint = ep
@@ -551,7 +578,8 @@ func (m *Manager) run(ctx context.Context, j job) {
 		workDone.Store(time.Now().UnixNano())
 		out.Flush()
 		info.Flush()
-		if res.Conversation != "" {
+		if res.Conversation != "" && !j.private {
+			// A private chat must not be resumed later from the agent's own thread.
 			_ = m.st.SetAgentConv(spec.ID, res.Conversation)
 		}
 		for _, f := range res.Shared {
@@ -619,14 +647,14 @@ func (m *Manager) run(ctx context.Context, j job) {
 	}
 	out.Flush()
 	info.Flush()
-	if j.memory && ctx.Err() == nil {
+	if j.memory && !j.private && ctx.Err() == nil {
 		m.saveMemory(&j, res, err)
 		if t := workDone.Load(); t > 0 && time.Since(time.Unix(0, t)) >= time.Second { // a step that did nothing is not a cost
 			_ = m.st.SetMemoryStats(spec.ID, len(wo.Mem.Context), time.Since(time.Unix(0, t)))
 		}
 	}
 	if !finished.Load() { // it failed before the work was done
-		if res.Conversation != "" { // what it did say is still there to carry on
+		if res.Conversation != "" && !j.private { // what it did say is still there to carry on
 			_ = m.st.SetAgentConv(spec.ID, res.Conversation)
 		}
 		m.applyName(j, res.Name)
@@ -860,7 +888,9 @@ func (m *Manager) finish(ctx context.Context, id string, err error, secrets []st
 	_ = m.st.AddEvent(id, "log", "session "+status)
 	_ = m.st.MarkFinished(id, status, msg)
 	if status == store.StatusFailed && msg != "" {
-		reportFailure(m.st, id, msg)
+		if rec, ok, _ := m.st.Session(id); !ok || !rec.Private {
+			reportFailure(m.st, id, msg)
+		}
 	}
 }
 

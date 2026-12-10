@@ -109,3 +109,28 @@ func TestAnAddonCanBeOnlyAViewer(t *testing.T) {
 		t.Fatalf("%+v %v", list, problems)
 	}
 }
+
+func TestAViewerCanClaimAFileNamePattern(t *testing.T) {
+	fsys := fstest.MapFS{
+		"r/addon.json":        {Data: []byte(`{"viewers":[{"id":"report","extensions":["unire-report*.json",".xml"],"entry":"viewer/index.html"}]}`)},
+		"r/SKILL.md":          {Data: []byte("---\nname: r\ndescription: d\n---\n")},
+		"r/viewer/index.html": {Data: []byte("<html></html>")},
+	}
+	list, problems := Load(fsys, "x")
+	if len(list) != 1 || len(problems) != 0 {
+		t.Fatalf("not loaded: %v %v", list, problems)
+	}
+	for name, want := range map[string]bool{"unire-report.json": true, "repo/Unire-Report-api.json": true, "package.json": false, "a/b.xml": true, "report.txt": false} {
+		if _, _, ok := ViewerForFile(list, name); ok != want {
+			t.Errorf("ViewerForFile(%q) = %v", name, ok)
+		}
+	}
+	bad := fstest.MapFS{
+		"r/addon.json":        {Data: []byte(`{"viewers":[{"id":"report","extensions":["*.json"],"entry":"viewer/index.html"}]}`)},
+		"r/SKILL.md":          {Data: []byte("---\nname: r\ndescription: d\n---\n")},
+		"r/viewer/index.html": {Data: []byte("<html></html>")},
+	}
+	if list, _ := Load(bad, "x"); len(list) != 0 {
+		t.Error("a pattern that claims every .json file was accepted")
+	}
+}

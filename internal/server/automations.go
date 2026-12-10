@@ -270,7 +270,7 @@ func (s *Server) startAutomation(ctx context.Context, a store.Automation, manual
 		return "", "could not start: " + err.Error()
 	}
 	x, err := s.sessions.Start(sessions.Request{Task: a.Name, Agent: a.Agent, Model: model, Prompt: a.Prompt, Mode: agent.HandsOff,
-		Network: s.networkMode(), Memory: true, Repos: repos, Notes: notes, Preamble: pre, Automation: a.ID})
+		Network: s.defaultNetworkFor(a.Agent), Memory: true, Repos: repos, Notes: notes, Preamble: pre, Automation: a.ID})
 	if err != nil {
 		return "", "could not start: " + err.Error()
 	}

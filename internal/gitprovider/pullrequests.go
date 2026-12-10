@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -33,6 +34,10 @@ type PullRequest struct {
 	Draft   bool   `json:"draft"`
 	Author  string `json:"author,omitempty"` // who opened it (a login), when the server says
 	HeadSHA string `json:"-"`
+	// MergeSHA is the commit this pull request became on its base branch, once
+	// it is merged (a merge commit or a squash). Empty before that, and empty
+	// when the server does not name one commit (a rebase often does not).
+	MergeSHA string `json:"-"`
 	// pipeline is GitLab's id for the pipeline whose jobs are the checks.
 	pipeline int
 }
@@ -45,6 +50,16 @@ type Check struct {
 	// JobID or RunID identify the job (or workflow run) behind the check, so its log can be read.
 	JobID int64 `json:"-"`
 	RunID int64 `json:"-"`
+}
+
+// Action is one workflow run on a commit: a GitHub Actions workflow, a GitLab
+// pipeline, or a Gitea Actions run. It is the run as a whole, not each job.
+type Action struct {
+	Name  string `json:"name"`
+	State string `json:"state"` // CheckPending, CheckSuccess or CheckFailure
+	URL   string `json:"url,omitempty"`
+	Event string `json:"event,omitempty"` // "pull_request", "push", when the server says
+	RunID int64  `json:"-"`
 }
 
 // Comment is something said on a pull request: a conversation comment, a
@@ -75,6 +90,16 @@ type PullRequests interface {
 	SetPROpen(ctx context.Context, repo string, number int, open bool) error
 	// UpdatePR changes a pull request's title and description.
 	UpdatePR(ctx context.Context, repo string, number int, title, body string) error
+	// Actions lists the workflow runs for one commit. A server with none, or a
+	// token that may not read them, returns an error the caller can ignore.
+	Actions(ctx context.Context, repo, sha string) ([]Action, error)
+}
+
+// MergeCommitFinder is optional. A provider that can name the commit a merged
+// pull request became on its base branch, when that commit is not already
+// MergeSHA (a rebase, which often has no merge commit), implements it.
+type MergeCommitFinder interface {
+	MergeCommit(ctx context.Context, repo string, pr PullRequest) (string, error)
 }
 
 // ErrNoPullRequests is returned by AsPullRequests for a provider without them.
@@ -117,6 +142,10 @@ type ghPR struct {
 	Base struct {
 		Ref string `json:"ref"`
 	} `json:"base"`
+	// GitHub fills this for an open pull request too, with a temporary merge
+	// commit. It is only the commit on the base branch once the pull request
+	// has actually merged.
+	MergeCommitSHA string `json:"merge_commit_sha"`
 }
 
 func (p ghPR) pr() PullRequest {
@@ -126,7 +155,11 @@ func (p ghPR) pr() PullRequest {
 	} else if p.State == "closed" {
 		state = PRClosed
 	}
-	return PullRequest{Number: p.Number, Title: p.Title, URL: p.HTMLURL, State: state, Branch: p.Head.Ref, Base: p.Base.Ref, Draft: p.Draft, Author: p.User.Login, HeadSHA: p.Head.SHA}
+	out := PullRequest{Number: p.Number, Title: p.Title, URL: p.HTMLURL, State: state, Branch: p.Head.Ref, Base: p.Base.Ref, Draft: p.Draft, Author: p.User.Login, HeadSHA: p.Head.SHA}
+	if p.Merged {
+		out.MergeSHA = p.MergeCommitSHA
+	}
+	return out
 }
 
 func (g github) CreatePR(ctx context.Context, repo, head, base, title, body string) (PullRequest, error) {
@@ -191,6 +224,27 @@ func (g github) Checks(ctx context.Context, repo string, pr PullRequest) ([]Chec
 
 // workflowRunChecks reads a commit's GitHub Actions workflow runs as checks.
 func (g github) workflowRunChecks(ctx context.Context, repo, sha string) ([]Check, error) {
+	acts, err := g.workflowActions(ctx, repo, sha)
+	if err != nil {
+		return nil, err
+	}
+	var out []Check
+	for _, a := range acts {
+		out = append(out, Check{Name: a.Name, State: a.State, URL: a.URL, RunID: a.RunID})
+	}
+	return out, nil
+}
+
+// Actions lists the GitHub Actions workflow runs for one commit, newest run of
+// each workflow first.
+func (g github) Actions(ctx context.Context, repo, sha string) ([]Action, error) {
+	return g.workflowActions(ctx, repo, sha)
+}
+
+func (g github) workflowActions(ctx context.Context, repo, sha string) ([]Action, error) {
+	if sha == "" {
+		return nil, nil
+	}
 	var res struct {
 		Runs []struct {
 			Name       string `json:"name"`
@@ -198,16 +252,49 @@ func (g github) workflowRunChecks(ctx context.Context, repo, sha string) ([]Chec
 			Conclusion string `json:"conclusion"`
 			HTMLURL    string `json:"html_url"`
 			ID         int64  `json:"id"`
+			Event      string `json:"event"`
 		} `json:"workflow_runs"`
 	}
-	if err := g.c.getJSON(ctx, fmt.Sprintf("/repos/%s/actions/runs?head_sha=%s&per_page=30", repo, sha), &res); err != nil {
+	if err := g.c.getJSON(ctx, fmt.Sprintf("/repos/%s/actions/runs?head_sha=%s&per_page=30", repo, url.QueryEscape(sha)), &res); err != nil {
 		return nil, err
 	}
-	var out []Check
+	var out []Action
 	for _, r := range res.Runs {
-		out = append(out, Check{Name: r.Name, State: runState(r.Status, r.Conclusion), URL: r.HTMLURL, RunID: r.ID})
+		name := r.Name
+		if name == "" {
+			name = "workflow"
+		}
+		out = append(out, Action{Name: name, State: runState(r.Status, r.Conclusion), URL: r.HTMLURL, Event: r.Event, RunID: r.ID})
 	}
-	return out, nil
+	return newestNamed(out), nil
+}
+
+// MergeCommit is the commit a merged pull request became on its base branch.
+// The pull request's own merge SHA is used when GitHub recorded one. A rebase
+// often records none, so the newest commit on the base branch whose message
+// names the pull request is used instead.
+func (g github) MergeCommit(ctx context.Context, repo string, pr PullRequest) (string, error) {
+	if pr.MergeSHA != "" {
+		return pr.MergeSHA, nil
+	}
+	if pr.State != PRMerged || pr.Number == 0 || pr.Base == "" {
+		return "", nil
+	}
+	var commits []struct {
+		SHA    string `json:"sha"`
+		Commit struct {
+			Message string `json:"message"`
+		} `json:"commit"`
+	}
+	if err := g.c.getJSON(ctx, fmt.Sprintf("/repos/%s/commits?sha=%s&per_page=30", repo, url.QueryEscape(pr.Base)), &commits); err != nil {
+		return "", err
+	}
+	for _, c := range commits {
+		if mentionsPR(c.Commit.Message, pr.Number) && c.SHA != "" {
+			return c.SHA, nil
+		}
+	}
+	return "", nil
 }
 
 // runState maps a check run's (or workflow run's) status and conclusion to a check state.
@@ -316,6 +403,80 @@ func (g gitea) Checks(ctx context.Context, repo string, pr PullRequest) ([]Check
 	return out, nil
 }
 
+// Actions lists Gitea or Forgejo Actions runs for one commit. Servers that
+// have no Actions API answer 404, which the caller treats as no runs.
+func (g gitea) Actions(ctx context.Context, repo, sha string) ([]Action, error) {
+	if sha == "" {
+		return nil, nil
+	}
+	var res struct {
+		Runs []struct {
+			Title   string `json:"title"`
+			Name    string `json:"name"`
+			Status  string `json:"status"`
+			HTMLURL string `json:"html_url"`
+			Event   string `json:"event"`
+			HeadSHA string `json:"head_sha"`
+			ID      int64  `json:"id"`
+		} `json:"workflow_runs"`
+	}
+	q := url.Values{"limit": {"50"}}
+	if err := g.c.getJSON(ctx, "/repos/"+repo+"/actions/runs?"+q.Encode(), &res); err != nil {
+		return nil, err
+	}
+	var out []Action
+	for _, r := range res.Runs {
+		if r.HeadSHA != sha {
+			continue
+		}
+		name := r.Name
+		if name == "" {
+			name = r.Title
+		}
+		if name == "" {
+			name = "workflow"
+		}
+		out = append(out, Action{Name: name, State: giteaRunState(r.Status), URL: r.HTMLURL, Event: r.Event, RunID: r.ID})
+	}
+	return newestNamed(out), nil
+}
+
+// MergeCommit is the commit a merged pull request became on its base branch.
+func (g gitea) MergeCommit(ctx context.Context, repo string, pr PullRequest) (string, error) {
+	if pr.MergeSHA != "" {
+		return pr.MergeSHA, nil
+	}
+	if pr.State != PRMerged || pr.Number == 0 || pr.Base == "" {
+		return "", nil
+	}
+	q := url.Values{"limit": {"30"}, "stat": {"false"}, "verification": {"false"}, "files": {"false"}, "sha": {pr.Base}}
+	var commits []struct {
+		SHA    string `json:"sha"`
+		Commit struct {
+			Message string `json:"message"`
+		} `json:"commit"`
+	}
+	if err := g.c.getJSON(ctx, "/repos/"+repo+"/commits?"+q.Encode(), &commits); err != nil {
+		return "", err
+	}
+	for _, c := range commits {
+		if mentionsPR(c.Commit.Message, pr.Number) && c.SHA != "" {
+			return c.SHA, nil
+		}
+	}
+	return "", nil
+}
+
+func giteaRunState(status string) string {
+	switch status {
+	case "success", "skipped":
+		return CheckSuccess
+	case "failure", "cancelled", "canceled":
+		return CheckFailure
+	}
+	return CheckPending
+}
+
 func (g gitea) Comments(ctx context.Context, repo string, number int) ([]Comment, error) {
 	var out []Comment
 	var issue []ghComment
@@ -362,15 +523,17 @@ func (g gitea) AddComment(ctx context.Context, repo string, number int, body str
 func (g gitlab) project(repo string) string { return "/projects/" + url.PathEscape(repo) }
 
 type glMR struct {
-	IID          int    `json:"iid"`
-	Title        string `json:"title"`
-	WebURL       string `json:"web_url"`
-	State        string `json:"state"`
-	Draft        bool   `json:"draft"`
-	SHA          string `json:"sha"`
-	SourceBranch string `json:"source_branch"`
-	TargetBranch string `json:"target_branch"`
-	Author       struct {
+	IID             int    `json:"iid"`
+	Title           string `json:"title"`
+	WebURL          string `json:"web_url"`
+	State           string `json:"state"`
+	Draft           bool   `json:"draft"`
+	SHA             string `json:"sha"`
+	MergeCommitSHA  string `json:"merge_commit_sha"`
+	SquashCommitSHA string `json:"squash_commit_sha"`
+	SourceBranch    string `json:"source_branch"`
+	TargetBranch    string `json:"target_branch"`
+	Author          struct {
 		Username string `json:"username"`
 	} `json:"author"`
 	HeadPipeline *struct {
@@ -389,6 +552,12 @@ func (m glMR) pr() PullRequest {
 	p := PullRequest{Number: m.IID, Title: m.Title, URL: m.WebURL, State: state, Branch: m.SourceBranch, Base: m.TargetBranch, Draft: m.Draft, Author: m.Author.Username, HeadSHA: m.SHA}
 	if m.HeadPipeline != nil {
 		p.pipeline = m.HeadPipeline.ID
+	}
+	if state == PRMerged {
+		p.MergeSHA = m.SquashCommitSHA
+		if p.MergeSHA == "" {
+			p.MergeSHA = m.MergeCommitSHA
+		}
 	}
 	return p
 }
@@ -429,16 +598,45 @@ func (g gitlab) Checks(ctx context.Context, repo string, pr PullRequest) ([]Chec
 	}
 	var out []Check
 	for _, j := range jobs {
-		state := CheckPending
-		switch j.Status {
-		case "success", "skipped":
-			state = CheckSuccess
-		case "failed", "canceled":
-			state = CheckFailure
-		}
-		out = append(out, Check{Name: j.Name, State: state, URL: j.WebURL, JobID: j.ID})
+		out = append(out, Check{Name: j.Name, State: gitlabState(j.Status), URL: j.WebURL, JobID: j.ID})
 	}
 	return out, nil
+}
+
+// Actions lists the pipelines for one commit. A pipeline is GitLab's workflow run.
+func (g gitlab) Actions(ctx context.Context, repo, sha string) ([]Action, error) {
+	if sha == "" {
+		return nil, nil
+	}
+	var pipes []struct {
+		ID     int64  `json:"id"`
+		Status string `json:"status"`
+		WebURL string `json:"web_url"`
+		Name   string `json:"name"`
+		Source string `json:"source"`
+	}
+	if err := g.c.getJSON(ctx, fmt.Sprintf("%s/pipelines?sha=%s&per_page=20", g.project(repo), url.QueryEscape(sha)), &pipes); err != nil {
+		return nil, err
+	}
+	var out []Action
+	for _, p := range pipes {
+		name := p.Name
+		if name == "" {
+			name = "pipeline"
+		}
+		out = append(out, Action{Name: name, State: gitlabState(p.Status), URL: p.WebURL, Event: p.Source, RunID: p.ID})
+	}
+	return newestNamed(out), nil
+}
+
+func gitlabState(status string) string {
+	switch status {
+	case "success", "skipped":
+		return CheckSuccess
+	case "failed", "canceled":
+		return CheckFailure
+	}
+	return CheckPending
 }
 
 func (g gitlab) Comments(ctx context.Context, repo string, number int) ([]Comment, error) {
@@ -480,6 +678,43 @@ func (g gitlab) AddComment(ctx context.Context, repo string, number int, body st
 func sortByTime(c []Comment) []Comment {
 	sort.SliceStable(c, func(i, j int) bool { return c[i].At < c[j].At })
 	return c
+}
+
+// newestNamed keeps the first run of each workflow and event. Servers list
+// newest first, so a rerun does not add a second line for the same workflow.
+func newestNamed(actions []Action) []Action {
+	if len(actions) == 0 {
+		return actions
+	}
+	seen := map[string]bool{}
+	out := make([]Action, 0, len(actions))
+	for _, a := range actions {
+		key := a.Name + "\n" + a.Event
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, a)
+	}
+	return out
+}
+
+// mentionsPR reports whether a commit message names this pull request, and not
+// a longer number that only starts with the same digits.
+func mentionsPR(message string, number int) bool {
+	needle := "#" + strconv.Itoa(number)
+	rest := message
+	for {
+		i := strings.Index(rest, needle)
+		if i < 0 {
+			return false
+		}
+		end := i + len(needle)
+		if end >= len(rest) || rest[end] < '0' || rest[end] > '9' {
+			return true
+		}
+		rest = rest[end:]
+	}
 }
 
 // ---- closing and reopening ----

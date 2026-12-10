@@ -12,6 +12,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"github.com/mistergregg/unire/internal/preview"
 	"io/fs"
 	"path"
 	"sort"
@@ -46,6 +47,10 @@ type Addon struct {
 	Sandbox SandboxSpec `json:"-"`
 	// Gateway lets the sandbox use a repository that needs a login (gateway.go).
 	Gateway *GatewaySpec `json:"-"`
+	// Previews are preview recipes the add-on provides (docs/previews.md); Proxy is environment it adds
+	// to the sandbox's proxy settings (proxy.go).
+	Previews []preview.Recipe `json:"-"`
+	Proxy    ProxySpec        `json:"-"`
 	// BuildValues are the values of its build settings (key -> value), set by the
 	// server before the image is built; they are part of the image's hash.
 	BuildValues map[string]string `json:"-"`

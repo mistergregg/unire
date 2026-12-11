@@ -8,6 +8,7 @@ The controller needs `/var/run/docker.sock` to start sandboxes. Access to that s
 
 - Keep the dashboard on your LAN or behind Tailscale or Cloudflare Access. Do not forward its port to the internet.
 - Use a strong owner password. Repeated wrong passwords lock the login for a minute.
+- Behind a reverse proxy (Cloudflare, Nginx, Tailscale serve), set `UNIRE_TRUSTED_PROXIES` to the proxy's address or range (comma-separated, for example `172.18.0.0/16`). Unire then takes the caller's address from `X-Forwarded-For` for the login lockout and the sign-in list, so one person's wrong guesses do not lock everyone out. Leave it unset when nothing sits in front: the header is ignored then, because anyone could forge it.
 - Agents run in auto-approve mode, so Unire limits what a sandbox can reach: by default the internet but not your private network. See [network.md](network.md) for the modes and the allowed-address list. This protection works when Unire runs as a container (as described here), not when the binary is run directly.
 
 ## Images

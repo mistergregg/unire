@@ -80,6 +80,7 @@ type Server struct {
 
 	mu       sync.Mutex
 	failures map[string]failure
+	proxies  []*net.IPNet // UNIRE_TRUSTED_PROXIES: peers whose X-Forwarded-For is believed
 	now      func() time.Time
 	usage    usageProbes
 	models   modelsProbes
@@ -164,7 +165,7 @@ func NewWithEgress(dataDir string, rf RunnerFactory, proxy *egress.Proxy, info e
 	}
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	s := &Server{viewerKey: newViewerKey(), dataDir: dataDir, store: st, vault: v, runnerFactory: rf, egressProxy: proxy, egressInfo: info,
-		terminalFor: dockerTerminal, signins: statusCache{m: map[string]statusEntry{}}, failures: map[string]failure{}, now: time.Now,
+		terminalFor: dockerTerminal, signins: statusCache{m: map[string]statusEntry{}}, failures: map[string]failure{}, proxies: parseTrustedProxies(os.Getenv("UNIRE_TRUSTED_PROXIES")), now: time.Now,
 		bgCtx: bgCtx, bgCancel: bgCancel,
 		usage:  usageProbes{last: map[string]time.Time{}, busy: map[string]bool{}, note: map[string]string{}},
 		models: modelsProbes{last: map[string]time.Time{}, busy: map[string]bool{}, dirty: map[string]bool{}, gen: map[string]uint64{}, note: map[string]string{}}}
@@ -429,7 +430,7 @@ func clearCookie(w http.ResponseWriter) {
 }
 
 func (s *Server) startLogin(w http.ResponseWriter, r *http.Request) error {
-	tok, err := s.store.CreateLogin(r.UserAgent(), clientIP(r))
+	tok, err := s.store.CreateLogin(r.UserAgent(), s.clientIP(r))
 	if err != nil {
 		return err
 	}
@@ -437,18 +438,88 @@ func (s *Server) startLogin(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-func clientIP(r *http.Request) string {
-	h, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
+// parseTrustedProxies reads a comma-separated list of addresses and CIDR
+// ranges. Entries that do not parse are ignored.
+func parseTrustedProxies(list string) []*net.IPNet {
+	var out []*net.IPNet
+	for _, e := range strings.Split(list, ",") {
+		e = strings.TrimSpace(e)
+		if e == "" {
+			continue
+		}
+		if !strings.Contains(e, "/") {
+			if ip := net.ParseIP(e); ip != nil {
+				if ip.To4() != nil {
+					e += "/32"
+				} else {
+					e += "/128"
+				}
+			}
+		}
+		if _, n, err := net.ParseCIDR(e); err == nil {
+			out = append(out, n)
+		}
 	}
-	return h
+	return out
+}
+
+func (s *Server) trusted(ip net.IP) bool {
+	for _, n := range s.proxies {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// clientIP is the address of whoever is calling. Behind a reverse proxy the
+// connection comes from the proxy, so when that peer is listed in
+// UNIRE_TRUSTED_PROXIES the address comes from X-Forwarded-For instead: the
+// right-most entry that is not itself a trusted proxy. With no list set, the
+// header is ignored, since anyone could forge it.
+func (s *Server) clientIP(r *http.Request) string {
+	peer, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		peer = r.RemoteAddr
+	}
+	if len(s.proxies) == 0 {
+		return peer
+	}
+	if pip := net.ParseIP(peer); pip == nil || !s.trusted(pip) {
+		return peer
+	}
+	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	for i := len(hops) - 1; i >= 0; i-- {
+		h := strings.TrimSpace(hops[i])
+		ip := net.ParseIP(h)
+		if ip == nil {
+			break // not an address: stop trusting the rest of the chain
+		}
+		if !s.trusted(ip) {
+			return ip.String()
+		}
+	}
+	return peer
+}
+
+// pruneFailures drops lockout records that no longer matter. s.mu is held.
+func (s *Server) pruneFailures() {
+	if len(s.failures) < 256 {
+		return
+	}
+	now := time.Now()
+	for ip, f := range s.failures {
+		if f.until.IsZero() || now.After(f.until) {
+			delete(s.failures, ip)
+		}
+	}
 }
 
 // checkPassword verifies the owner's password with a per-IP lockout.
 func (s *Server) checkPassword(r *http.Request, pw string) (ok, lockedOut bool) {
-	ip := clientIP(r)
+	ip := s.clientIP(r)
 	s.mu.Lock()
+	s.pruneFailures()
 	f := s.failures[ip]
 	if time.Now().Before(f.until) {
 		s.mu.Unlock()

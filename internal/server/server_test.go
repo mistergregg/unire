@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mistergregg/unire/internal/egress"
 	"github.com/mistergregg/unire/internal/runner"
@@ -502,5 +504,46 @@ func TestTypesListedForUI(t *testing.T) {
 	code, body := e.do("GET", "/api/types", nil)
 	if code != 200 || !strings.Contains(body, `"gitlab"`) || !strings.Contains(body, `"tokenHelp"`) {
 		t.Errorf("types = %d %s", code, body)
+	}
+}
+
+func TestClientIPTrustedProxies(t *testing.T) {
+	req := func(peer, xff string) *http.Request {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = peer + ":5000"
+		if xff != "" {
+			r.Header.Set("X-Forwarded-For", xff)
+		}
+		return r
+	}
+	none := &Server{}
+	if got := none.clientIP(req("10.0.0.2", "1.2.3.4")); got != "10.0.0.2" {
+		t.Errorf("no trusted proxies: got %s, want the peer", got)
+	}
+	s := &Server{proxies: parseTrustedProxies("10.0.0.0/24, 192.168.1.1, junk")}
+	for _, c := range []struct{ peer, xff, want string }{
+		{"10.0.0.2", "1.2.3.4", "1.2.3.4"},
+		{"10.0.0.2", "9.9.9.9, 1.2.3.4", "1.2.3.4"},  // a forged left entry is ignored
+		{"10.0.0.2", "1.2.3.4, 10.0.0.9", "1.2.3.4"}, // a trusted hop is skipped
+		{"10.0.0.2", "", "10.0.0.2"},                 // no header
+		{"10.0.0.2", "garbage", "10.0.0.2"},          // unparseable
+		{"8.8.8.8", "1.2.3.4", "8.8.8.8"},            // untrusted peer cannot set it
+		{"192.168.1.1", "2001:db8::1", "2001:db8::1"},
+	} {
+		if got := s.clientIP(req(c.peer, c.xff)); got != c.want {
+			t.Errorf("peer %s xff %q: got %s, want %s", c.peer, c.xff, got, c.want)
+		}
+	}
+}
+
+func TestFailuresPruned(t *testing.T) {
+	s := &Server{failures: map[string]failure{}}
+	for i := 0; i < 300; i++ {
+		s.failures[fmt.Sprintf("ip%d", i)] = failure{until: time.Now().Add(-time.Hour)}
+	}
+	s.failures["locked"] = failure{until: time.Now().Add(time.Hour)}
+	s.pruneFailures()
+	if len(s.failures) != 1 {
+		t.Errorf("%d records left, want only the active lockout", len(s.failures))
 	}
 }

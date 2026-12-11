@@ -235,7 +235,7 @@ func (d *codexLive) Line(line string) Event {
 			}
 		case "item/started", "item/completed":
 			item, _ := p["item"].(map[string]any)
-			ev.Progress, ev.Text = d.describeItem(method == "item/completed", item)
+			ev.Progress, ev.Text, ev.Tools = d.describeItem(method == "item/completed", item)
 		case "turn/completed":
 			t, _ := p["turn"].(map[string]any)
 			status, _ := t["status"].(string)
@@ -272,41 +272,60 @@ func (d *codexLive) Line(line string) Event {
 	return ev
 }
 
-// describeItem turns a started or finished item into a progress line, and
-// remembers what the agent said. The caller holds mu.
-func (d *codexLive) describeItem(done bool, item map[string]any) (progress, text string) {
+// describeItem turns a started or finished item into a progress line, remembers
+// what the agent said, and extracts discrete tool events for loop detection.
+// The caller holds mu.
+func (d *codexLive) describeItem(done bool, item map[string]any) (progress, text string, tools []ToolEvent) {
 	kind, _ := item["type"].(string)
 	switch kind {
 	case "agentMessage":
 		t, _ := item["text"].(string)
 		if done && strings.TrimSpace(t) != "" {
 			d.lastMessage = t
-			return "says: " + clip(t, 200), t
+			return "says: " + clip(t, 200), t, nil
 		}
 	case "commandExecution":
 		c, _ := item["command"].(string)
+		label := clip(c, 120)
 		if !done {
-			return "command: " + clip(c, 200), ""
+			return "command: " + clip(c, 200), "", []ToolEvent{{Key: "command:" + c, Label: label}}
 		}
-		if code, ok := item["exitCode"].(float64); ok && code != 0 {
-			return "command failed (exit " + strconv.Itoa(int(code)) + "): " + clip(c, 160), ""
+		code, hasCode := item["exitCode"].(float64)
+		failed := hasCode && code != 0
+		if failed {
+			progress = "command failed (exit " + strconv.Itoa(int(code)) + "): " + clip(c, 160)
 		}
+		return progress, "", []ToolEvent{{Key: "command:" + c, Label: label, Done: true, Failed: failed}}
 	case "fileChange":
 		if done {
-			return "changed files", ""
+			status, _ := item["status"].(string)
+			if status == "failed" || status == "declined" {
+				return "", "", []ToolEvent{{Key: "fileChange", Label: "file change", Done: true, Failed: true}}
+			}
+			return "changed files", "", []ToolEvent{{Done: true, Changed: true}}
 		}
 	case "mcpToolCall":
-		if !done {
-			server, _ := item["server"].(string)
-			tool, _ := item["tool"].(string)
-			return "tool: " + server + "/" + tool, ""
+		server, _ := item["server"].(string)
+		tool, _ := item["tool"].(string)
+		label := server + "/" + tool
+		key := "tool:" + label
+		if args := marshalKey(item["arguments"]); args != "" {
+			key += ":" + args
 		}
+		if !done {
+			return "tool: " + label, "", []ToolEvent{{Key: key, Label: label}}
+		}
+		return "", "", []ToolEvent{{Key: key, Label: label, Done: true, Failed: item["error"] != nil}}
 	case "webSearch":
-		if q, _ := item["query"].(string); q != "" && !done {
-			return "search: " + clip(q, 160), ""
+		if q, _ := item["query"].(string); q != "" {
+			label := "search " + clip(q, 100)
+			if !done {
+				return "search: " + clip(q, 160), "", []ToolEvent{{Key: "search:" + q, Label: label}}
+			}
+			return "", "", []ToolEvent{{Key: "search:" + q, Label: label, Done: true}}
 		}
 	}
-	return "", ""
+	return "", "", nil
 }
 
 func (d *codexLive) Done() bool {

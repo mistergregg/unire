@@ -57,21 +57,35 @@ type streamWriter struct {
 	onConv    func(string)
 	onModel   func(string)
 	afterLine func()
+	onLoop    func(string)
 	// exitMarker starts a line that says the process has ended; onExit is called
 	// when it is seen and the line is not shown.
 	exitMarker string
 	onExit     func()
 
-	mu       sync.Mutex
-	buf      []byte
-	answer   string // the final answer, when the stream gave one
-	answered bool   // an answer was already written (immediate mode)
-	last     string // the last thing the agent wrote, used if there was no final answer
-	frag     string // a reply that arrived in pieces, used if there is nothing better
-	fragStep int
-	progress string          // the last progress line, so a repeat is not shown twice
-	thinkGap bool            // the next piece of reasoning starts a new paragraph
-	subs     map[string]bool // subagents started and not yet finished
+	mu        sync.Mutex
+	buf       []byte
+	answer    string // the final answer, when the stream gave one
+	answered  bool   // an answer was already written (immediate mode)
+	last      string // the last thing the agent wrote, used if there was no final answer
+	frag      string // a reply that arrived in pieces, used if there is nothing better
+	fragStep  int
+	progress  string          // the last progress line, so a repeat is not shown twice
+	thinkGap  bool            // the next piece of reasoning starts a new paragraph
+	subs      map[string]bool // subagents started and not yet finished
+	loop      loopDetector
+	looped    bool
+	loopFired bool
+}
+
+// ResetLoop clears the loop detector (for example when the owner steers the
+// agent).
+func (w *streamWriter) ResetLoop() {
+	w.mu.Lock()
+	w.loop.reset()
+	w.looped = false
+	w.loopFired = false
+	w.mu.Unlock()
 }
 
 func (w *streamWriter) Write(p []byte) (int, error) {
@@ -111,10 +125,11 @@ func (w *streamWriter) line(l string) {
 	if ev.Conversation != "" && w.onConv != nil {
 		w.onConv(ev.Conversation)
 	}
+	var loopReason string
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	if !ev.Known {
 		fmt.Fprintln(w.out, l)
+		w.mu.Unlock()
 		return
 	}
 	for _, st := range ev.SubStarts {
@@ -136,11 +151,24 @@ func (w *streamWriter) line(l string) {
 		if ev.Progress != "" {
 			fmt.Fprintln(w.log, subLinePrefix+ev.Sub+"\t"+ev.Progress)
 		}
+		w.mu.Unlock()
 		return
 	}
 	if ev.Progress != "" && ev.Progress != w.progress {
 		fmt.Fprintln(w.log, ev.Progress)
 		w.progress = ev.Progress
+	}
+	if !w.looped {
+		for _, te := range ev.Tools {
+			if reason := w.loop.record(te); reason != "" {
+				w.looped = true
+				if !w.loopFired {
+					w.loopFired = true
+					loopReason = reason
+				}
+				break
+			}
+		}
 	}
 	if ev.Think != "" {
 		chunk := ev.Think
@@ -184,6 +212,10 @@ func (w *streamWriter) line(l string) {
 		} else {
 			w.answer = ev.Answer
 		}
+	}
+	w.mu.Unlock()
+	if loopReason != "" && w.onLoop != nil {
+		w.onLoop(loopReason)
 	}
 }
 

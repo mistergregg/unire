@@ -129,31 +129,42 @@ func (w *worker) runLiveProcess(ctx context.Context, argv []string, drv agent.Li
 	// The agent's input is closed first: docker exec also waits for the copy of its
 	// input to finish, so with the input left open the run would wait for ever
 	// even after every process was gone.
+	var stopOnce sync.Once
 	stopHard := func() {
-		closeInput()
-		fmt.Fprintln(w.opt.Err, "ending the agent")
-		w.signalAgent(context.Background(), "TERM")
-		after(stopGrace, func() {
-			if isExited() {
-				return
-			}
-			fmt.Fprintln(w.opt.Err, "the agent did not end: killing it")
-			w.signalAgent(context.Background(), "KILL")
+		stopOnce.Do(func() {
+			closeInput()
+			fmt.Fprintln(w.opt.Err, "ending the agent")
+			w.signalAgent(context.Background(), "TERM")
 			after(stopGrace, func() {
-				if !isExited() {
-					fmt.Fprintln(w.opt.Err, "the agent could not be stopped: carrying on without it")
-					cancelExec()
+				if isExited() {
+					return
 				}
+				fmt.Fprintln(w.opt.Err, "the agent did not end: killing it")
+				w.signalAgent(context.Background(), "KILL")
+				after(stopGrace, func() {
+					if !isExited() {
+						fmt.Fprintln(w.opt.Err, "the agent could not be stopped: carrying on without it")
+						cancelExec()
+					}
+				})
 			})
 		})
 	}
 
+	var loopErr atomic.Pointer[LoopError]
 	sw := &streamWriter{
 		s: liveParser{drv}, out: answers, log: w.opt.Err, immediate: true,
 		onMessage: w.opt.OnMessage, onModel: w.opt.OnModel, exitMarker: agent.ExitMarker, onExit: closeInput,
 		onUsage: func(u *agent.AgentUsage) {
 			if w.opt.OnUsage != nil && u != nil {
 				w.opt.OnUsage(*u)
+			}
+		},
+		onLoop: func(reason string) {
+			le := &LoopError{Reason: reason}
+			if loopErr.CompareAndSwap(nil, le) {
+				fmt.Fprintln(w.opt.Err, le.Error())
+				go stopHard()
 			}
 		},
 	}
@@ -256,7 +267,10 @@ func (w *worker) runLiveProcess(ctx context.Context, argv []string, drv agent.Li
 				}
 				fmt.Fprintf(w.opt.Err, "the agent could not take the message: %v\n", err)
 			case !s.Promote:
+				sw.ResetLoop()
 				fmt.Fprintln(w.opt.Err, "gave the agent your message")
+			default:
+				sw.ResetLoop()
 			}
 		}
 	}
@@ -271,6 +285,15 @@ func (w *worker) runLiveProcess(ctx context.Context, argv []string, drv agent.Li
 	timerMu.Unlock()
 	sw.Close()
 
+	if le := loopErr.Load(); le != nil {
+		pending := drv.Pending()
+		if w.opt.OnMessage != nil {
+			for _, s := range pending {
+				w.opt.OnMessage(s.ID, agent.MsgFailed)
+			}
+		}
+		return nil, false, le
+	}
 	if execErr != nil && ctx.Err() == nil && len(drv.Pending()) == 0 {
 		if t := lastLines(stderr.buf, 4); t != "" && !lost.Load() {
 			fmt.Fprintln(w.opt.Err, t)

@@ -639,3 +639,60 @@ func TestClaudeParseEventCapturesConversationAndError(t *testing.T) {
 		t.Errorf("Answer = %q; want ok", ev.Answer)
 	}
 }
+
+func TestCodexLiveEmitsToolEventsWithFullCommandKeys(t *testing.T) {
+	s := startCodex(t)
+	s.feed(`{"id":2,"result":{"thread":{"id":"th-1"}}}`)
+	s.feed(`{"id":3,"result":{"turn":{"id":"tu-1"}}}`)
+
+	prefix := strings.Repeat("a", 210)
+	cmd1 := prefix + " --one"
+	cmd2 := prefix + " --two"
+
+	ev1 := s.feed(`{"method":"item/started","params":{"item":{"type":"commandExecution","command":` + mustJSON(cmd1) + `}}}`)
+	ev2 := s.feed(`{"method":"item/started","params":{"item":{"type":"commandExecution","command":` + mustJSON(cmd2) + `}}}`)
+	if len(ev1.Tools) != 1 || len(ev2.Tools) != 1 {
+		t.Fatalf("expected tool events, got %+v and %+v", ev1.Tools, ev2.Tools)
+	}
+	if ev1.Tools[0].Key == ev2.Tools[0].Key {
+		t.Errorf("long commands differing after 200 chars must keep distinct keys: %q", ev1.Tools[0].Key)
+	}
+
+	done := s.feed(`{"method":"item/completed","params":{"item":{"type":"commandExecution","command":` + mustJSON(cmd1) + `,"exitCode":1}}}`)
+	if len(done.Tools) != 1 || !done.Tools[0].Done || !done.Tools[0].Failed || done.Tools[0].Key != ev1.Tools[0].Key {
+		t.Errorf("completed failed command = %+v", done.Tools)
+	}
+
+	fc := s.feed(`{"method":"item/completed","params":{"item":{"type":"fileChange","status":"completed"}}}`)
+	if len(fc.Tools) != 1 || !fc.Tools[0].Done || !fc.Tools[0].Changed {
+		t.Errorf("fileChange = %+v", fc.Tools)
+	}
+	fcFail := s.feed(`{"method":"item/completed","params":{"item":{"type":"fileChange","status":"failed"}}}`)
+	if len(fcFail.Tools) != 1 || !fcFail.Tools[0].Failed || fcFail.Tools[0].Changed {
+		t.Errorf("failed fileChange = %+v", fcFail.Tools)
+	}
+}
+
+func TestGrokLiveEmitsToolEvents(t *testing.T) {
+	s, _ := startGrok(t, "task", LiveOptions{Dir: "/workspace"})
+	s.feed(`{"id":1,"result":{}}`)
+	s.feed(`{"id":2,"result":{"sessionId":"sess-1"}}`)
+
+	start := s.feed(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","title":"Run","kind":"execute","rawInput":{"command":"check"}}}}`)
+	if len(start.Tools) != 1 || start.Tools[0].Done || start.Tools[0].Mutates || start.Tools[0].Key == "" {
+		t.Fatalf("start tool = %+v", start.Tools)
+	}
+	fail := s.feed(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","title":"Run","status":"failed"}}}`)
+	if len(fail.Tools) != 1 || !fail.Tools[0].Done || !fail.Tools[0].Failed {
+		t.Fatalf("fail update = %+v", fail.Tools)
+	}
+	edit := s.feed(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","title":"Edit","kind":"edit","rawInput":{"path":"a.txt"}}}}`)
+	if len(edit.Tools) != 1 || !edit.Tools[0].Mutates {
+		t.Fatalf("edit tool = %+v", edit.Tools)
+	}
+}
+
+func mustJSON(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}

@@ -160,7 +160,16 @@ func (claude) ParseEvent(line string) Event {
 			case "tool_use":
 				name, _ := blk["name"].(string)
 				input, _ := blk["input"].(map[string]any)
-				ev.Progress = clip(name+" "+firstString(input, "file_path", "path", "command", "pattern", "url", "description", "query"), 200)
+				detail := firstString(input, "file_path", "path", "command", "pattern", "url", "description", "query")
+				ev.Progress = clip(name+" "+detail, 200)
+				if ev.Sub == "" && name != "" {
+					key := name
+					if args := marshalKey(input); args != "" {
+						key += "\x00" + args
+					}
+					mutates := name == "Edit" || name == "Write" || name == "MultiEdit" || name == "NotebookEdit"
+					ev.Tools = append(ev.Tools, ToolEvent{Key: key, Label: clip(name+" "+detail, 120), Mutates: mutates})
+				}
 				if id, _ := blk["id"].(string); id != "" && ev.Sub == "" && (name == "Task" || name == "Agent") {
 					label := firstString(input, "description", "subagent_type", "prompt")
 					if kind := firstString(input, "subagent_type"); kind != "" && kind != label {
@@ -192,6 +201,8 @@ func (claude) ParseEvent(line string) Event {
 					if id, _ := blk["tool_use_id"].(string); id != "" {
 						ev.SubDone = append(ev.SubDone, id)
 					}
+					isErr, _ := blk["is_error"].(bool)
+					ev.Tools = append(ev.Tools, ToolEvent{Done: true, Failed: isErr})
 				}
 			}
 		}

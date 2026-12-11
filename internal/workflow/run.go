@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -453,9 +454,24 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 			ref = w.conv // the memory step carries on the conversation the agent actually worked in
 		}
 	} else {
-		agentErr = sb.Exec(ctx, agentOpts)
 		if stream != nil {
+			streamCtx, cancelStream := context.WithCancel(ctx)
+			var loopErr atomic.Pointer[LoopError]
+			stream.onLoop = func(reason string) {
+				le := &LoopError{Reason: reason}
+				if loopErr.CompareAndSwap(nil, le) {
+					fmt.Fprintln(opt.Err, le.Error())
+					cancelStream()
+				}
+			}
+			agentErr = sb.Exec(streamCtx, agentOpts)
+			cancelStream()
 			stream.Close()
+			if le := loopErr.Load(); le != nil {
+				agentErr = le
+			}
+		} else {
+			agentErr = sb.Exec(ctx, agentOpts)
 		}
 		w.mu.Lock()
 		conv := w.conv
@@ -513,12 +529,17 @@ func Run(ctx context.Context, r runner.Runner, spec session.Spec, opt Options) (
 		fmt.Fprintln(opt.Err, "no changes to push")
 	}
 
-	if agentErr != nil && ctx.Err() == nil {
+	var loopErr *LoopError
+	if agentErr != nil && ctx.Err() == nil && !errors.As(agentErr, &loopErr) {
 		fmt.Fprintf(opt.Err, "hint: if this looks like a sign-in problem, open the Agents page and sign %s in again\n", adapter.Info().Label)
 	}
 	var workErr error
 	if agentErr != nil {
-		workErr = fmt.Errorf("agent exited with an error: %w", agentErr)
+		if errors.As(agentErr, &loopErr) {
+			workErr = agentErr
+		} else {
+			workErr = fmt.Errorf("agent exited with an error: %w", agentErr)
+		}
 	}
 	if prBody == "" && w.needsPRBody(ctx, spec, outcomes, prTitle, agentErr) {
 		if body := w.askAgentForPRBody(ctx, adapter, spec, ref); body != "" {

@@ -211,10 +211,22 @@ func antigravityStep(step map[string]any) Event {
 		if d := toolDetail(params); d != "" {
 			p += " " + clip(d, 160)
 		}
-		if errInfo, ok := info["error"].(map[string]any); ok && done {
+		_, failed := info["error"].(map[string]any)
+		if failed && done {
+			errInfo, _ := info["error"].(map[string]any)
 			p += " (failed: " + clip(firstString(errInfo, "message", "type"), 120) + ")"
 		}
 		ev.Progress = p
+		if done {
+			mutates := name == "write_to_file" || name == "replace_file_content" || name == "multi_replace_file_content"
+			ev.Tools = append(ev.Tools, ToolEvent{
+				Key:     name + "\x00" + marshalKey(params),
+				Label:   clip(p, 120),
+				Done:    true,
+				Failed:  failed,
+				Changed: mutates && !failed,
+			})
+		}
 	case "agent_response":
 		delta, _ := step["text_delta"].(string)
 		if !done {

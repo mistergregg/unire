@@ -186,9 +186,7 @@ func (grok) ParseEvent(line string) Event {
 		}
 		return ev
 	case "tool_call":
-		if p := grokToolProgress(m); p != "" {
-			ev.Progress = p
-		}
+		ev.Progress, ev.Tools = grokToolEvent(m)
 		return ev
 	case "retry":
 		ev.Progress = "retrying"
@@ -218,28 +216,39 @@ func (grok) ParseEvent(line string) Event {
 	}
 }
 
-// grokToolProgress is a short line for a tool call. A finished call that
-// succeeded was already shown when it started, so it says nothing more.
-func grokToolProgress(m map[string]any) string {
+// grokToolEvent turns a tool_call event into a short progress line and a
+// structured ToolEvent for loop detection. A finished call that succeeded
+// emits no progress line (it was already shown when it started).
+func grokToolEvent(m map[string]any) (string, []ToolEvent) {
 	sub, _ := m["subtype"].(string)
 	if sub != "started" && sub != "completed" {
-		return ""
+		return "", nil
 	}
 	tc, _ := m["tool_call"].(map[string]any)
-	name, detail, failed, errText := grokToolCall(tc)
-	if sub == "completed" && !failed {
-		return ""
-	}
+	name, detail, key, failed, errText := grokToolCall(tc)
 	if name == "" && detail == "" {
-		return ""
+		return "", nil
 	}
-	p := name
+	label := name
 	if detail != "" {
-		if p != "" {
-			p += " "
+		if label != "" {
+			label += " "
 		}
-		p += clip(detail, 160)
+		label += clip(detail, 160)
 	}
+	mutates := name == "edit" || name == "write" || name == "patch" || name == "editToolCall" || name == "writeToolCall"
+	te := ToolEvent{
+		Key:     key,
+		Label:   clip(label, 120),
+		Done:    sub == "completed",
+		Failed:  failed,
+		Changed: sub == "completed" && mutates && !failed,
+		Mutates: mutates,
+	}
+	if sub == "completed" && !failed {
+		return "", []ToolEvent{te}
+	}
+	p := label
 	if failed {
 		p += " (failed"
 		if errText != "" {
@@ -247,11 +256,11 @@ func grokToolProgress(m map[string]any) string {
 		}
 		p += ")"
 	}
-	return p
+	return p, []ToolEvent{te}
 }
 
 // grokToolCall reads the one tool body inside a tool_call object.
-func grokToolCall(tc map[string]any) (name, detail string, failed bool, errText string) {
+func grokToolCall(tc map[string]any) (name, detail, key string, failed bool, errText string) {
 	for k, v := range tc {
 		if k == "startedAtMs" || k == "completedAtMs" {
 			continue
@@ -275,15 +284,19 @@ func grokToolCall(tc map[string]any) (name, detail string, failed bool, errText 
 				if json.Unmarshal([]byte(raw), &parsed) == nil {
 					detail = toolDetail(parsed)
 				}
+				key = name + "\x00" + raw
 			}
 		default:
 			name = k
 			detail = firstString(args, "command", "path", "query", "pattern")
 		}
+		if key == "" {
+			key = name + "\x00" + marshalKey(args)
+		}
 		failed, errText = grokCallFailed(body)
 		return
 	}
-	return "", "", false, ""
+	return "", "", "", false, ""
 }
 
 func grokCallFailed(body map[string]any) (bool, string) {

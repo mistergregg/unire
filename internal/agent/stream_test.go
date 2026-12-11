@@ -197,3 +197,38 @@ func TestClaudeEventsNameTheModel(t *testing.T) {
 		}
 	}
 }
+
+func TestStreamersEmitToolEvents(t *testing.T) {
+	c, _ := Get("claude")
+	cs := c.(Streamer)
+	use := cs.ParseEvent(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Edit","input":{"file_path":"a.txt","old_string":"x","new_string":"y"}}]}}`)
+	if len(use.Tools) != 1 || use.Tools[0].Done || !use.Tools[0].Mutates {
+		t.Errorf("claude tool_use = %+v", use.Tools)
+	}
+	res := cs.ParseEvent(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true}]}}`)
+	if len(res.Tools) != 1 || !res.Tools[0].Done || !res.Tools[0].Failed {
+		t.Errorf("claude tool_result = %+v", res.Tools)
+	}
+
+	g, _ := Get("grok")
+	gs := g.(Streamer)
+	gStart := gs.ParseEvent(`{"type":"tool_call","subtype":"started","tool_call":{"shellToolCall":{"args":{"command":"check"}}}}`)
+	if len(gStart.Tools) != 1 || gStart.Tools[0].Done {
+		t.Errorf("grok start = %+v", gStart.Tools)
+	}
+	gFail := gs.ParseEvent(`{"type":"tool_call","subtype":"completed","tool_call":{"shellToolCall":{"args":{"command":"check"},"result":{"failure":{"error":"exit 1"}}}}}`)
+	if len(gFail.Tools) != 1 || !gFail.Tools[0].Done || !gFail.Tools[0].Failed {
+		t.Errorf("grok fail = %+v", gFail.Tools)
+	}
+
+	a, _ := Get("antigravity")
+	as := a.(Streamer)
+	active := as.ParseEvent(`{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"tool","tool_name":"run","tool_info":{"parameters":{"command":"check"}}}}`)
+	if len(active.Tools) != 0 {
+		t.Errorf("antigravity ACTIVE should not emit tool steps: %+v", active.Tools)
+	}
+	done := as.ParseEvent(`{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool","tool_name":"run","tool_info":{"parameters":{"command":"check"},"error":{"message":"fail"}}}}`)
+	if len(done.Tools) != 1 || !done.Tools[0].Done || !done.Tools[0].Failed {
+		t.Errorf("antigravity DONE = %+v", done.Tools)
+	}
+}

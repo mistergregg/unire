@@ -672,6 +672,11 @@ func (d *grokLive) onUpdate(ev *Event, params map[string]any) {
 		}
 		if p := grokToolLine(upd); p != "" {
 			lines = append(lines, p)
+			kind, _ := upd["kind"].(string)
+			mutates := kind == "edit" || kind == "write"
+			if key := grokToolKey(upd); key != "" {
+				ev.Tools = append(ev.Tools, ToolEvent{Key: key, Label: clip(p, 120), Mutates: mutates})
+			}
 		}
 		if len(lines) > 0 {
 			ev.Progress = strings.Join(lines, "\n")
@@ -684,6 +689,9 @@ func (d *grokLive) onUpdate(ev *Event, params map[string]any) {
 			} else {
 				ev.Progress = "tool failed"
 			}
+		}
+		if status == "failed" || status == "completed" {
+			ev.Tools = append(ev.Tools, ToolEvent{Done: true, Failed: status == "failed"})
 		}
 	}
 }
@@ -718,6 +726,17 @@ func grokContentText(v any) string {
 	default:
 		return ""
 	}
+}
+
+func grokToolKey(upd map[string]any) string {
+	what := firstString(upd, "title")
+	if what == "" {
+		what = firstString(upd, "kind")
+	}
+	if raw := marshalKey(upd["rawInput"]); raw != "" {
+		return what + "\x00" + raw
+	}
+	return what
 }
 
 func grokToolLine(upd map[string]any) string {

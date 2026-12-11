@@ -49,10 +49,34 @@ type Event struct {
 	// the tool calls whose results came back (the writer matches them to starts).
 	SubStarts []SubStart
 	SubDone   []string
+	// Tools describes discrete tool or command steps reported in this event.
+	Tools []ToolEvent
+}
+
+// ToolEvent describes a discrete tool or command step in an agent's stream,
+// used to detect when an agent gets stuck repeating the same action.
+type ToolEvent struct {
+	Key     string // stable identity of the action (e.g. command or tool + inputs)
+	Label   string // short human-readable summary for error messages
+	Done    bool   // true when the step finished
+	Failed  bool   // true when the finished step failed
+	Changed bool   // true when the step modified files (resets loop tracking)
+	Mutates bool   // true when a started step modifies files if it succeeds
 }
 
 // SubStart names a subagent: ID is its tool call, Label says what it was asked to do.
 type SubStart struct{ ID, Label string }
+
+func marshalKey(v any) string {
+	if v == nil {
+		return ""
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
 
 // clip makes s a single short line.
 func clip(s string, n int) string {

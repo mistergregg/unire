@@ -254,3 +254,22 @@ func TestAnAttachedFileIsOnlyEverDownloaded(t *testing.T) {
 		t.Errorf("a non-image file must be served as a download: %d %v", resp.StatusCode, resp.Header)
 	}
 }
+
+func TestMessageBodyFitsTheLargestFiles(t *testing.T) {
+	// The most a message may carry, as the page sends it (data: URLs), must fit
+	// in the body the server reads.
+	part := append([]byte("PK\x03\x04"), make([]byte, sessions.MaxAttachmentsTotal/2-4)...)
+	in := []imageIn{}
+	body := 0
+	for range 2 {
+		data := "data:application/x-zip-compressed;base64," + base64.StdEncoding.EncodeToString(part)
+		in = append(in, imageIn{Name: "repo.zip", Data: data})
+		body += len(data)
+	}
+	if body > maxMessageBody-(1<<20) {
+		t.Errorf("%d bytes of files leave no room for the text in %d", body, maxMessageBody)
+	}
+	if _, err := decodeImages(in); err != nil {
+		t.Errorf("files at the total limit: %v", err)
+	}
+}

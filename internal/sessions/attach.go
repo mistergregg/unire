@@ -22,10 +22,16 @@ import (
 // "attach" event, "<message>\n<file> <name>\n…", where <message> is empty for the
 // turn's prompt or a steer message's id, and <file> is the stored file's name.
 
-// Limits on what the owner may attach to one message.
+// Limits on what the owner may attach to one message. Any file may be as big as
+// MaxAttachmentSize (an archive, a log, a dump for the agent to go through), but
+// an image only MaxImageSize, since agents send images to their model as they are.
+// MaxAttachmentsTotal bounds the whole message, which the server holds in memory
+// while it reads it.
 const (
-	MaxAttachments    = 5
-	MaxAttachmentSize = 5 << 20 // bytes, per file
+	MaxAttachments      = 5
+	MaxAttachmentSize   = 50 << 20  // bytes, per file
+	MaxImageSize        = 5 << 20   // bytes, per image
+	MaxAttachmentsTotal = 100 << 20 // bytes, all the files of a message together
 )
 
 // AttachmentDir is where attachments are put in the sandbox: in the workspace but
@@ -80,14 +86,22 @@ func CheckAttachments(list []Attachment) error {
 	if len(list) > MaxAttachments {
 		return fmt.Errorf("attach at most %d files to a message", MaxAttachments)
 	}
+	total := 0
 	for _, a := range list {
 		name := attachName(a.Name)
+		_, image := imageTypes[http.DetectContentType(a.Data)]
 		switch {
 		case len(a.Data) == 0:
 			return fmt.Errorf("%s is empty", name)
+		case image && len(a.Data) > MaxImageSize:
+			return fmt.Errorf("%s is too big (%d MB at most for an image)", name, MaxImageSize>>20)
 		case len(a.Data) > MaxAttachmentSize:
 			return fmt.Errorf("%s is too big (%d MB at most)", name, MaxAttachmentSize>>20)
 		}
+		total += len(a.Data)
+	}
+	if total > MaxAttachmentsTotal {
+		return fmt.Errorf("the files are too big together (%d MB at most per message)", MaxAttachmentsTotal>>20)
 	}
 	return nil
 }

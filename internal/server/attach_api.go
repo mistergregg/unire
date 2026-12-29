@@ -18,9 +18,10 @@ import (
 // are checked, saved to the data directory and handed to the agent by the session
 // manager (see sessions/attach.go); the log keeps only a reference.
 
-// maxMessageBody is the largest body a message may have: the most and the largest
-// files, base64-encoded, and the text.
-const maxMessageBody = sessions.MaxAttachments*(sessions.MaxAttachmentSize/3*4+4) + 1<<20
+// maxMessageBody is the largest body a message may have: the most the files may
+// weigh together, base64-encoded (with each one's padding and data: URL prefix),
+// and the text.
+const maxMessageBody = sessions.MaxAttachmentsTotal/3*4 + sessions.MaxAttachments*256 + 1<<20
 
 // imageIn is an attached file as the page sends it.
 type imageIn struct {
@@ -34,7 +35,7 @@ func readMessage(w http.ResponseWriter, r *http.Request, v any) bool {
 	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
-			writeErr(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("attach at most %d files of %d MB each", sessions.MaxAttachments, sessions.MaxAttachmentSize>>20))
+			writeErr(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("attach at most %d files, %d MB each and %d MB together", sessions.MaxAttachments, sessions.MaxAttachmentSize>>20, sessions.MaxAttachmentsTotal>>20))
 		} else {
 			writeErr(w, http.StatusBadRequest, "invalid request body")
 		}

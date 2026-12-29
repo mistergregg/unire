@@ -26,9 +26,21 @@ func TestCheckAttachments(t *testing.T) {
 		six[i] = ok[0]
 	}
 	big := append(append([]byte(nil), pngData...), make([]byte, MaxAttachmentSize)...)
+	bigImage := append(append([]byte(nil), pngData...), make([]byte, MaxImageSize)...)
+	zip := append([]byte("PK\x03\x04"), make([]byte, MaxImageSize*4)...)
+	if err := CheckAttachments([]Attachment{{Name: "repo.zip", Data: zip}}); err != nil {
+		t.Errorf("a file bigger than an image may be: %v", err)
+	}
+	tooMuch := []Attachment{}
+	for range MaxAttachmentsTotal/MaxAttachmentSize + 1 {
+		tooMuch = append(tooMuch, Attachment{Name: "part.zip", Data: append([]byte("PK\x03\x04"), make([]byte, MaxAttachmentSize-4)...)})
+	}
 	for name, list := range map[string][]Attachment{
 		"too many":        six,
 		"too big":         {{Name: "big.png", Data: big}},
+		"too big image":   {{Name: "big.png", Data: bigImage}},
+		"too big zip":     {{Name: "big.zip", Data: append(zip, make([]byte, MaxAttachmentSize)...)}},
+		"too big total":   tooMuch,
 		"empty":           {{Name: "x.png"}},
 		"one bad of many": append(append([]Attachment(nil), ok[:2]...), Attachment{Name: "x.log"}),
 	} {

@@ -19,8 +19,9 @@ Any message can carry files: the first one, a reply, or a message sent while
 the agent works, for every agent. Use the paperclip, or paste files into the
 message box. Pasted text longer than 4,000 characters becomes a file
 (`pasted text.txt`) instead of filling the box. Any kind of file is accepted, up
-to 5 MB each and 5 per message; the server checks the size and the count again
-(`sessions.CheckAttachments`).
+to 50 MB each (5 MB for an image, which agents send to their model as it is),
+100 MB together and 5 per message; the server checks the sizes and the count
+again (`sessions.CheckAttachments`).
 
 - Each file is saved under `<data dir>/attachments/<session id>/<id>.<ext>` and
   deleted with the session. An image (PNG, JPEG, GIF or WebP, judged by its

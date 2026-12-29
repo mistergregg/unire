@@ -9,9 +9,14 @@
 // Images show as thumbnails, other files as a chip with their name.
 
 const ATTACH_MAX = 5;
-const ATTACH_SIZE = 5 * 1024 * 1024;
+const ATTACH_SIZE = 50 * 1024 * 1024; // any file (sessions.MaxAttachmentSize)
+const ATTACH_IMAGE_SIZE = 5 * 1024 * 1024; // an image (sessions.MaxImageSize)
+const ATTACH_TOTAL = 100 * 1024 * 1024; // all the files of a message together
 const ATTACH_IMAGES = ["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp"];
 const PASTE_AS_FILE = 4000; // pasted text longer than this (in characters) is attached as a file
+
+// dataSize is about how many bytes a data: URL holds.
+const dataSize = (url) => Math.floor((url.length - url.indexOf(",") - 1) * 3 / 4);
 
 const isImageName = (name) => /\.(png|jpe?g|gif|webp)$/i.test(name);
 
@@ -51,9 +56,11 @@ function attachPicker(input, button, box, previews) {
     for (const f of files) {
       if (picked.length >= ATTACH_MAX) { banner("Attach at most " + ATTACH_MAX + " files to a message.", true); break; }
       if (!f.size) { banner((f.name || "That file") + " is empty.", true); continue; }
-      if (f.size > ATTACH_SIZE) { banner(f.name + " is too big (5 MB at most).", true); continue; }
+      const isImg = ATTACH_IMAGES.includes((f.type || "").toLowerCase()) || isImageName(f.name || "");
+      if (isImg && f.size > ATTACH_IMAGE_SIZE) { banner(f.name + " is too big (5 MB at most for an image).", true); continue; }
+      if (f.size > ATTACH_SIZE) { banner(f.name + " is too big (50 MB at most).", true); continue; }
+      if (picked.reduce((n, p) => n + dataSize(p.data), 0) + f.size > ATTACH_TOTAL) { banner(f.name + " does not fit: 100 MB at most per message.", true); continue; }
       try {
-        const isImg = ATTACH_IMAGES.includes((f.type || "").toLowerCase()) || isImageName(f.name || "");
         picked.push({ name: f.name || "file", data: await readDataURL(f), image: isImg });
       } catch (e) { banner(e.message, true); }
     }

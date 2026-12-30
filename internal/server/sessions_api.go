@@ -605,7 +605,7 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {
 	if !readMessage(w, r, &req) {
 		return
 	}
-	images, err := decodeImages(req.Images)
+	images, err := s.decodeImages(req.Images)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return

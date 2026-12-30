@@ -309,6 +309,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/sessions/{id}/pulls/failure", s.auth(s.getPullFailure))
 	mux.HandleFunc("POST /api/sessions/{id}/answer", s.auth(s.answerQuestion))
 	mux.HandleFunc("GET /api/sessions/{id}/attachments/{file}", s.auth(s.getAttachment))
+	mux.HandleFunc("POST /api/uploads", s.auth(s.upload))
+	mux.HandleFunc("DELETE /api/uploads/{id}", s.auth(s.deleteUpload))
 	mux.HandleFunc("POST /api/sessions/{id}/steer", s.auth(s.steerSession))
 	mux.HandleFunc("POST /api/sessions/{id}/steer/{msg}/now", s.auth(s.promoteSteer))
 	mux.HandleFunc("GET /api/sessions/{id}/previews", s.auth(s.listPreviews))
@@ -759,6 +761,9 @@ func (s *Server) backup(w http.ResponseWriter, _ *http.Request) {
 		add(vault.KeyFileName, filepath.Join(s.dataDir, vault.KeyFileName))
 	}
 	_ = filepath.WalkDir(s.attachmentsDir(), func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() && p == s.uploadsDir() {
+			return filepath.SkipDir // files not (yet) attached to anything
+		}
 		if err != nil || !d.Type().IsRegular() {
 			return nil
 		}

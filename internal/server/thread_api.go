@@ -275,7 +275,7 @@ func (s *Server) replyToSession(w http.ResponseWriter, r *http.Request) {
 	if !readMessage(w, r, &req) {
 		return
 	}
-	images, err := decodeImages(req.Images)
+	images, err := s.decodeImages(req.Images)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -568,7 +568,7 @@ func (s *Server) steerSession(w http.ResponseWriter, r *http.Request) {
 	if !readMessage(w, r, &req) {
 		return
 	}
-	images, err := decodeImages(req.Images)
+	images, err := s.decodeImages(req.Images)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return

@@ -3,6 +3,7 @@ package sessions
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path"
@@ -25,23 +26,52 @@ import (
 // Limits on what the owner may attach to one message. Any file may be as big as
 // MaxAttachmentSize (an archive, a log, a dump for the agent to go through), but
 // an image only MaxImageSize, since agents send images to their model as they are.
-// MaxAttachmentsTotal bounds the whole message, which the server holds in memory
-// while it reads it.
+// A big file is uploaded on its own first and streamed to disk (Attachment.From);
+// MaxAttachmentsTotal bounds only the files sent inside a message's body, which
+// the server holds in memory while it reads it.
 const (
 	MaxAttachments      = 5
-	MaxAttachmentSize   = 50 << 20  // bytes, per file
+	MaxAttachmentSize   = 1 << 30   // bytes, per file
 	MaxImageSize        = 5 << 20   // bytes, per image
-	MaxAttachmentsTotal = 100 << 20 // bytes, all the files of a message together
+	MaxAttachmentsTotal = 100 << 20 // bytes, the files sent inside one message together
 )
 
 // AttachmentDir is where attachments are put in the sandbox: in the workspace but
 // outside every repo, so nothing is committed.
 const AttachmentDir = "/workspace/.unire/attachments"
 
-// Attachment is a file the owner sent with a message.
+// Attachment is a file the owner sent with a message: its content (Data), or a file
+// already on the host (From, an upload), which is moved into place when it is saved.
 type Attachment struct {
 	Name string // the file name it had on the owner's computer
 	Data []byte
+	From string
+}
+
+// probe is the start of an attachment's content (enough to tell its type) and its size.
+func (a Attachment) probe() (head []byte, size int64, err error) {
+	if a.From == "" {
+		head = a.Data
+		if len(head) > 512 {
+			head = head[:512]
+		}
+		return head, int64(len(a.Data)), nil
+	}
+	f, err := os.Open(a.From)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, 0, err
+	}
+	head = make([]byte, 512)
+	n, err := io.ReadFull(f, head)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return nil, 0, err
+	}
+	return head[:n], st.Size(), nil
 }
 
 // imageTypes are the images shown in the chat, by detected content type, and the
@@ -66,7 +96,8 @@ var extRe = regexp.MustCompile(`^[a-z0-9]{1,10}$`)
 // image, else from its name (when it is a plain one and not an image's), else txt
 // for text and bin for anything else.
 func attachExt(a Attachment) string {
-	kind := http.DetectContentType(a.Data)
+	head, _, _ := a.probe()
+	kind := http.DetectContentType(head)
 	if ext, ok := imageTypes[kind]; ok {
 		return ext
 	}
@@ -89,14 +120,18 @@ func CheckAttachments(list []Attachment) error {
 	total := 0
 	for _, a := range list {
 		name := attachName(a.Name)
-		_, image := imageTypes[http.DetectContentType(a.Data)]
+		head, size, err := a.probe()
+		if err != nil {
+			return fmt.Errorf("%s could not be read", name)
+		}
+		_, image := imageTypes[http.DetectContentType(head)]
 		switch {
-		case len(a.Data) == 0:
+		case size == 0:
 			return fmt.Errorf("%s is empty", name)
-		case image && len(a.Data) > MaxImageSize:
+		case image && size > MaxImageSize:
 			return fmt.Errorf("%s is too big (%d MB at most for an image)", name, MaxImageSize>>20)
-		case len(a.Data) > MaxAttachmentSize:
-			return fmt.Errorf("%s is too big (%d MB at most)", name, MaxAttachmentSize>>20)
+		case size > MaxAttachmentSize:
+			return fmt.Errorf("%s is too big (%s at most)", name, SizeText(MaxAttachmentSize))
 		}
 		total += len(a.Data)
 	}
@@ -104,6 +139,14 @@ func CheckAttachments(list []Attachment) error {
 		return fmt.Errorf("the files are too big together (%d MB at most per message)", MaxAttachmentsTotal>>20)
 	}
 	return nil
+}
+
+// SizeText says a size limit in MB, or GB from 1 GB up.
+func SizeText(n int64) string {
+	if n >= 1<<30 && n%(1<<30) == 0 {
+		return fmt.Sprintf("%d GB", n>>30)
+	}
+	return fmt.Sprintf("%d MB", n>>20)
 }
 
 // attachName makes a file name safe to show and to put on one line of the log.
@@ -177,13 +220,44 @@ func (m *Manager) saveAttachments(sessionID string, list []Attachment) ([]savedA
 	for _, a := range list {
 		s := savedAttachment{file: newID() + "." + attachExt(a), name: attachName(a.Name)}
 		s.host = filepath.Join(dir, s.file)
-		if err := os.WriteFile(s.host, a.Data, 0o600); err != nil {
+		if err := storeAttachment(a, s.host); err != nil {
 			removeSaved(out)
 			return nil, fmt.Errorf("could not save the attachments: %w", err)
 		}
 		out = append(out, s)
 	}
 	return out, nil
+}
+
+// storeAttachment writes an attachment to where it is kept: an upload is moved
+// there (copied when it is on another file system), anything else written.
+func storeAttachment(a Attachment, to string) error {
+	if a.From == "" {
+		return os.WriteFile(to, a.Data, 0o600)
+	}
+	if os.Rename(a.From, to) == nil {
+		return nil
+	}
+	in, err := os.Open(a.From)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		_ = os.Remove(to)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		_ = os.Remove(to)
+		return err
+	}
+	_ = os.Remove(a.From)
+	return nil
 }
 
 func removeSaved(list []savedAttachment) {

@@ -781,7 +781,7 @@ async function openSession(id) {
   $("s-stop").hidden = true;
   $("s-delete").hidden = true;
   $("s-fork").disabled = true;
-  replyAttach.clear();
+  replyAttach.discard();
   autoGrow();
 
   const agentsPromise = api("GET", "/api/agents").then((agents) => {
@@ -940,6 +940,7 @@ $("reply-form").addEventListener("submit", (e) => {
   const text = $("reply-text").value.trim();
   const tail = thread[thread.length - 1];
   if (!text || !tail) return;
+  if (replyAttach.busy()) { banner("Wait for the files to finish uploading.", true); return; }
   if (!isFinished(tail.s.status)) { if (tail.s.canSteer) steer(text, false); return; }
   sendReply(text);
 });
@@ -1022,6 +1023,7 @@ async function sendReply(text) {
 // carries on from the message. The message appears in the conversation when the
 // server logs it (see steerCard).
 function steer(text, now) {
+  if (replyAttach.busy()) { banner("Wait for the files to finish uploading.", true); return; }
   const tail = thread[thread.length - 1];
   const btn = now ? $("steer-now") : $("reply-send");
   const tempId = "pending-steer-" + Date.now();

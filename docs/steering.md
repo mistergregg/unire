@@ -19,9 +19,21 @@ Any message can carry files: the first one, a reply, or a message sent while
 the agent works, for every agent. Use the paperclip, or paste files into the
 message box. Pasted text longer than 4,000 characters becomes a file
 (`pasted text.txt`) instead of filling the box. Any kind of file is accepted, up
-to 50 MB each (5 MB for an image, which agents send to their model as it is),
-100 MB together and 5 per message; the server checks the sizes and the count
-again (`sessions.CheckAttachments`).
+to 1 GB each (5 MB for an image, which agents send to their model as it is) and
+5 per message; the server checks the sizes and the count again
+(`sessions.CheckAttachments`).
+
+- Images go base64-encoded inside the message. Any other file is uploaded on its
+  own as soon as it is picked (`POST /api/uploads?name=<name>`, the raw file as
+  the body), written to disk as it arrives so its size costs no memory, and the
+  chip shows how far along it is; the message waits until every upload is done
+  and names each by the id it got (`{"name", "upload"}` instead of `"data"`).
+  Uploads wait in `<data dir>/attachments/uploads/` until a message moves them
+  into its chat's folder; taking a file off the message deletes its upload
+  (`DELETE /api/uploads/{id}`), and one no message took is deleted after a day.
+  Files sent inside a message may weigh 100 MB together.
+- A reverse proxy in front of Unire must let such big bodies through (for
+  example nginx's `client_max_body_size`).
 
 - Each file is saved under `<data dir>/attachments/<session id>/<id>.<ext>` and
   deleted with the session. An image (PNG, JPEG, GIF or WebP, judged by its

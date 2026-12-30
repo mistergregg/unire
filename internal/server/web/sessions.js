@@ -275,7 +275,7 @@ async function openNew(prefill) {
   $("n-memory-help").textContent = memoryHelpDefault;
   const opts = $("n-options");
   if (opts) opts.open = Boolean(prefill && prefill.private);
-  newAttach.clear();
+  newAttach.discard();
   $("n-prompt").style.height = "";
   selected = [];
   lastResults = [];
@@ -516,6 +516,7 @@ let newTaskId = ""; // the task the new chat carries on ("Continue in a new chat
 
 $("new-form").addEventListener("submit", (e) => {
   e.preventDefault();
+  if (newAttach.busy()) { banner("Wait for the files to finish uploading.", true); return; }
   guarded($("n-submit"), async () => {
     const s = await api("POST", "/api/sessions", {
       task: $("n-task").value, agent: $("n-agent").value, model: newModel.value(), prompt: $("n-prompt").value,

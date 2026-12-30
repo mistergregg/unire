@@ -25,28 +25,60 @@ func TestCheckAttachments(t *testing.T) {
 	for i := range six {
 		six[i] = ok[0]
 	}
-	big := append(append([]byte(nil), pngData...), make([]byte, MaxAttachmentSize)...)
+	dir := t.TempDir()
+	// sized is a file of n bytes starting with head, sparse so it costs no disk.
+	sized := func(name, head string, n int64) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(head), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Truncate(p, n); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
 	bigImage := append(append([]byte(nil), pngData...), make([]byte, MaxImageSize)...)
-	zip := append([]byte("PK\x03\x04"), make([]byte, MaxImageSize*4)...)
-	if err := CheckAttachments([]Attachment{{Name: "repo.zip", Data: zip}}); err != nil {
-		t.Errorf("a file bigger than an image may be: %v", err)
+	zip := sized("repo.zip", "PK\x03\x04", MaxAttachmentSize)
+	if err := CheckAttachments([]Attachment{{Name: "repo.zip", From: zip}}); err != nil {
+		t.Errorf("an uploaded file at the limit: %v", err)
 	}
-	tooMuch := []Attachment{}
-	for range MaxAttachmentsTotal/MaxAttachmentSize + 1 {
-		tooMuch = append(tooMuch, Attachment{Name: "part.zip", Data: append([]byte("PK\x03\x04"), make([]byte, MaxAttachmentSize-4)...)})
-	}
+	half := append([]byte("PK\x03\x04"), make([]byte, MaxAttachmentsTotal/2)...)
 	for name, list := range map[string][]Attachment{
-		"too many":        six,
-		"too big":         {{Name: "big.png", Data: big}},
-		"too big image":   {{Name: "big.png", Data: bigImage}},
-		"too big zip":     {{Name: "big.zip", Data: append(zip, make([]byte, MaxAttachmentSize)...)}},
-		"too big total":   tooMuch,
-		"empty":           {{Name: "x.png"}},
-		"one bad of many": append(append([]Attachment(nil), ok[:2]...), Attachment{Name: "x.log"}),
+		"too many":             six,
+		"too big image":        {{Name: "big.png", Data: bigImage}},
+		"too big upload":       {{Name: "big.zip", From: sized("big.zip", "PK\x03\x04", MaxAttachmentSize+1)}},
+		"too big image upload": {{Name: "big.png", From: sized("big.png", string(pngData), MaxImageSize+1)}},
+		"too big inline":       {{Name: "a.zip", Data: half}, {Name: "b.zip", Data: half}},
+		"upload gone":          {{Name: "gone.zip", From: filepath.Join(dir, "gone")}},
+		"empty upload":         {{Name: "e.zip", From: sized("e.zip", "", 0)}},
+		"empty":                {{Name: "x.png"}},
+		"one bad of many":      append(append([]Attachment(nil), ok[:2]...), Attachment{Name: "x.log"}),
 	} {
 		if err := CheckAttachments(list); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+func TestAnUploadIsMovedIntoPlace(t *testing.T) {
+	dir := t.TempDir()
+	from := filepath.Join(dir, "upload")
+	if err := os.WriteFile(from, []byte("PK\x03\x04 zip"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := Attachment{Name: "repo.zip", From: from}
+	if ext := attachExt(a); ext != "zip" {
+		t.Errorf("stored as .%s, want .zip", ext)
+	}
+	to := filepath.Join(dir, "kept.zip")
+	if err := storeAttachment(a, to); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(to); err != nil || string(b) != "PK\x03\x04 zip" {
+		t.Errorf("kept = %q, %v", b, err)
+	}
+	if _, err := os.Stat(from); !os.IsNotExist(err) {
+		t.Errorf("the upload is still there: %v", err)
 	}
 }
 
